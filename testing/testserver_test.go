@@ -1,6 +1,7 @@
 package testing
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -49,5 +50,59 @@ func TestStartServerBuildsOnce(t *testing.T) {
 	b := StartServer(t, ServerOptions{Package: "./testdata/server"})
 	if a.Cmd.Path != b.Cmd.Path {
 		t.Errorf("built twice: %s and %s", a.Cmd.Path, b.Cmd.Path)
+	}
+}
+
+func TestStartServerCrashFailsFast(t *testing.T) {
+	start := time.Now()
+	s, err := startServer(t.Logf, ServerOptions{Package: "./testdata/server", Env: []string{"CRASH=1"}})
+	if err == nil {
+		s.Stop()
+		t.Fatal("want an error for a server that exits at startup")
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Errorf("took %s; a crashed server should fail before the 10s ready timeout", time.Since(start))
+	}
+	if !strings.Contains(err.Error(), "exited before it was ready") || !strings.Contains(err.Error(), "fixture crashing") {
+		t.Errorf("error = %v, want the exit and the server output", err)
+	}
+}
+
+func TestStartServerWrongStatusTimesOut(t *testing.T) {
+	s, err := startServer(t.Logf, ServerOptions{
+		Package:      "./testdata/server",
+		ReadyStatus:  http.StatusTeapot,
+		ReadyTimeout: 500 * time.Millisecond,
+	})
+	if s != nil {
+		defer s.Stop()
+	}
+	if err == nil || !strings.Contains(err.Error(), "status 200, want 418") {
+		t.Errorf("error = %v, want a status mismatch", err)
+	}
+}
+
+func TestStartServerWrappers(t *testing.T) {
+	port, err := GetFreePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := StartTestServer(t, "./testdata/server", port)
+
+	port2, err := GetFreePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// BinaryPath runs the given file without building.
+	cmd2 := StartTestServerBinary(t, cmd.Path, port2)
+	if cmd2.Path != cmd.Path {
+		t.Errorf("StartTestServerBinary ran %s, want %s", cmd2.Path, cmd.Path)
+	}
+	for _, p := range []int{port, port2} {
+		resp, err := http.Get(fmt.Sprintf("http://localhost:%d/", p))
+		if err != nil {
+			t.Fatalf("port %d: %v", p, err)
+		}
+		resp.Body.Close()
 	}
 }

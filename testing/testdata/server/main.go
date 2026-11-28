@@ -8,6 +8,10 @@ import (
 )
 
 func main() {
+	if os.Getenv("CRASH") != "" {
+		fmt.Println("fixture crashing")
+		os.Exit(3)
+	}
 	fmt.Println("fixture listening")
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, os.Getenv("GREETING"))

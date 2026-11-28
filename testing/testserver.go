@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -46,6 +47,8 @@ type Server struct {
 	Logs *SafeBuffer
 
 	stopOnce sync.Once
+	done     chan struct{} // closed when the process exits
+	waitErr  error         // set before done closes
 }
 
 // StartServer builds the server (unless BinaryPath is set), starts the binary
@@ -55,15 +58,33 @@ type Server struct {
 // compiled server as a child process that killing `go run` leaves running.
 func StartServer(t *testing.T, opts ServerOptions) *Server {
 	t.Helper()
+	s, err := startServer(t.Logf, opts)
+	if s != nil {
+		t.Cleanup(func() {
+			s.Stop()
+			if t.Failed() {
+				t.Logf("--- server output ---\n%s--- end server output ---", s.Logs.String())
+			}
+		})
+	}
+	if err != nil {
+		t.Fatalf("StartServer: %v", err)
+	}
+	return s
+}
 
+// startServer returns the server whenever its process started, even with an
+// error, so the caller can register cleanup.
+func startServer(logf func(string, ...any), opts ServerOptions) (*Server, error) {
 	binary := opts.BinaryPath
 	if binary == "" {
 		if opts.Package == "" {
-			t.Fatal("StartServer: Package or BinaryPath is required")
+			return nil, fmt.Errorf("set Package or BinaryPath")
 		}
+		logf("Building test server %s", opts.Package)
 		var err error
 		if binary, err = buildServer(opts.Package); err != nil {
-			t.Fatalf("StartServer: %v", err)
+			return nil, err
 		}
 	}
 
@@ -71,7 +92,7 @@ func StartServer(t *testing.T, opts ServerOptions) *Server {
 	if port == 0 {
 		var err error
 		if port, err = GetFreePort(); err != nil {
-			t.Fatalf("StartServer: free port: %v", err)
+			return nil, fmt.Errorf("free port: %v", err)
 		}
 	}
 	readyPath := opts.ReadyPath
@@ -87,49 +108,62 @@ func StartServer(t *testing.T, opts ServerOptions) *Server {
 		Port: port,
 		URL:  fmt.Sprintf("http://localhost:%d", port),
 		Logs: NewSafeBuffer(),
+		done: make(chan struct{}),
 	}
 	s.Cmd = exec.Command(binary)
 	s.Cmd.Env = append(os.Environ(), fmt.Sprintf("PORT=%d", port), "LVT_DEV_MODE=true")
 	s.Cmd.Env = append(s.Cmd.Env, opts.Env...)
 	s.Cmd.Stdout = s.Logs
 	s.Cmd.Stderr = s.Logs
+	// If the server starts children that inherit its output, Wait would
+	// block on them after Kill. WaitDelay bounds that.
+	s.Cmd.WaitDelay = 2 * time.Second
 	setServerProcAttr(s.Cmd)
 
-	t.Logf("Starting test server on port %d", port)
-	if err := s.Cmd.Start(); err != nil {
-		t.Fatalf("StartServer: start %s: %v", binary, err)
-	}
-	t.Cleanup(func() {
-		s.Stop()
-		if t.Failed() {
-			t.Logf("--- server output ---\n%s--- end server output ---", s.Logs.String())
+	logf("Starting test server on port %d", port)
+	started := make(chan error, 1)
+	go func() {
+		// Pdeathsig fires when the thread that started the process exits,
+		// not the whole test process. Holding this thread until the server
+		// exits keeps the signal for the case it is meant for.
+		runtime.LockOSThread()
+		if err := s.Cmd.Start(); err != nil {
+			started <- err
+			close(s.done)
+			return
 		}
-	})
-
-	if err := waitReady(s.URL+readyPath, opts.ReadyStatus, timeout); err != nil {
-		s.Stop()
-		t.Fatalf("StartServer: %v\n--- server output ---\n%s", err, s.Logs.String())
+		started <- nil
+		s.waitErr = s.Cmd.Wait()
+		close(s.done)
+	}()
+	if err := <-started; err != nil {
+		return nil, fmt.Errorf("start %s: %v", binary, err)
 	}
-	t.Logf("Test server ready at %s", s.URL)
-	return s
+
+	if err := s.waitReady(s.URL+readyPath, opts.ReadyStatus, timeout); err != nil {
+		s.Stop()
+		return s, fmt.Errorf("%v\n--- server output ---\n%s", err, s.Logs.String())
+	}
+	logf("Test server ready at %s", s.URL)
+	return s, nil
 }
 
 // Stop kills the server and waits for it to exit. It is safe to call more than once.
 func (s *Server) Stop() {
-	s.stopOnce.Do(func() {
-		if s.Cmd.Process == nil {
-			return
-		}
-		_ = s.Cmd.Process.Kill()
-		_ = s.Cmd.Wait()
-	})
+	s.stopOnce.Do(func() { _ = s.Cmd.Process.Kill() })
+	<-s.done
 }
 
-func waitReady(url string, status int, timeout time.Duration) error {
+func (s *Server) waitReady(url string, status int, timeout time.Duration) error {
 	client := &http.Client{Timeout: time.Second}
 	deadline := time.Now().Add(timeout)
 	var last error
 	for time.Now().Before(deadline) {
+		select {
+		case <-s.done:
+			return fmt.Errorf("server exited before it was ready: %v", s.waitErr)
+		default:
+		}
 		resp, err := client.Get(url)
 		if err == nil {
 			resp.Body.Close()
@@ -150,9 +184,11 @@ var (
 	builds  = map[string]string{} // absolute package path -> binary
 )
 
-// buildServer compiles pkg once per test process. The binary goes to a path
-// derived from the package's absolute path, so repeated runs overwrite one
-// file instead of filling the temp dir.
+// buildServer compiles pkg once per test process, so later calls in the same
+// process run that build even if the source changes. The binary goes under the
+// user's cache dir at a path derived from the package's absolute path, so
+// repeated runs overwrite one file instead of filling the disk, and other
+// users can't plant a binary there.
 func buildServer(pkg string) (string, error) {
 	abs, err := filepath.Abs(pkg)
 	if err != nil {
@@ -165,8 +201,12 @@ func buildServer(pkg string) (string, error) {
 	}
 
 	sum := sha256.Sum256([]byte(abs))
-	dir := filepath.Join(os.TempDir(), "lvt-test-servers", hex.EncodeToString(sum[:8]))
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(cache, "lvt", "test-servers", hex.EncodeToString(sum[:8]))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
 	// Build to a unique file, then rename: another test process may be
