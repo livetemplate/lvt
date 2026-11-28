@@ -464,113 +464,19 @@ func StopDockerChrome(t *testing.T, debugPort int) {
 	}
 }
 
-// StartTestServer starts a Go server on the specified port
-// mainPath should be the path to main.go (e.g., "main.go" or "../../examples/counter/main.go")
+// StartTestServer builds the Go server at mainPath ("main.go", "./cmd") and
+// starts it on port. The server stops when the test ends. For more control
+// (extra env, a ready path, logs), use StartServer.
 func StartTestServer(t *testing.T, mainPath string, port int) *exec.Cmd {
 	t.Helper()
-
-	portStr := fmt.Sprintf("%d", port)
-	serverURL := fmt.Sprintf("http://localhost:%d", port)
-
-	t.Logf("Starting test server on port %s", portStr)
-	cmd := exec.Command("go", "run", mainPath)
-	// LVT_DEV_MODE=true so the spawned process uses the local client library
-	cmd.Env = append(os.Environ(), "PORT="+portStr, "LVT_DEV_MODE=true")
-
-	// Redirect output to prevent hanging I/O pipes
-	// Use nil to discard output (tests don't need server logs)
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-
-	// Start the server
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("Failed to start server: %v", err)
-	}
-
-	// Wait for server to be ready
-	ready := false
-	for i := 0; i < 50; i++ { // 5 seconds
-		resp, err := http.Get(serverURL)
-		if err == nil {
-			resp.Body.Close()
-			ready = true
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-
-	if !ready {
-		_ = cmd.Process.Kill()
-		t.Fatal("Server failed to start within 5 seconds")
-	}
-
-	// Register cleanup handler to kill server process on test completion/failure
-	t.Cleanup(func() {
-		if cmd.Process != nil {
-			t.Logf("Killing test server process (PID: %d)...", cmd.Process.Pid)
-			if err := cmd.Process.Kill(); err != nil {
-				t.Logf("Warning: Failed to kill test server process (PID: %d): %v", cmd.Process.Pid, err)
-			} else {
-				t.Logf("✅ Test server process killed (PID: %d)", cmd.Process.Pid)
-			}
-			// Wait for the process to exit to clean up zombie processes and avoid I/O wait
-			_ = cmd.Wait()
-		}
-	})
-
-	t.Logf("✅ Test server ready at %s", serverURL)
-	return cmd
+	return StartServer(t, ServerOptions{Package: mainPath, Port: port}).Cmd
 }
 
-// StartTestServerBinary starts a pre-built binary as the test server, bypassing
-// "go run" compilation. Use when the build cache is cold or I/O makes "go run"
-// too slow for the 5-second startup timeout.
+// StartTestServerBinary starts a pre-built binary as the test server on port.
+// The server stops when the test ends.
 func StartTestServerBinary(t *testing.T, binaryPath string, port int) *exec.Cmd {
 	t.Helper()
-
-	portStr := fmt.Sprintf("%d", port)
-	serverURL := fmt.Sprintf("http://localhost:%d", port)
-
-	t.Logf("Starting test server (binary) on port %s", portStr)
-	cmd := exec.Command(binaryPath)
-	cmd.Env = append(os.Environ(), "PORT="+portStr, "LVT_DEV_MODE=true")
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("Failed to start server binary: %v", err)
-	}
-
-	ready := false
-	for i := 0; i < 50; i++ {
-		resp, err := http.Get(serverURL)
-		if err == nil {
-			resp.Body.Close()
-			ready = true
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-
-	if !ready {
-		_ = cmd.Process.Kill()
-		t.Fatal("Server failed to start within 5 seconds")
-	}
-
-	t.Cleanup(func() {
-		if cmd.Process != nil {
-			t.Logf("Killing test server process (PID: %d)...", cmd.Process.Pid)
-			if err := cmd.Process.Kill(); err != nil {
-				t.Logf("Warning: Failed to kill test server process (PID: %d): %v", cmd.Process.Pid, err)
-			} else {
-				t.Logf("✅ Test server process killed (PID: %d)", cmd.Process.Pid)
-			}
-			_ = cmd.Wait()
-		}
-	})
-
-	t.Logf("✅ Test server ready at %s", serverURL)
-	return cmd
+	return StartServer(t, ServerOptions{BinaryPath: binaryPath, Port: port}).Cmd
 }
 
 // ServeClientLibrary serves the LiveTemplate client browser bundle fetched from CDN.
