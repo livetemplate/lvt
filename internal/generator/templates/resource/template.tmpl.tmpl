@@ -153,7 +153,7 @@
 [[- end]]
             <div[[if ne (fieldClass .CSSFramework) ""]] class="[[fieldClass .CSSFramework]]"[[end]]>
               <button[[if ne (buttonClass .CSSFramework "primary") ""]] class="[[buttonClass .CSSFramework "primary"]]"[[end]] type="submit" lvt-form:disable-with="Updating...">Update [[.ResourceName]]</button>
-              <button[[if ne (buttonClass .CSSFramework "secondary") ""]] class="[[buttonClass .CSSFramework "secondary"]]"[[end]] type="button" name="cancel_edit">Cancel</button>
+              <button[[if ne (buttonClass .CSSFramework "secondary") ""]] class="[[buttonClass .CSSFramework "secondary"]]"[[end]] type="button" lvt-on:click="cancel_edit">Cancel</button>
             </div>
           </form>
 [[- if needsArticle .CSSFramework]]

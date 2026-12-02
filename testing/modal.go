@@ -88,28 +88,25 @@ func (m *ModalTester) Close() error {
 }
 
 // OpenByAction opens the modal using a LiveTemplate action.
-// This clicks the element with lvt-on-click attribute matching the action.
+// It clicks the first element that triggers the action on click:
+// button[name="<action>"] or [lvt-on:click="<action>"].
 func (m *ModalTester) OpenByAction(action string) error {
 	m.test.T.Helper()
-
-	selector := fmt.Sprintf(`[lvt-on-click="%s"]`, action)
-	err := chromedp.Run(m.test.Context,
-		chromedp.Click(selector, chromedp.ByQuery),
-		chromedp.Sleep(300*time.Millisecond),
-	)
-
-	if err != nil {
-		return fmt.Errorf("failed to trigger action %q: %w", action, err)
-	}
-
-	return nil
+	return m.clickAction(action)
 }
 
 // CloseByAction closes the modal using a LiveTemplate action.
+// It clicks the first element that triggers the action on click:
+// button[name="<action>"] or [lvt-on:click="<action>"].
 func (m *ModalTester) CloseByAction(action string) error {
 	m.test.T.Helper()
+	return m.clickAction(action)
+}
 
-	selector := fmt.Sprintf(`[lvt-on-click="%s"]`, action)
+func (m *ModalTester) clickAction(action string) error {
+	m.test.T.Helper()
+
+	selector := actionSelector(action)
 	err := chromedp.Run(m.test.Context,
 		chromedp.Click(selector, chromedp.ByQuery),
 		chromedp.Sleep(300*time.Millisecond),
