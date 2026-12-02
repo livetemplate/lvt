@@ -5,10 +5,15 @@ package eject
 import (
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"sort"
 	"strings"
+
+	"github.com/livetemplate/lvt/components"
 )
 
 // ComponentInfo holds information about an ejectable component.
@@ -20,28 +25,69 @@ type ComponentInfo struct {
 }
 
 // AvailableComponents returns the list of components that can be ejected.
+// Each component's Templates come from the template files the component
+// embeds, so the list cannot drift from what the component ships.
 func AvailableComponents() []ComponentInfo {
+	infos := componentCatalog()
+	templates := embeddedTemplates()
+	for i := range infos {
+		infos[i].Templates = templates[infos[i].Name]
+	}
+	return infos
+}
+
+// embeddedTemplates maps each component to the template variants it embeds:
+// one per .tmpl file, named after the file. Files starting with "_" hold
+// shared partials, not variants, and are left out. "default" sorts first.
+func embeddedTemplates() map[string][]string {
+	result := make(map[string][]string)
+	for _, set := range components.All() {
+		files, err := fs.Glob(set.FS, set.Pattern)
+		if err != nil {
+			continue
+		}
+		var names []string
+		for _, f := range files {
+			name := strings.TrimSuffix(path.Base(f), ".tmpl")
+			if strings.HasPrefix(name, "_") {
+				continue
+			}
+			names = append(names, name)
+		}
+		sort.Slice(names, func(i, j int) bool {
+			if (names[i] == "default") != (names[j] == "default") {
+				return names[i] == "default"
+			}
+			return names[i] < names[j]
+		})
+		result[set.Namespace] = names
+	}
+	return result
+}
+
+// componentCatalog lists the ejectable components without their templates.
+func componentCatalog() []ComponentInfo {
 	return []ComponentInfo{
-		{Name: "accordion", Package: "github.com/livetemplate/lvt/components/accordion", Description: "Collapsible content sections", Templates: []string{"default", "single"}},
-		{Name: "autocomplete", Package: "github.com/livetemplate/lvt/components/autocomplete", Description: "Search with suggestions", Templates: []string{"default"}},
-		{Name: "breadcrumbs", Package: "github.com/livetemplate/lvt/components/breadcrumbs", Description: "Navigation breadcrumb trail", Templates: []string{"default"}},
-		{Name: "datatable", Package: "github.com/livetemplate/lvt/components/datatable", Description: "Data tables with sorting/pagination", Templates: []string{"default"}},
-		{Name: "datepicker", Package: "github.com/livetemplate/lvt/components/datepicker", Description: "Date selection", Templates: []string{"single", "range", "inline"}},
-		{Name: "drawer", Package: "github.com/livetemplate/lvt/components/drawer", Description: "Slide-out panels", Templates: []string{"default"}},
-		{Name: "dropdown", Package: "github.com/livetemplate/lvt/components/dropdown", Description: "Dropdown menus", Templates: []string{"default", "searchable", "multi"}},
-		{Name: "menu", Package: "github.com/livetemplate/lvt/components/menu", Description: "Navigation menus", Templates: []string{"default", "nested"}},
-		{Name: "modal", Package: "github.com/livetemplate/lvt/components/modal", Description: "Modal dialogs", Templates: []string{"default", "confirm", "sheet"}},
-		{Name: "popover", Package: "github.com/livetemplate/lvt/components/popover", Description: "Rich content popovers", Templates: []string{"default"}},
-		{Name: "progress", Package: "github.com/livetemplate/lvt/components/progress", Description: "Progress indicators", Templates: []string{"default", "circular", "spinner"}},
-		{Name: "rating", Package: "github.com/livetemplate/lvt/components/rating", Description: "Star ratings", Templates: []string{"default"}},
-		{Name: "skeleton", Package: "github.com/livetemplate/lvt/components/skeleton", Description: "Loading placeholders", Templates: []string{"default", "avatar", "card"}},
-		{Name: "tabs", Package: "github.com/livetemplate/lvt/components/tabs", Description: "Tab navigation", Templates: []string{"horizontal", "vertical", "pills"}},
-		{Name: "tagsinput", Package: "github.com/livetemplate/lvt/components/tagsinput", Description: "Tag/chip input", Templates: []string{"default"}},
-		{Name: "timeline", Package: "github.com/livetemplate/lvt/components/timeline", Description: "Event timelines", Templates: []string{"default"}},
-		{Name: "timepicker", Package: "github.com/livetemplate/lvt/components/timepicker", Description: "Time selection", Templates: []string{"default"}},
-		{Name: "toast", Package: "github.com/livetemplate/lvt/components/toast", Description: "Toast notifications", Templates: []string{"default", "container"}},
-		{Name: "toggle", Package: "github.com/livetemplate/lvt/components/toggle", Description: "Toggle switches", Templates: []string{"default", "checkbox"}},
-		{Name: "tooltip", Package: "github.com/livetemplate/lvt/components/tooltip", Description: "Tooltips", Templates: []string{"default"}},
+		{Name: "accordion", Package: "github.com/livetemplate/lvt/components/accordion", Description: "Collapsible content sections"},
+		{Name: "autocomplete", Package: "github.com/livetemplate/lvt/components/autocomplete", Description: "Search with suggestions"},
+		{Name: "breadcrumbs", Package: "github.com/livetemplate/lvt/components/breadcrumbs", Description: "Navigation breadcrumb trail"},
+		{Name: "datatable", Package: "github.com/livetemplate/lvt/components/datatable", Description: "Data tables with sorting/pagination"},
+		{Name: "datepicker", Package: "github.com/livetemplate/lvt/components/datepicker", Description: "Date selection"},
+		{Name: "drawer", Package: "github.com/livetemplate/lvt/components/drawer", Description: "Slide-out panels"},
+		{Name: "dropdown", Package: "github.com/livetemplate/lvt/components/dropdown", Description: "Dropdown menus"},
+		{Name: "menu", Package: "github.com/livetemplate/lvt/components/menu", Description: "Navigation menus"},
+		{Name: "modal", Package: "github.com/livetemplate/lvt/components/modal", Description: "Modal dialogs"},
+		{Name: "popover", Package: "github.com/livetemplate/lvt/components/popover", Description: "Rich content popovers"},
+		{Name: "progress", Package: "github.com/livetemplate/lvt/components/progress", Description: "Progress indicators"},
+		{Name: "rating", Package: "github.com/livetemplate/lvt/components/rating", Description: "Star ratings"},
+		{Name: "skeleton", Package: "github.com/livetemplate/lvt/components/skeleton", Description: "Loading placeholders"},
+		{Name: "tabs", Package: "github.com/livetemplate/lvt/components/tabs", Description: "Tab navigation"},
+		{Name: "tagsinput", Package: "github.com/livetemplate/lvt/components/tagsinput", Description: "Tag/chip input"},
+		{Name: "timeline", Package: "github.com/livetemplate/lvt/components/timeline", Description: "Event timelines"},
+		{Name: "timepicker", Package: "github.com/livetemplate/lvt/components/timepicker", Description: "Time selection"},
+		{Name: "toast", Package: "github.com/livetemplate/lvt/components/toast", Description: "Toast notifications"},
+		{Name: "toggle", Package: "github.com/livetemplate/lvt/components/toggle", Description: "Toggle switches"},
+		{Name: "tooltip", Package: "github.com/livetemplate/lvt/components/tooltip", Description: "Tooltips"},
 	}
 }
 

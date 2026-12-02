@@ -1,9 +1,15 @@
 package eject
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
 	"testing"
+
+	"github.com/livetemplate/lvt/components"
 )
 
 func TestAvailableComponents(t *testing.T) {
@@ -397,4 +403,68 @@ func containsSubstr(s, substr string) bool {
 		}
 	}
 	return false
+}
+
+// TestAvailableComponents_TemplatesMatchFiles fails when the list that
+// `lvt component list` prints drifts from the template files a component
+// ships, or when the catalog and components.All() disagree.
+func TestAvailableComponents_TemplatesMatchFiles(t *testing.T) {
+	listed := make(map[string]bool)
+	for _, c := range AvailableComponents() {
+		listed[c.Name] = true
+
+		dir := filepath.Join("..", "..", "components", c.Name, "templates")
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Errorf("%s: reading %s: %v", c.Name, dir, err)
+			continue
+		}
+
+		var onDisk []string
+		for _, e := range entries {
+			name := strings.TrimSuffix(e.Name(), ".tmpl")
+			if e.IsDir() || name == e.Name() || strings.HasPrefix(name, "_") {
+				continue
+			}
+			onDisk = append(onDisk, name)
+
+			content, err := os.ReadFile(filepath.Join(dir, e.Name()))
+			if err != nil {
+				t.Errorf("%s: %v", c.Name, err)
+				continue
+			}
+			define := fmt.Sprintf(`{{define "lvt:%s:%s:v1"}}`, c.Name, name)
+			if !strings.Contains(string(content), define) {
+				t.Errorf("%s: %s does not contain %s", c.Name, e.Name(), define)
+			}
+		}
+
+		got := append([]string(nil), c.Templates...)
+		sort.Strings(got)
+		sort.Strings(onDisk)
+		if !slices.Equal(got, onDisk) {
+			t.Errorf("%s: listed templates %v, files on disk %v", c.Name, got, onDisk)
+		}
+	}
+
+	for _, set := range components.All() {
+		if !listed[set.Namespace] {
+			t.Errorf("components.All() registers %q, but AvailableComponents() does not list it", set.Namespace)
+		}
+		delete(listed, set.Namespace)
+	}
+	for name := range listed {
+		t.Errorf("AvailableComponents() lists %q, but components.All() does not register it", name)
+	}
+}
+
+func TestAvailableComponents_DefaultTemplateFirst(t *testing.T) {
+	menu := FindComponent("menu")
+	if menu == nil {
+		t.Fatal("menu not found")
+	}
+	want := []string{"default", "context", "nav"}
+	if !slices.Equal(menu.Templates, want) {
+		t.Errorf("menu templates = %v, want %v", menu.Templates, want)
+	}
 }
