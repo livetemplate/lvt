@@ -445,22 +445,11 @@ sideMenu := menu.New("sidebar",
         menu.NewItem("settings", "Settings", "/settings"),
     }),
 )
-
-// Nested menu
-nestedMenu := menu.New("nav",
-    menu.WithItems([]*menu.MenuItem{
-        menu.NewItem("products", "Products", "").WithChildren([]*menu.MenuItem{
-            menu.NewItem("all", "All Products", "/products"),
-            menu.NewItem("new", "New Product", "/products/new"),
-        }),
-    }),
-)
 ```
 
 Template:
 ```html
 {{template "lvt:menu:default:v1" .SideMenu}}
-{{template "lvt:menu:nested:v1" .NestedMenu}}
 ```
 
 ## Unstyled Variants

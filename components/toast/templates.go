@@ -23,8 +23,7 @@ var templateFS embed.FS
 //	)
 //
 // Available templates:
-//   - "lvt:toast:container:v1" - Toast container with position
-//   - "lvt:toast:message:v1"   - Individual toast message
+//   - "lvt:toast:container:v1" - Toast container with position; renders each message
 func Templates() *base.TemplateSet {
 	return base.NewTemplateSet(templateFS, "templates/*.tmpl", "toast")
 }

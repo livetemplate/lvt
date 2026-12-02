@@ -62,12 +62,12 @@ CountrySelect: dropdown.NewSearchable("country", countries,
 | Component | Package | Templates | Description |
 |-----------|---------|-----------|-------------|
 | Dropdown | `dropdown` | default, searchable, multi | Single and multi-select dropdowns |
-| Autocomplete | `autocomplete` | default | Search with suggestions |
+| Autocomplete | `autocomplete` | default, multi | Search with suggestions |
 | Date Picker | `datepicker` | single, range, inline | Date selection |
-| Time Picker | `timepicker` | default | Time selection |
+| Time Picker | `timepicker` | default, duration | Time selection |
 | Tags Input | `tagsinput` | default | Tag/chip input |
 | Toggle | `toggle` | default, checkbox | Toggle switches |
-| Rating | `rating` | default | Star ratings |
+| Rating | `rating` | default, readonly | Star ratings |
 
 ### Layout
 | Component | Package | Templates | Description |
@@ -80,7 +80,7 @@ CountrySelect: dropdown.NewSearchable("country", countries,
 ### Feedback
 | Component | Package | Templates | Description |
 |-----------|---------|-----------|-------------|
-| Toast | `toast` | default, container | Toast notifications |
+| Toast | `toast` | container | Toast notifications |
 | Tooltip | `tooltip` | default | Tooltips |
 | Popover | `popover` | default | Content popovers |
 | Progress | `progress` | default, circular, spinner | Progress indicators |
@@ -96,7 +96,7 @@ CountrySelect: dropdown.NewSearchable("country", countries,
 ### Navigation
 | Component | Package | Templates | Description |
 |-----------|---------|-----------|-------------|
-| Menu | `menu` | default, nested | Navigation menus |
+| Menu | `menu` | default, context, nav | Navigation menus |
 
 ## Template Naming Convention
 

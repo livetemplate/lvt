@@ -138,17 +138,34 @@ crud.Create(
 // Verify existence
 crud.VerifyExists("Widget")
 
-// Delete
+// Edit: clicks button[name="edit"][data-id="record-id"], fills the fields
+// inside form[name="update"] and submits it
+crud.Edit("record-id", lvttest.TextField("name", "Gadget"))
+
+// Delete: clicks the record's delete button and accepts its confirm() prompt
 crud.Delete("record-id")
 ```
+
+`Edit` and `Delete` find a record by the `data-id` on its buttons, which is the
+record's ID. They select the markup `lvt gen resource` renders:
+
+| Helper | Clicks |
+|--------|--------|
+| `Edit(id, fields...)` | `button[name="edit"][data-id="<id>"]` or `[lvt-on:click="edit"][data-id="<id>"]`, then `form[name="update"] button[type="submit"]` |
+| `Delete(id)` | `button[name="delete"][data-id="<id>"]` or `[lvt-on:click="delete"][data-id="<id>"]` |
+
+`Edit` waits for the form to hold the record's ID
+(`form[name="update"] input[name="id"][value="<id>"]`), replaces each field's
+current value, and returns once the form has closed. `Delete` opens the record's edit form first when the delete button
+lives there, which is where the default templates put it.
 
 ### Modal Testing
 ```go
 modal := lvttest.NewModalTester(test).
-    WithModalSelector("[data-test-id='create-modal']")
+    WithModalSelector("#edit-modal")
 
-// Open by action
-modal.OpenByAction("open_create")
+// Open by action: clicks button[name="edit"] or [lvt-on:click="edit"]
+modal.OpenByAction("edit")
 
 // Verify visibility
 modal.VerifyVisible()
@@ -407,8 +424,8 @@ docker logs <chrome-container>
 - `VerifyNotExists(text)` - Check absence
 
 **ModalTester**
-- `OpenByAction(action)` - Open modal
-- `CloseByAction(action)` - Close modal
+- `OpenByAction(action)` - Click `button[name="<action>"]` or `[lvt-on:click="<action>"]` to open the modal
+- `CloseByAction(action)` - Click the same selector for the closing action, such as `cancel_edit`
 - `VerifyVisible()` - Check visibility
 - `VerifyHidden()` - Check hidden
 - `FillForm(fields ...Field)` - Fill modal form
