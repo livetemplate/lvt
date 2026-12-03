@@ -6,13 +6,14 @@ go 1.26.0
 // census, livetemplate#473), which e2e/attribute_census_test.go
 // (TestE2E_AttributeLifecycle) asserts on the wire. It also carries the
 // livetemplate#414 wrapper-injection fix TestIssue414_* asserts (v0.11.1+).
-// v0.25.15 serves ClientVersion 0.25.12, which still carries the #473
-// Phase 3 behavior this test exercises (Phase 4 only moved prereview's own
-// attribute handlers out of the client, and lvt uses none of them). It also
-// carries livetemplate#556 (counter/update_05_reset: a nested node's unchanged
+// v0.25.15 carries livetemplate#556 (counter/update_05_reset: a nested node's unchanged
 // statics are no longer resent) and livetemplate#557 (todos/update_03 and
 // update_06: an item whose {{if}} flipped is a ["u"], not a whole-range resend).
-require github.com/livetemplate/livetemplate v0.25.15
+// v0.28.0 makes Bind convert a form value to the field's type, which
+// e2e/testing_helpers_browser_test.go asserts with a price typed as "9.50".
+// internal/kits/go_mod_version_test.go keeps the kits' go.mod templates and
+// e2e/template-go.mod on this version.
+require github.com/livetemplate/livetemplate v0.28.0
 
 replace github.com/livetemplate/lvt/components => ./components
 
