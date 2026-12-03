@@ -2,10 +2,9 @@ package authz
 
 import (
 	"context"
-	"fmt"
 	"net/http"
-	"time"
 
+	"github.com/livetemplate/livetemplate"
 	"github.com/livetemplate/lvt/pkg/cookie"
 )
 
@@ -52,13 +51,15 @@ func (a *CookieAuthenticator) Identify(r *http.Request) (string, error) {
 
 // GetSessionGroup returns the user ID as the session group so that
 // all tabs for the same authenticated user share LiveTemplate state.
-// Falls back to a browser-based cookie for unauthenticated users.
+// Signed-out requests get livetemplate's anonymous group: the
+// livetemplate-id cookie when it holds an "anon-" group, otherwise a fresh
+// random one. A cookie set to anything else, such as a user's ID, is
+// ignored, so it can't join that user's group.
 func (a *CookieAuthenticator) GetSessionGroup(r *http.Request, userID string) (string, error) {
 	if userID != "" {
 		return userID, nil
 	}
-	if id := cookie.Get(r, "livetemplate-id"); id != "" {
-		return id, nil
-	}
-	return fmt.Sprintf("anon-%d", time.Now().UnixNano()), nil
+	return anonymous.GetSessionGroup(r, "")
 }
+
+var anonymous = &livetemplate.AnonymousAuthenticator{}

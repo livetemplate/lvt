@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -91,13 +92,32 @@ func TestCookieAuthenticator_GetSessionGroup_AnonymousWithCookie(t *testing.T) {
 	auth := NewCookieAuthenticator("users_token", nil)
 
 	req := httptest.NewRequest("GET", "/", nil)
-	req.AddCookie(&http.Cookie{Name: "livetemplate-id", Value: "browser-123"})
+	req.AddCookie(&http.Cookie{Name: "livetemplate-id", Value: "anon-browser-123"})
 
 	group, err := auth.GetSessionGroup(req, "")
 	if err != nil {
 		t.Fatalf("GetSessionGroup() error = %v", err)
 	}
-	if group != "browser-123" {
-		t.Errorf("GetSessionGroup() = %q, want %q", group, "browser-123")
+	if group != "anon-browser-123" {
+		t.Errorf("GetSessionGroup() = %q, want %q", group, "anon-browser-123")
+	}
+}
+
+// A signed-out request whose livetemplate-id cookie holds a user's ID must
+// not join that user's session group.
+func TestCookieAuthenticator_GetSessionGroup_RejectsForgedCookie(t *testing.T) {
+	auth := NewCookieAuthenticator("users_token", nil)
+
+	for _, value := range []string{"user-123", "anon-", ""} {
+		req := httptest.NewRequest("GET", "/", nil)
+		req.AddCookie(&http.Cookie{Name: "livetemplate-id", Value: value})
+
+		group, err := auth.GetSessionGroup(req, "")
+		if err != nil {
+			t.Fatalf("GetSessionGroup(%q) error = %v", value, err)
+		}
+		if group == value || !strings.HasPrefix(group, "anon-") || len(group) <= len("anon-") {
+			t.Errorf("GetSessionGroup(%q) = %q, want a fresh anon- group", value, group)
+		}
 	}
 }

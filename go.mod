@@ -12,7 +12,7 @@ go 1.26.0
 // carries livetemplate#556 (counter/update_05_reset: a nested node's unchanged
 // statics are no longer resent) and livetemplate#557 (todos/update_03 and
 // update_06: an item whose {{if}} flipped is a ["u"], not a whole-range resend).
-require github.com/livetemplate/livetemplate v0.25.15
+require github.com/livetemplate/livetemplate v0.28.0
 
 replace github.com/livetemplate/lvt/components => ./components
 
