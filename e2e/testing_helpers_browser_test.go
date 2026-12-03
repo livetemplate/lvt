@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -83,6 +84,12 @@ func TestTestingHelpers_GeneratedResource(t *testing.T) {
 	addModal := e2etest.NewModalTester(test).
 		WithModalSelector("#add-modal").
 		WithOpenSelector(`[command="show-modal"][commandfor="add-modal"]`)
+	// Widget's price is typed as "9.50". The client sends that as a JSON
+	// string, because the number 9.5 would not print back as typed, and Bind
+	// rejected a string in a float field before livetemplate v0.28.0
+	// ("readNumberAsString: invalid number"). 29.99 prints back as typed, so
+	// it goes as a JSON number and covers the other wire form.
+	prices := map[string]float64{"Widget": 9.5, "Gadget": 29.99}
 	for i, name := range []string{"Widget", "Gadget"} {
 		// The success toast of the previous add sits over the Add button
 		// until it dismisses itself.
@@ -95,7 +102,7 @@ func TestTestingHelpers_GeneratedResource(t *testing.T) {
 		if err := addModal.WaitForOpen(5 * time.Second); err != nil {
 			t.Fatalf("Add modal did not open: %v", err)
 		}
-		if err := crud.Create(e2etest.TextField("name", name), e2etest.FloatField("price", 29.99)); err != nil {
+		if err := crud.Create(e2etest.TextField("name", name), e2etest.FloatField("price", prices[name])); err != nil {
 			t.Fatalf("Create %s: %v", name, err)
 		}
 		rows := fmt.Sprintf(`document.querySelectorAll('button[name="edit"][data-id]').length === %d`, i+1)
@@ -109,6 +116,16 @@ func TestTestingHelpers_GeneratedResource(t *testing.T) {
 
 	widgetID := recordIDByText(t, ctx, "Widget")
 	gadgetID := recordIDByText(t, ctx, "Gadget")
+
+	t.Run("add form stores a float typed as 9.50", func(t *testing.T) {
+		editModal := e2etest.NewModalTester(test).WithModalSelector("#edit-modal")
+		for name, id := range map[string]string{"Widget": widgetID, "Gadget": gadgetID} {
+			want := strconv.FormatFloat(prices[name], 'f', -1, 64)
+			if got := storedPrice(t, ctx, editModal, id); got != want {
+				t.Errorf("%s: edit form shows price %q, want %q", name, got, want)
+			}
+		}
+	})
 
 	t.Run("ModalTester OpenByAction and CloseByAction", func(t *testing.T) {
 		editModal := e2etest.NewModalTester(test).WithModalSelector("#edit-modal")
@@ -157,6 +174,34 @@ func TestTestingHelpers_GeneratedResource(t *testing.T) {
 	for _, l := range console.GetErrors() {
 		t.Errorf("browser console error: %s", l.Message)
 	}
+}
+
+// storedPrice opens the edit form for recordID, reads the price it was saved
+// with, and closes the form again.
+func storedPrice(t *testing.T, ctx context.Context, editModal *e2etest.ModalTester, recordID string) string {
+	t.Helper()
+	const priceInput = `#edit-modal input[name="price"]`
+	var price string
+	err := chromedp.Run(ctx,
+		chromedp.Click(fmt.Sprintf(`button[name="edit"][data-id=%q]`, recordID), chromedp.ByQuery),
+		waitFor(fmt.Sprintf(`(() => { const el = document.querySelector(%q); return el !== null && el.value !== ''; })()`, priceInput), 10*time.Second),
+	)
+	if err != nil {
+		t.Fatalf("Failed to open the edit form of record %s: %v", recordID, err)
+	}
+	if err := editModal.WaitForOpen(10 * time.Second); err != nil {
+		t.Fatalf("Edit form of record %s did not open: %v", recordID, err)
+	}
+	if err := chromedp.Run(ctx, chromedp.Value(priceInput, &price, chromedp.ByQuery)); err != nil {
+		t.Fatalf("Failed to read the price of record %s: %v", recordID, err)
+	}
+	if err := editModal.CloseByAction("cancel_edit"); err != nil {
+		t.Fatalf("Close edit form of record %s: %v", recordID, err)
+	}
+	if err := editModal.WaitForClose(10 * time.Second); err != nil {
+		t.Fatalf("Edit form of record %s did not close: %v", recordID, err)
+	}
+	return price
 }
 
 // recordText returns the text of the first cell in the table row for recordID.
