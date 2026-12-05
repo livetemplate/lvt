@@ -33,6 +33,11 @@ type Config struct {
 	// CookieName is the cookie that holds the PocketBase auth token.
 	// Default: "pb_auth".
 	CookieName string
+
+	// SecureCookies gives the auth and reset cookies the Secure flag even
+	// when the app URL in PocketBase's settings is not https://, for an app
+	// behind a proxy that ends TLS.
+	SecureCookies bool
 }
 
 func (c Config) withDefaults() Config {

@@ -253,7 +253,7 @@ Release LVT CLI v$new_version
             log_step "Creating nested module tag ${subdir}/v${new_version}"
             git tag -a "${subdir}/v${new_version}" -m "Release ${subdir}/v${new_version}"
         fi
-    done < <(find . -name "go.mod" -not -path "./vendor/*" -not -path "./.git/*" -not -path "./.worktrees/*" | grep -v "^\./go.mod$" | sort)
+    done < <(find . -name "go.mod" -not -path "./vendor/*" -not -path "./.git/*" -not -path "./.worktrees/*" -not -path "*/e2e/*" | grep -v "^\./go.mod$" | sort)
 
     log_info "Committed and tagged v$new_version"
 }
@@ -364,7 +364,7 @@ publish_github() {
         if [ "$subdir" != "." ]; then
             git push origin "${subdir}/v${new_version}"
         fi
-    done < <(find . -name "go.mod" -not -path "./vendor/*" -not -path "./.git/*" -not -path "./.worktrees/*" | grep -v "^\./go.mod$" | sort)
+    done < <(find . -name "go.mod" -not -path "./vendor/*" -not -path "./.git/*" -not -path "./.worktrees/*" -not -path "*/e2e/*" | grep -v "^\./go.mod$" | sort)
 
     log_info "Pushed to GitHub"
 
@@ -475,7 +475,7 @@ main() {
             subdir=$(dirname "$gomod")
             subdir=${subdir#./}
             [ "$subdir" != "." ] && expected+=("${subdir}/v$pending")
-        done < <(find . -name "go.mod" -not -path "./vendor/*" -not -path "./.git/*" -not -path "./.worktrees/*" | grep -v "^\./go.mod$" | sort)
+        done < <(find . -name "go.mod" -not -path "./vendor/*" -not -path "./.git/*" -not -path "./.worktrees/*" -not -path "*/e2e/*" | grep -v "^\./go.mod$" | sort)
 
         local t
         for t in "${expected[@]}"; do

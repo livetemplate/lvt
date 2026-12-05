@@ -1,0 +1,33 @@
+package pocketbase
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestWrite(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := Write("todos", "example.com/todos"); err != nil {
+		t.Fatal(err)
+	}
+	for file, want := range map[string]string{
+		"go.mod":           "module example.com/todos",
+		".gitignore":       "pb_data",
+		"main.go":          "lvtpb.Register",
+		"pages/index.tmpl": "{{define",
+	} {
+		raw, err := os.ReadFile(filepath.Join("todos", file))
+		if err != nil {
+			t.Errorf("%s: %v", file, err)
+			continue
+		}
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("%s does not contain %q:\n%s", file, want, raw)
+		}
+	}
+	if err := Write("todos", "example.com/todos"); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Errorf("second Write: got %v, want an already-exists error", err)
+	}
+}

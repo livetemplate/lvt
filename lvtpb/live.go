@@ -3,6 +3,8 @@ package lvtpb
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/apis"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
@@ -69,7 +71,9 @@ func (c *pageController) Mount(st State, ctx *livetemplate.Context) (State, erro
 	livetemplate.Stream(ctx, "live:"+col.Name, c.s.subscribe(col, auth),
 		func(st State, ev Event) (State, error) {
 			if ev.Resync {
-				rows, err := c.s.firstRead(col, auth)
+				// Read the user again, for a role changed since Mount. The
+				// broker client keeps the Mount-time record until reconnect.
+				rows, err := c.s.firstRead(col, c.s.authRecord(ctx.UserID()))
 				if err != nil {
 					return st, err
 				}
@@ -82,6 +86,21 @@ func (c *pageController) Mount(st State, ctx *livetemplate.Context) (State, erro
 	return st, nil
 }
 
+// checkLiveRule refuses a list rule that reads the request's headers,
+// query or body. A live page has no request (livetemplate#587), so such a
+// rule would see empty values and could show rows the REST API hides.
+func checkLiveRule(col *core.Collection) error {
+	if col.ListRule == nil {
+		return nil
+	}
+	for _, field := range []string{"@request.headers", "@request.query", "@request.body"} {
+		if strings.Contains(*col.ListRule, field) {
+			return fmt.Errorf("lvtpb: the list rule of %q uses %s, which live pages cannot see", col.Name, field)
+		}
+	}
+	return nil
+}
+
 // requestInfo is what the collection rules see for a page of auth. Pages
 // use the realtime context for the first read too, so a rule on
 // @request.context gives the same rows on load and on each update.
@@ -92,6 +111,9 @@ func requestInfo(auth *core.Record) *core.RequestInfo {
 // firstRead lists the rows of col that its list rule lets auth see, the way
 // PocketBase's list API does. A nil list rule allows only superusers.
 func (s *server) firstRead(col *core.Collection, auth *core.Record) ([]Row, error) {
+	if err := checkLiveRule(col); err != nil {
+		return nil, err
+	}
 	info := requestInfo(auth)
 	q := s.app.RecordQuery(col)
 	if !info.HasSuperuserAuth() {
@@ -110,8 +132,10 @@ func (s *server) firstRead(col *core.Collection, auth *core.Record) ([]Row, erro
 			}
 		}
 	}
-	// Insertion order, which is also where applyEvent appends a new row.
-	q.OrderBy("[[" + col.Name + ".rowid]] ASC")
+	if !col.IsView() {
+		// Insertion order, which is also where applyEvent appends a new row.
+		q.OrderBy("[[" + col.Name + ".rowid]] ASC")
+	}
 	var recs []*core.Record
 	if err := q.All(&recs); err != nil {
 		return nil, err

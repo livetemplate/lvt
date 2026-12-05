@@ -1,6 +1,7 @@
 package e2e_test
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -114,4 +115,29 @@ func TestAuth_SignUpChecksRules(t *testing.T) {
 			t.Fatalf("sign-up created an account under a create rule: %v", res)
 		}
 	})
+}
+
+// TestAuth_SignOutRefusesCrossSite: a form on another site cannot sign a
+// user out. Core's origin check covers the page actions, not this route.
+func TestAuth_SignOutRefusesCrossSite(t *testing.T) {
+	s := startServer(t)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for origin, want := range map[string]int{
+		"https://evil.example":                     http.StatusForbidden,
+		fmt.Sprintf("http://localhost:%d", s.port): http.StatusSeeOther,
+		"": http.StatusSeeOther,
+	} {
+		req, _ := http.NewRequest(http.MethodPost, s.url("/signout"), nil)
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("Origin %q: status %d, want %d", origin, resp.StatusCode, want)
+		}
+	}
 }

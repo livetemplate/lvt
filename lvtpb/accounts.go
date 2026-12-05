@@ -59,8 +59,9 @@ func resetResendKey(rec *core.Record) string {
 }
 
 // RequestReset emails a reset link in the background, at most once per 2
-// minutes for each account. It shows the same message, after the same
-// work, whether or not the email has an account.
+// minutes for each account. It shows the same message whether or not the
+// email has an account, and the email goes out after the reply, so the
+// reply time barely differs.
 func (c *authController) RequestReset(st State, ctx *livetemplate.Context) (State, error) {
 	ctx.SetFlash("success", "If that email has an account, a link to reset the password is on its way.")
 	col, err := c.s.authCollection()

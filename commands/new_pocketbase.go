@@ -40,7 +40,8 @@ func newPocketBase(appName, moduleName string) error {
 		cmd.Dir = appName
 		cmd.Env = append(os.Environ(), "GOWORK=off", "GOTOOLCHAIN=auto")
 		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("%s: %w\n%s", strings.Join(step, " "), err, out)
+			return fmt.Errorf("%s: %w\n%s\nThe app files are in %s. Fix the error, then run the command again inside it",
+				strings.Join(step, " "), err, out, appName)
 		}
 	}
 

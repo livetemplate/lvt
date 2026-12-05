@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
@@ -39,11 +40,12 @@ func (s *server) authRecord(userID string) *core.Record {
 	return rec
 }
 
-// secureCookies reports whether cookies get the Secure flag: when the app
-// URL in PocketBase's settings uses https. An action cannot see its request
-// yet (livetemplate#587), so the setting decides, not the request.
+// secureCookies reports whether cookies get the Secure flag: when
+// Config.SecureCookies is set or the app URL in PocketBase's settings uses
+// https. An action cannot see its request yet (livetemplate#587), so
+// configuration decides, not the request.
 func (s *server) secureCookies() bool {
-	return strings.HasPrefix(s.app.Settings().Meta.AppURL, "https://")
+	return s.cfg.SecureCookies || strings.HasPrefix(s.app.Settings().Meta.AppURL, "https://")
 }
 
 // authCookie is the cookie that holds the token, or deletes it when
@@ -68,10 +70,25 @@ func (s *server) decoyRecord(col *core.Collection) *core.Record {
 }
 
 // signOut deletes the cookie and goes to the sign-in page. It is a plain
-// POST, so it works from a form on any page.
+// POST, so it works from a form on any page. Core's origin check guards the
+// page actions but not this route, so it refuses a post from another site.
 func (s *server) signOut(e *core.RequestEvent) error {
+	if crossSite(e.Request) {
+		return e.ForbiddenError("Sign out from this site.", nil)
+	}
 	http.SetCookie(e.Response, s.authCookie("", -1))
 	return redirect(e, "/signin")
+}
+
+// crossSite reports whether r came from a page on another host, by its
+// Origin header. A request without one (an old browser, curl) passes.
+func crossSite(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return false
+	}
+	u, err := url.Parse(origin)
+	return err != nil || u.Host != r.Host
 }
 
 // authCollection is the collection users sign in to.
@@ -128,7 +145,8 @@ func (c *authController) SignIn(st State, ctx *livetemplate.Context) (State, err
 		// long as a wrong password and the timing does not tell them apart.
 		rec = c.s.decoyRecord(col)
 	}
-	if !rec.ValidatePassword(ctx.GetString("password")) || err != nil {
+	passwordOK := rec.ValidatePassword(ctx.GetString("password")) // always runs, see above
+	if err != nil || !passwordOK {
 		ctx.SetFlash("error", errSignIn)
 		return st, nil
 	}
@@ -140,7 +158,9 @@ func (c *authController) SignIn(st State, ctx *livetemplate.Context) (State, err
 }
 
 // SignUp creates the account through PocketBase's field validation, then
-// signs in when signInRefusal allows it. Only a public create rule ("")
+// signs in when signInRefusal allows it. A taken email shows PocketBase's
+// own "must be unique" error, as its REST API does; sign-in and reset do
+// not tell which emails have accounts. Only a public create rule ("")
 // takes sign-ups: lvtpb does not evaluate other create rules yet, so it
 // refuses them rather than skip them.
 func (c *authController) SignUp(st State, ctx *livetemplate.Context) (State, error) {
