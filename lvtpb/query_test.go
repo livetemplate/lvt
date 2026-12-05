@@ -108,3 +108,36 @@ func TestLive_PagedRows(t *testing.T) {
 		t.Errorf("default MaxRows = %d, want %d", d, DefaultMaxRows)
 	}
 }
+
+// TestCheckQueries_FailsFast: a named query whose filter or sort does not
+// build stops the app at start; a query on a collection that does not exist
+// yet is skipped.
+func TestCheckQueries_FailsFast(t *testing.T) {
+	a := newAuditApp(t, "owner = @request.auth.id")
+	for _, tc := range []struct {
+		q    *QueryDef
+		fail bool
+	}{
+		{Query(a.tasks.Name).Filter("title = 'x'").Sort("-title"), false},
+		{Query(a.tasks.Name).Filter("nosuchfield = 1"), true},
+		{Query(a.tasks.Name).Sort("nosuchfield"), true},
+		{Query("not_made_yet").Filter("anything = 1"), false},
+	} {
+		s, err := newServer(a, Config{Live: Queries{"q": tc.q}}.withDefaults())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.checkQueries(nil); (err != nil) != tc.fail {
+			t.Errorf("query %+v: error %v, want failure %v", *tc.q, err, tc.fail)
+		}
+	}
+}
+
+// TestQueryDef_BuildersCopy: one base query can feed two names.
+func TestQueryDef_BuildersCopy(t *testing.T) {
+	base := Query("tasks")
+	open, done := base.Filter("done = false"), base.Filter("done = true")
+	if base.filter != "" || open.filter != "done = false" || done.filter != "done = true" {
+		t.Errorf("base %q, open %q, done %q", base.filter, open.filter, done.filter)
+	}
+}

@@ -190,8 +190,11 @@ func (c *authController) SignUp(st State, ctx *livetemplate.Context) (State, err
 	if errors.As(err, &refused) {
 		c.s.visitorError(err)
 		msg := refused.Message
-		if refused.Status == http.StatusBadRequest || refused.Status == http.StatusForbidden {
+		switch refused.Status {
+		case http.StatusForbidden: // no create rule: only admins add accounts
 			msg = "This app does not take new accounts here."
+		case http.StatusBadRequest: // the create rule refused these details
+			msg = "This email cannot sign up here."
 		}
 		ctx.SetFlash("error", msg)
 		return st, nil
@@ -200,6 +203,9 @@ func (c *authController) SignUp(st State, ctx *livetemplate.Context) (State, err
 		return st, err
 	}
 	id, _ := row["id"].(string)
+	if id == "" {
+		return st, errors.New("The account was created, but signing in failed. Try signing in.")
+	}
 	rec, err := c.s.app.FindRecordById(col, id)
 	if err != nil {
 		return st, err

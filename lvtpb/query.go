@@ -26,19 +26,22 @@ type QueryDef struct {
 // it.
 func Query(collection string) *QueryDef { return &QueryDef{collection: collection} }
 
+// The builders return a copy, so one base query can feed several names.
+
 // Filter adds a PocketBase filter, such as "done = false". It is checked
 // apart from the list rule, so the two always combine with AND.
-func (q *QueryDef) Filter(filter string) *QueryDef { q.filter = filter; return q }
+func (q QueryDef) Filter(filter string) *QueryDef { q.filter = filter; return &q }
 
 // Sort orders the rows, such as "-created,title". A sorted query reads its
 // rows again on each create or update, so new rows land in order.
-func (q *QueryDef) Sort(sort string) *QueryDef { q.sort = sort; return q }
+func (q QueryDef) Sort(sort string) *QueryDef { q.sort = sort; return &q }
 
 // source is one live list on a page: a collection, or a named query on one.
 type source struct {
 	name   string // the key in State.Live
 	col    *core.Collection
 	filter string
+	params []dbx.Params // placeholder values for filter
 	sort   string
 }
 
@@ -91,13 +94,13 @@ func (s *server) applyRule(q *dbx.SelectQuery, col *core.Collection, info *core.
 // applyFilter narrows q by a query's own filter, in its own WHERE term, so
 // a filter such as "id = ” || id != ”" cannot reach past the rule. Like a
 // client filter in PocketBase's list API, it cannot read hidden fields.
-func (s *server) applyFilter(q *dbx.SelectQuery, col *core.Collection, info *core.RequestInfo, filter, sort string) error {
+func (s *server) applyFilter(q *dbx.SelectQuery, col *core.Collection, info *core.RequestInfo, filter, sort string, params ...dbx.Params) error {
 	if filter == "" && sort == "" {
 		return nil
 	}
 	resolver := core.NewRecordFieldResolver(s.app, col, info, false)
 	if filter != "" {
-		expr, err := search.FilterData(filter).BuildExpr(resolver)
+		expr, err := search.FilterData(filter).BuildExpr(resolver, params...)
 		if err != nil {
 			return fmt.Errorf("filter %q: %w", filter, err)
 		}

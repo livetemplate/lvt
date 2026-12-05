@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/http"
 	"path"
 	"slices"
@@ -51,7 +52,8 @@ type Config struct {
 	Controllers map[string]any
 
 	// MaxRows is the most rows that one live list holds. It keeps the
-	// oldest rows. Default: 500.
+	// oldest rows: once a list is full, a new row is saved but does not
+	// show on the page, and the server log warns. Default: 500.
 	MaxRows int
 }
 
@@ -146,6 +148,38 @@ func (s *server) recordRoutes() http.Handler {
 	return s.srv.Handler
 }
 
+// checkQueries builds each named query against its collection, so a typo
+// in a filter or sort stops the app at start instead of breaking a page
+// later. A query for a collection that does not exist yet is skipped, as a
+// page for one is. A query that no page uses gets a warning.
+func (s *server) checkQueries(pageNames []string) error {
+	used := map[string]bool{}
+	for _, name := range append(pageNames, "index") {
+		text, err := fs.ReadFile(s.pages, name+".tmpl")
+		if err != nil {
+			continue
+		}
+		for q := range pageQueries(text, s.cfg.Live) {
+			used[q] = true
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(s.cfg.Live)) {
+		q := s.cfg.Live[name]
+		if !used[name] {
+			s.app.Logger().Warn("lvtpb: no page uses this live query; use .Live."+name+" in a page file", "query", name)
+		}
+		col, err := s.app.FindCachedCollectionByNameOrId(q.collection)
+		if err != nil {
+			continue
+		}
+		probe := s.app.RecordQuery(col)
+		if err := s.applyFilter(probe, col, requestInfo(nil), q.filter, q.sort); err != nil {
+			return fmt.Errorf("Config.Live %q: %w", name, err)
+		}
+	}
+	return nil
+}
+
 // pager is a controller that embeds Page.
 type pager interface{ lvtpbPage() *Page }
 
@@ -206,6 +240,9 @@ func (s *server) bindRoutes(se *core.ServeEvent) error {
 	names, err := s.appPages()
 	if err != nil {
 		se.App.Logger().Error("lvtpb: list pages", "error", err)
+	}
+	if err := s.checkQueries(names); err != nil {
+		return err
 	}
 	for name := range s.cfg.Controllers {
 		if name != "index" && !slices.Contains(names, name) {

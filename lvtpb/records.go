@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 
+	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/ozzo-validation/v4"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"github.com/livetemplate/livetemplate"
@@ -39,13 +40,17 @@ func (p *Page) As(ctx *livetemplate.Context) Records {
 }
 
 // Find returns the rows of collection that the list rule lets the user see
-// and that match filter ("" for all), in insertion order.
-func (r Records) Find(collection, filter string) ([]Row, error) {
+// and that match filter ("" for all), in insertion order, with no row
+// limit. Pass values from a form through params, as {:name} placeholders
+// in filter, never by building the filter string from them:
+//
+//	recs.Find("tasks", "done = true && list = {:list}", dbx.Params{"list": id})
+func (r Records) Find(collection, filter string, params ...dbx.Params) ([]Row, error) {
 	col, err := r.s.app.FindCachedCollectionByNameOrId(collection)
 	if err != nil {
 		return nil, err
 	}
-	return r.s.find(source{name: col.Name, col: col, filter: filter}, r.auth, 0)
+	return r.s.find(source{name: col.Name, col: col, filter: filter, params: params}, r.auth, 0)
 }
 
 // Create adds a record through the create rule and returns it.
@@ -66,7 +71,7 @@ func (r Records) Delete(collection, id string) error {
 }
 
 // Create is the built-in action that adds a record to the page's
-// collection from the form's fields. A single relation to the auth
+// collection from the form's fields. Each single relation to the auth
 // collection that the form leaves out or empty is set to the signed-in
 // user; the create rule still checks it.
 func (p *Page) Create(st State, ctx *livetemplate.Context) (State, error) {
@@ -74,7 +79,10 @@ func (p *Page) Create(st State, ctx *livetemplate.Context) (State, error) {
 	if err != nil {
 		return st, err
 	}
-	data := formData(col, ctx)
+	data, err := formData(col, ctx)
+	if err != nil {
+		return st, err
+	}
 	recs := p.As(ctx)
 	if auth := recs.auth; auth != nil {
 		for _, f := range col.Fields {
@@ -95,7 +103,11 @@ func (p *Page) Update(st State, ctx *livetemplate.Context) (State, error) {
 	if err != nil {
 		return st, err
 	}
-	_, err = p.As(ctx).Update(col.Name, ctx.GetString("id"), formData(col, ctx))
+	data, err := formData(col, ctx)
+	if err != nil {
+		return st, err
+	}
+	_, err = p.As(ctx).Update(col.Name, ctx.GetString("id"), data)
 	return st, p.s.visitorError(err)
 }
 
@@ -113,7 +125,12 @@ func (p *Page) writable() (*core.Collection, error) {
 	if p.collection == "" {
 		return nil, errors.New("This page has no collection to change.")
 	}
-	return p.s.app.FindCachedCollectionByNameOrId(p.collection)
+	col, err := p.s.app.FindCachedCollectionByNameOrId(p.collection)
+	if err != nil {
+		p.s.app.Logger().Error("lvtpb: find collection", "collection", p.collection, "error", err)
+		return nil, errors.New("This page cannot change its records. The server log says why.")
+	}
+	return col, nil
 }
 
 // visitorError logs the PocketBase detail of a refused write. The visitor
@@ -128,10 +145,14 @@ func (s *server) visitorError(err error) error {
 
 // formData picks the form values that are fields of col. A form can carry
 // other values (a button's name, a hidden id), and PocketBase would treat
-// an unknown key as an error. Files arrive through uploads, not here.
-func formData(col *core.Collection, ctx *livetemplate.Context) map[string]any {
+// an unknown key as an error. Files arrive through uploads, not here. Any
+// field the form names goes to PocketBase, whose route applies the rules
+// and refuses hidden and manager-only fields, as for the REST API.
+func formData(col *core.Collection, ctx *livetemplate.Context) (map[string]any, error) {
 	var raw map[string]any
-	_ = ctx.Bind(&raw)
+	if err := ctx.Bind(&raw); err != nil {
+		return nil, fmt.Errorf("The form could not be read: %w", err)
+	}
 	data := map[string]any{}
 	for _, f := range col.Fields {
 		name := f.GetName()
@@ -152,7 +173,7 @@ func formData(col *core.Collection, ctx *livetemplate.Context) map[string]any {
 			data["passwordConfirm"] = v
 		}
 	}
-	return data
+	return data, nil
 }
 
 // formBool reads a checkbox. Over a WebSocket the client sends true or
@@ -216,8 +237,11 @@ func writeResult(method string, status int, body []byte) (Row, error) {
 		if status == http.StatusNoContent {
 			return nil, nil
 		}
+		// The write happened: a body that does not parse is no reason to
+		// tell the visitor it failed, and a retry could write twice.
 		var row Row
-		return row, json.Unmarshal(body, &row)
+		_ = json.Unmarshal(body, &row)
+		return row, nil
 	}
 	var apiErr struct {
 		Message string                              `json:"message"`
@@ -236,7 +260,7 @@ func writeResult(method string, status int, body []byte) (Row, error) {
 	case status == http.StatusTooManyRequests:
 		we.Message = "Too many changes at once. Try again in a moment."
 	case status == http.StatusForbidden:
-		we.Message = "Only an admin can do this."
+		we.Message = "You are not allowed to do this."
 	case status == http.StatusNotFound:
 		we.Message = notFoundMessage
 	case status == http.StatusBadRequest && method == http.MethodPost:

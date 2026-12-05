@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"testing"
 
+	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/ozzo-validation/v4"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
@@ -149,6 +150,8 @@ func TestFormBool(t *testing.T) {
 		{false, false},
 		{"on", true},
 		{"On", true},
+		{float64(1), float64(1)},
+		{[]any{true}, true},
 		{"false", "false"},
 		{[]any{"false", "on"}, true},
 		{[]any{"false"}, "false"},
@@ -156,5 +159,44 @@ func TestFormBool(t *testing.T) {
 		if got := formBool(tc.in); got != tc.want {
 			t.Errorf("formBool(%v) = %v, want %v", tc.in, got, tc.want)
 		}
+	}
+}
+
+// TestRecords_FormCannotSetProtectedFields: a form can name any field, so
+// the route must refuse what the REST API refuses. A user cannot mark their
+// own account verified, and the hidden tokenKey cannot be set.
+func TestRecords_FormCannotSetProtectedFields(t *testing.T) {
+	a, p := writeApp(t)
+	users, err := a.FindCollectionByNameOrId("users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	users.UpdateRule = types.Pointer("id = @request.auth.id")
+	if err := a.Save(users); err != nil {
+		t.Fatal(err)
+	}
+	before := a.alice.TokenKey()
+	_, err = p.As(act(a.alice, "", nil)).Update("users", a.alice.Id, map[string]any{"verified": true, "tokenKey": "forged"})
+	after, ferr := a.FindRecordById("users", a.alice.Id)
+	if ferr != nil {
+		t.Fatal(ferr)
+	}
+	if after.Verified() || after.TokenKey() != before {
+		t.Errorf("a form set protected fields (err %v): verified=%v tokenKey changed=%v", err, after.Verified(), after.TokenKey() != before)
+	}
+}
+
+// TestRecords_FindParams: Find takes form values as placeholders, so a value
+// cannot change the filter.
+func TestRecords_FindParams(t *testing.T) {
+	a, p := writeApp(t)
+	a.addTask(t, a.alice, "mine", "")
+	recs := p.As(act(a.alice, "", nil))
+	rows, err := recs.Find(a.tasks.Name, "title = {:t}", dbx.Params{"t": "x' || title != '"})
+	if err != nil || len(rows) != 0 {
+		t.Errorf("an injected value matched %d rows (%v), want 0", len(rows), err)
+	}
+	if rows, _ := recs.Find(a.tasks.Name, "title = {:t}", dbx.Params{"t": "mine"}); len(rows) != 1 {
+		t.Errorf("found %d rows by placeholder, want 1", len(rows))
 	}
 }

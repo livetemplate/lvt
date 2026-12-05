@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -64,7 +65,8 @@ func (p *Page) sources() []source {
 			out = append(out, source{name: col.Name, col: col})
 		}
 	}
-	for name, q := range p.queries {
+	for _, name := range slices.Sorted(maps.Keys(p.queries)) {
+		q := p.queries[name]
 		if col, err := p.s.app.FindCachedCollectionByNameOrId(q.collection); err == nil {
 			out = append(out, source{name: name, col: col, filter: q.filter, sort: q.sort})
 		}
@@ -152,7 +154,7 @@ func (s *server) find(src source, auth *core.Record, limit int, ids ...string) (
 	if !allowed {
 		return []Row{}, nil
 	}
-	if err := s.applyFilter(q, src.col, info, src.filter, src.sort); err != nil {
+	if err := s.applyFilter(q, src.col, info, src.filter, src.sort, src.params...); err != nil {
 		return nil, err
 	}
 	if len(ids) > 0 {
@@ -168,6 +170,9 @@ func (s *server) find(src source, auth *core.Record, limit int, ids ...string) (
 	var recs []*core.Record
 	if err := q.All(&recs); err != nil {
 		return nil, err
+	}
+	if limit > 0 && len(recs) == limit && len(ids) == 0 {
+		s.app.Logger().Warn("lvtpb: a live list is full; newer rows do not show", "list", src.name, "maxRows", limit)
 	}
 	rows := make([]Row, 0, len(recs))
 	for _, rec := range recs {
@@ -303,7 +308,7 @@ func applyRecheck(rows []Row, ids []string, found []Row, max int) []Row {
 		row, ok := byID[id]
 		switch {
 		case ok && at >= 0:
-			rows[at] = row
+			rows[at] = row // in place: core runs one apply at a time per page
 		case ok && (max == 0 || len(rows) < max):
 			rows = append(rows, row)
 		case !ok && at >= 0:

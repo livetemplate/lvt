@@ -18,6 +18,10 @@
 // filter is checked apart from the list rule, so it can narrow what a user
 // sees but never widen it.
 //
+// A form can name any field of the collection. The write rules decide what
+// a user may set, exactly as for the REST API: guard sensitive fields in
+// the rules, for example with @request.body.role:isset = false.
+//
 // Config.Controllers adds Go actions to a page. A controller embeds Page,
 // and Page.As gives it Find, Create, Update and Delete as the signed-in
 // user, under the collection rules.
@@ -62,5 +66,6 @@
 // would see empty values.
 //
 // A live list holds at most Config.MaxRows rows (500 by default), the
-// oldest first. There is no paging yet.
+// oldest first. Once a list is full, a new row is saved but does not show
+// on the page, and the server log warns. There is no paging yet.
 package lvtpb

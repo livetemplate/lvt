@@ -105,7 +105,7 @@ func TestAuth_SignUpChecksRules(t *testing.T) {
 		s := startServer(t, "PB_USERS_CREATE_RULE=@request.body.email ~ '@example.org'")
 		b := newBrowser(t, startChrome(t))
 		if err := chromedp.Run(b.ctx, signUp(s, "erin@example.com", "erin-password"),
-			e2etest.WaitForText(`body`, "does not take new accounts", 10*time.Second),
+			e2etest.WaitForText(`body`, "This email cannot sign up here.", 10*time.Second),
 		); err != nil {
 			t.Fatal(err)
 		}
