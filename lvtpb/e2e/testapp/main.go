@@ -1,0 +1,122 @@
+// Command testapp is the app that the lvtpb e2e tests run: lvtpb.Register
+// plus test knobs, all read from the environment.
+//
+//	PORT            listen port
+//	PB_DATA         data directory
+//	PAGES           page templates directory (default ./pages next to the binary's source)
+//	SEED_USERS      "email:password,..." users
+//	SEED_SUPERUSER  "email:password"
+//	PB_AUTH_RULE    the auth rule of the users collection
+//	PB_USERS_LIST_RULE the list rule of the users collection
+//	PB_MFA          "true" turns MFA on for users
+//	PB_MAIL_LOG     "true" prints each email instead of sending it
+package main
+
+import (
+	"fmt"
+	"log"
+	"os"
+	"strings"
+
+	"ganigeorgiev.com/pocketbase/pocketbase"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
+	"github.com/livetemplate/lvt/lvtpb"
+)
+
+func main() {
+	app := pocketbase.NewWithConfig(pocketbase.Config{
+		DefaultDataDir:  os.Getenv("PB_DATA"),
+		HideStartBanner: true,
+	})
+	lvtpb.Register(app, lvtpb.Config{Pages: os.DirFS(envOr("PAGES", "pages"))})
+
+	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
+		if err := seed(se.App); err != nil {
+			return err
+		}
+		return se.Next()
+	})
+	if os.Getenv("PB_MAIL_LOG") == "true" {
+		app.OnMailerSend().BindFunc(func(e *core.MailerEvent) error {
+			fmt.Printf("MAIL to=%s subject=%q html=%s\n", e.Message.To[0].Address, e.Message.Subject, e.Message.HTML)
+			return nil // printed instead of sent
+		})
+	}
+
+	app.RootCmd.SetArgs([]string{"serve", "--http=0.0.0.0:" + envOr("PORT", "8090")})
+	if err := app.Start(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func seed(app core.App) error {
+	users, err := app.FindCollectionByNameOrId("users")
+	if err != nil {
+		return err
+	}
+	if rule, ok := os.LookupEnv("PB_AUTH_RULE"); ok {
+		users.AuthRule = types.Pointer(rule)
+	}
+	if rule, ok := os.LookupEnv("PB_USERS_LIST_RULE"); ok {
+		users.ListRule = types.Pointer(rule)
+	}
+	if os.Getenv("PB_MFA") == "true" {
+		users.MFA.Enabled = true
+		users.OTP.Enabled = true
+	}
+	if err := app.Save(users); err != nil {
+		return err
+	}
+
+	// tasks: each user sees and changes only their own.
+	if _, err := app.FindCollectionByNameOrId("tasks"); err != nil {
+		tasks := core.NewBaseCollection("tasks")
+		owner := types.Pointer("owner = @request.auth.id")
+		tasks.ListRule, tasks.ViewRule, tasks.UpdateRule, tasks.DeleteRule = owner, owner, owner, owner
+		tasks.CreateRule = types.Pointer("@request.auth.id != '' && owner = @request.auth.id")
+		tasks.Fields.Add(
+			&core.TextField{Name: "title", Required: true},
+			&core.BoolField{Name: "done"},
+			&core.RelationField{Name: "owner", CollectionId: users.Id, MaxSelect: 1, Required: true},
+		)
+		if err := app.Save(tasks); err != nil {
+			return err
+		}
+	}
+
+	for _, cred := range strings.Split(os.Getenv("SEED_USERS"), ",") {
+		if err := ensureAccount(app, "users", cred); err != nil {
+			return err
+		}
+	}
+	return ensureAccount(app, core.CollectionNameSuperusers, os.Getenv("SEED_SUPERUSER"))
+}
+
+func ensureAccount(app core.App, collection, cred string) error {
+	email, password, ok := strings.Cut(cred, ":")
+	if !ok {
+		return nil
+	}
+	if _, err := app.FindAuthRecordByEmail(collection, email); err == nil {
+		return nil
+	}
+	col, err := app.FindCollectionByNameOrId(collection)
+	if err != nil {
+		return err
+	}
+	rec := core.NewRecord(col)
+	rec.SetEmail(email)
+	rec.SetPassword(password)
+	if err := app.Save(rec); err != nil {
+		return fmt.Errorf("seed %s %s: %w", collection, email, err)
+	}
+	return nil
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}

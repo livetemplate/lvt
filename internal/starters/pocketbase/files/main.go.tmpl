@@ -1,0 +1,40 @@
+// Command {{.Name}} is a PocketBase app with live pages from lvtpb.
+//
+//	go run . serve        start the app on http://127.0.0.1:8090
+//	open /_/              PocketBase's dashboard, to add collections
+//	pages/<name>.tmpl     a page at /<name>; a collection called <name> is .Live.<name>
+package main
+
+import (
+	"embed"
+	"io/fs"
+	"log"
+
+	"ganigeorgiev.com/pocketbase/pocketbase"
+	"ganigeorgiev.com/pocketbase/pocketbase/plugins/migratecmd"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/osutils"
+	"github.com/livetemplate/lvt/lvtpb"
+
+	_ "{{.Module}}/pb_migrations"
+)
+
+//go:embed pages
+var embedded embed.FS
+
+func main() {
+	pages, err := fs.Sub(embedded, "pages")
+	if err != nil {
+		log.Fatal(err)
+	}
+	app := pocketbase.New()
+	// Under go run, each dashboard change to a collection writes a migration
+	// into pb_migrations/. Commit them: they rebuild the schema anywhere.
+	migratecmd.MustRegister(app, app.RootCmd, migratecmd.Config{
+		Dir:         "pb_migrations",
+		Automigrate: osutils.IsProbablyGoRun(),
+	})
+	lvtpb.Register(app, lvtpb.Config{Pages: pages})
+	if err := app.Start(); err != nil {
+		log.Fatal(err)
+	}
+}

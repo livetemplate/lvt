@@ -1,0 +1,16 @@
+{{define "title"}}Create an account{{end}}
+{{define "page"}}
+<article>
+  <h1>Create an account</h1>
+  <form method="post" lvt-form:no-intercept>
+    <label>Email <input type="email" name="email" autocomplete="email" required {{.lvt.AriaInvalid "email"}}></label>
+    {{.lvt.ErrorTag "email"}}
+    <label>Password <input type="password" name="password" autocomplete="new-password" required {{.lvt.AriaInvalid "password"}}></label>
+    {{.lvt.ErrorTag "password"}}
+    <label>Password again <input type="password" name="passwordConfirm" autocomplete="new-password" required {{.lvt.AriaInvalid "passwordConfirm"}}></label>
+    {{.lvt.ErrorTag "passwordConfirm"}}
+    <button name="sign-up">Create account</button>
+  </form>
+  <p><a href="/signin">I have an account</a></p>
+</article>
+{{end}}

@@ -1,0 +1,12 @@
+{{define "title"}}Sign in{{end}}
+{{define "page"}}
+<article>
+  <h1>Sign in</h1>
+  <form method="post" lvt-form:no-intercept>
+    <label>Email <input type="email" name="email" autocomplete="email" required></label>
+    <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
+    <button name="sign-in">Sign in</button>
+  </form>
+  <p><a href="/signup">Create an account</a> · <a href="/forgot-password">Forgot your password?</a></p>
+</article>
+{{end}}

@@ -267,6 +267,15 @@ build_and_test() {
     }
     log_info "Tests passed"
 
+    # lvtpb is a nested module on a newer Go (PocketBase needs 1.27), so the
+    # root `go test ./...` skips it. Its browser tests run in CI.
+    log_step "Running lvtpb unit tests..."
+    (cd lvtpb && GOWORK=off GOTOOLCHAIN=auto go test ./... -timeout=300s) || {
+        log_error "lvtpb tests failed, aborting release"
+        exit 1
+    }
+    log_info "lvtpb tests passed"
+
     log_step "Building LVT CLI..."
     GOWORK=off go build -o /tmp/lvt . || {
         log_error "Build failed, aborting release"

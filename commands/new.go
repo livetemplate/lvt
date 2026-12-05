@@ -33,6 +33,7 @@ func New(args []string) error {
 	devMode := false            // Default to production (use CDN)
 	kit := "multi"              // Default kit
 	stylesAdapter := "tailwind" // Default style adapter
+	pocketBase := false
 
 	// Check for flags
 	for i := 1; i < len(args); i++ {
@@ -44,10 +45,16 @@ func New(args []string) error {
 		} else if args[i] == "--kit" && i+1 < len(args) {
 			kit = args[i+1]
 			i++ // Skip next arg
+		} else if args[i] == "--pocketbase" {
+			pocketBase = true
 		} else if args[i] == "--styles" && i+1 < len(args) {
 			stylesAdapter = args[i+1]
 			i++ // Skip next arg
 		}
+	}
+
+	if pocketBase {
+		return newPocketBase(appName, moduleName)
 	}
 
 	// Validate styles adapter
