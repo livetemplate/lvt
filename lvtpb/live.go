@@ -289,7 +289,7 @@ func (s *server) recheck(c *liveClient, rows []Row) []Row {
 			found = nil
 		}
 	}
-	rows = applyRecheck(rows, append(ids, gone...), found, s.cfg.MaxRows)
+	rows = applyRecheck(rows, slices.Concat(ids, gone), found, s.cfg.MaxRows)
 	c.setHeld(rowIDs(rows))
 	return rows
 }

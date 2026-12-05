@@ -53,13 +53,14 @@ func (r Records) Find(collection, filter string, params ...dbx.Params) ([]Row, e
 	return r.s.find(source{name: col.Name, col: col, filter: filter, params: params}, r.auth, 0)
 }
 
-// Create adds a record through the create rule and returns it.
+// Create adds a record through the create rule and returns it. The row is
+// nil if PocketBase's answer could not be read; the record was still saved.
 func (r Records) Create(collection string, data map[string]any) (Row, error) {
 	return r.s.writeRecord(r.auth, http.MethodPost, collection, "", data)
 }
 
 // Update changes the given fields of a record through the update rule and
-// returns it.
+// returns it. As with Create, the row is nil if the answer could not be read.
 func (r Records) Update(collection, id string, data map[string]any) (Row, error) {
 	return r.s.writeRecord(r.auth, http.MethodPatch, collection, id, data)
 }
@@ -87,7 +88,7 @@ func (p *Page) Create(st State, ctx *livetemplate.Context) (State, error) {
 	if auth := recs.auth; auth != nil {
 		for _, f := range col.Fields {
 			rel, ok := f.(*core.RelationField)
-			if ok && rel.MaxSelect <= 1 && rel.CollectionId == auth.Collection().Id && ctx.GetString(rel.Name) == "" {
+			if ok && rel.MaxSelect <= 1 && rel.CollectionId == auth.Collection().Id && (data[rel.Name] == nil || data[rel.Name] == "") {
 				data[rel.Name] = auth.Id
 			}
 		}
@@ -240,14 +241,21 @@ func (s *server) checkWriteRule(method, collection string) error {
 	if err != nil {
 		return nil // the route answers 404
 	}
-	rule := map[string]*string{http.MethodPost: col.CreateRule, http.MethodPatch: col.UpdateRule, http.MethodDelete: col.DeleteRule}[method]
-	if rule == nil {
-		return nil
+	rules := map[string]*string{
+		"write": map[string]*string{http.MethodPost: col.CreateRule, http.MethodPatch: col.UpdateRule, http.MethodDelete: col.DeleteRule}[method],
 	}
-	for _, field := range []string{"@request.headers", "@request.query"} {
-		if strings.Contains(*rule, field) {
-			return &WriteError{Status: http.StatusForbidden, Message: "This page cannot make this change. The server log says why.",
-				Detail: fmt.Sprintf("the %s rule of %q uses %s, which page writes cannot send", method, col.Name, field)}
+	if col.IsAuth() {
+		rules["manage"] = col.ManageRule // PocketBase checks it on auth writes
+	}
+	for kind, rule := range rules {
+		if rule == nil {
+			continue
+		}
+		for _, field := range []string{"@request.headers", "@request.query"} {
+			if strings.Contains(*rule, field) {
+				return &WriteError{Status: http.StatusForbidden, Message: "This page cannot make this change. The server log says why.",
+					Detail: fmt.Sprintf("the %s rule of %q (%s) uses %s, which page writes cannot send", kind, col.Name, method, field)}
+			}
 		}
 	}
 	return nil
