@@ -82,21 +82,28 @@ func (c *authController) Mount(st State, ctx *livetemplate.Context) (State, erro
 	return st, joinUserTopic(ctx)
 }
 
-// SignIn checks the email and password, then the collection's auth rule.
-// Collections with MFA on are refused, because lvtpb cannot ask for the
-// second factor yet.
+// signInRefusal returns why rec cannot sign in, or "" when it can. Every
+// path that hands out a token checks it: the collection must allow
+// password sign-in, have MFA off (these pages cannot ask for a second
+// factor yet), and its auth rule must pass for rec.
+func (s *server) signInRefusal(col *core.Collection, rec *core.Record) string {
+	switch {
+	case col.MFA.Enabled:
+		return "This app needs a second sign-in step, which these pages cannot do yet."
+	case !col.PasswordAuth.Enabled:
+		return "Signing in with a password is turned off."
+	}
+	if ok, _ := s.app.CanAccessRecord(rec, &core.RequestInfo{Method: http.MethodPost}, col.AuthRule); !ok {
+		return "This account cannot sign in."
+	}
+	return ""
+}
+
+// SignIn checks the email and password, then signInRefusal.
 func (c *authController) SignIn(st State, ctx *livetemplate.Context) (State, error) {
 	col, err := c.s.authCollection()
 	if err != nil {
 		return st, err
-	}
-	if col.MFA.Enabled {
-		ctx.SetFlash("error", "This app needs a second sign-in step, which these pages cannot do yet.")
-		return st, nil
-	}
-	if !col.PasswordAuth.Enabled {
-		ctx.SetFlash("error", "Signing in with a password is turned off.")
-		return st, nil
 	}
 	email := strings.TrimSpace(ctx.GetString("email"))
 	rec, err := c.s.app.FindAuthRecordByEmail(col, email)
@@ -104,21 +111,24 @@ func (c *authController) SignIn(st State, ctx *livetemplate.Context) (State, err
 		ctx.SetFlash("error", errSignIn)
 		return st, nil
 	}
-	if ok, _ := c.s.app.CanAccessRecord(rec, &core.RequestInfo{Method: http.MethodPost}, col.AuthRule); !ok {
-		ctx.SetFlash("error", "This account cannot sign in.")
+	if why := c.s.signInRefusal(col, rec); why != "" {
+		ctx.SetFlash("error", why)
 		return st, nil
 	}
 	return st, c.signInAs(ctx, rec)
 }
 
-// SignUp creates the account through PocketBase's validation, then signs in.
+// SignUp creates the account through PocketBase's field validation, then
+// signs in when signInRefusal allows it. Only a public create rule ("")
+// takes sign-ups: lvtpb does not evaluate other create rules yet, so it
+// refuses them rather than skip them.
 func (c *authController) SignUp(st State, ctx *livetemplate.Context) (State, error) {
 	col, err := c.s.authCollection()
 	if err != nil {
 		return st, err
 	}
-	if col.CreateRule == nil {
-		ctx.SetFlash("error", "This app does not take new accounts.")
+	if col.CreateRule == nil || *col.CreateRule != "" {
+		ctx.SetFlash("error", "This app does not take new accounts here.")
 		return st, nil
 	}
 	password, err := confirmedPassword(ctx)
@@ -130,6 +140,10 @@ func (c *authController) SignUp(st State, ctx *livetemplate.Context) (State, err
 	rec.SetPassword(password)
 	if err := c.s.app.Save(rec); err != nil {
 		return st, err
+	}
+	if why := c.s.signInRefusal(col, rec); why != "" {
+		ctx.SetFlash("success", "Your account is ready. "+why)
+		return st, nil
 	}
 	return st, c.signInAs(ctx, rec)
 }

@@ -3,9 +3,11 @@ package lvtpb
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/mails"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/routine"
 	"github.com/livetemplate/livetemplate"
 )
 
@@ -50,21 +52,43 @@ func resetTokenCookie(token string, maxAge int) *http.Cookie {
 	}
 }
 
-// RequestReset emails a reset link. It shows the same message whether or
-// not the email has an account.
+// resetResendKey is PocketBase's own throttle key for reset emails, so
+// this page and the REST API share one limit of one email per 2 minutes.
+func resetResendKey(rec *core.Record) string {
+	return "@limitPasswordResetEmail_" + rec.Collection().Id + rec.Id
+}
+
+// RequestReset emails a reset link in the background, at most once per 2
+// minutes for each account. It shows the same message, after the same
+// work, whether or not the email has an account.
 func (c *authController) RequestReset(st State, ctx *livetemplate.Context) (State, error) {
-	email := strings.TrimSpace(ctx.GetString("email"))
-	if rec, err := c.s.app.FindAuthRecordByEmail(c.s.cfg.AuthCollection, email); err == nil {
-		if err := mails.SendRecordPasswordReset(c.s.app, rec); err != nil {
-			c.s.app.Logger().Error("lvtpb: send reset email", "error", err)
-		}
-	}
 	ctx.SetFlash("success", "If that email has an account, a link to reset the password is on its way.")
+	col, err := c.s.authCollection()
+	if err != nil || !col.PasswordAuth.Enabled {
+		return st, err
+	}
+	rec, err := c.s.app.FindAuthRecordByEmail(col, strings.TrimSpace(ctx.GetString("email")))
+	if err != nil {
+		return st, nil
+	}
+	app, key := c.s.app, resetResendKey(rec)
+	if app.Store().Has(key) {
+		return st, nil
+	}
+	app.Store().Set(key, struct{}{})
+	time.AfterFunc(2*time.Minute, func() { app.Store().Remove(key) })
+	routine.FireAndForget(func() {
+		if err := mails.SendRecordPasswordReset(app, rec); err != nil {
+			app.Logger().Error("lvtpb: send reset email", "error", err)
+		}
+	})
 	return st, nil
 }
 
-// ResetPassword sets the new password. The new password changes the
-// tokenKey, so the user's other pages sign out.
+// ResetPassword sets the new password, then asks the user to sign in with
+// it. It never signs in by itself: the reset link could be for an account
+// that someone else owns, sent to trick this browser into using it. The new
+// password changes the tokenKey, so the account's open pages sign out.
 func (c *authController) ResetPassword(st State, ctx *livetemplate.Context) (State, error) {
 	cookie, err := ctx.GetCookie(resetCookie)
 	if err != nil {
@@ -88,5 +112,6 @@ func (c *authController) ResetPassword(st State, ctx *livetemplate.Context) (Sta
 		return st, err
 	}
 	_ = ctx.SetCookie(resetTokenCookie("", -1))
-	return st, c.signInAs(ctx, rec)
+	ctx.SetFlash("success", "Your password is saved. Sign in with it.")
+	return st, nil
 }

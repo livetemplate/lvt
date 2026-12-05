@@ -261,13 +261,32 @@ func TestAccounts_PasswordReset(t *testing.T) {
 		chromedp.SendKeys(`input[name="password"]`, newPw, chromedp.ByQuery),
 		chromedp.SendKeys(`input[name="passwordConfirm"]`, newPw, chromedp.ByQuery),
 		chromedp.Click(`button[name="reset-password"]`, chromedp.ByQuery),
-		e2etest.WaitForText(`[data-testid="auth-email"]`, alice, 10*time.Second),
+		e2etest.WaitForText(`body`, "Your password is saved", 10*time.Second),
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if html := bodyHTML(t, b.ctx); strings.Contains(html, "token=") {
-		t.Errorf("reset token is in the page:\n%s", html)
+	// A reset never signs in by itself: the link may be for someone else's account.
+	if html := bodyHTML(t, b.ctx); strings.Contains(html, `data-testid="auth-email"`) || strings.Contains(html, "token=") {
+		t.Errorf("after the reset:\n%s", html)
 	}
-	s.signInAPI(t, "users", alice, newPw)
+	if err := signIn(b.ctx, s, alice, newPw); err != nil {
+		t.Fatal(err)
+	}
+
+	// A second request within 2 minutes sends no second email.
+	err = chromedp.Run(b.ctx,
+		chromedp.Navigate(chromeURL(s, "/forgot-password")),
+		chromedp.WaitVisible(`input[name="email"]`, chromedp.ByQuery),
+		chromedp.SendKeys(`input[name="email"]`, alice, chromedp.ByQuery),
+		chromedp.Click(`button[name="request-reset"]`, chromedp.ByQuery),
+		e2etest.WaitForText(`body`, "a link to reset the password is on its way", 10*time.Second),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	if n := strings.Count(s.log.String(), "MAIL to="+alice); n != 1 {
+		t.Errorf("want 1 reset email within 2 minutes, got %d", n)
+	}
 }

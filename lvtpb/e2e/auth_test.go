@@ -1,6 +1,8 @@
 package e2e_test
 
 import (
+	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -70,4 +72,46 @@ func TestAuth_MFACollectionRefused(t *testing.T) {
 	if html := bodyHTML(t, b.ctx); strings.Contains(html, `data-testid="auth-email"`) {
 		t.Fatalf("signed in to an MFA collection:\n%s", html)
 	}
+}
+
+func signUp(s *server, email, password string) chromedp.Tasks {
+	return chromedp.Tasks{
+		chromedp.Navigate(chromeURL(s, "/signup")),
+		chromedp.WaitVisible(`input[name="email"]`, chromedp.ByQuery),
+		chromedp.SendKeys(`input[name="email"]`, email, chromedp.ByQuery),
+		chromedp.SendKeys(`input[name="password"]`, password, chromedp.ByQuery),
+		chromedp.SendKeys(`input[name="passwordConfirm"]`, password, chromedp.ByQuery),
+		chromedp.Click(`button[name="sign-up"]`, chromedp.ByQuery),
+	}
+}
+
+// TestAuth_SignUpChecksRules: sign-up gives no token that sign-in would
+// refuse, and refuses a create rule that lvtpb cannot evaluate yet.
+func TestAuth_SignUpChecksRules(t *testing.T) {
+	t.Run("auth rule", func(t *testing.T) {
+		s := startServer(t, "PB_AUTH_RULE=verified = true")
+		b := newBrowser(t, startChrome(t))
+		if err := chromedp.Run(b.ctx, signUp(s, "dave@example.com", "dave-password"),
+			e2etest.WaitForText(`body`, "This account cannot sign in.", 10*time.Second),
+		); err != nil {
+			t.Fatal(err)
+		}
+		if html := bodyHTML(t, b.ctx); strings.Contains(html, `data-testid="auth-email"`) {
+			t.Fatalf("signed in although the auth rule refuses:\n%s", html)
+		}
+	})
+	t.Run("create rule", func(t *testing.T) {
+		s := startServer(t, "PB_USERS_CREATE_RULE=@request.body.email ~ '@example.org'")
+		b := newBrowser(t, startChrome(t))
+		if err := chromedp.Run(b.ctx, signUp(s, "erin@example.com", "erin-password"),
+			e2etest.WaitForText(`body`, "does not take new accounts", 10*time.Second),
+		); err != nil {
+			t.Fatal(err)
+		}
+		adminTok, _ := s.signInAPI(t, "_superusers", admin, adminPw)
+		res := s.api(t, http.MethodGet, "/api/collections/users/records?filter="+url.QueryEscape("email='erin@example.com'"), adminTok, nil)
+		if n, _ := res["totalItems"].(float64); n != 0 {
+			t.Fatalf("sign-up created an account under a create rule: %v", res)
+		}
+	})
 }

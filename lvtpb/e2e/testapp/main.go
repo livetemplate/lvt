@@ -8,6 +8,7 @@
 //	SEED_SUPERUSER  "email:password"
 //	PB_AUTH_RULE    the auth rule of the users collection
 //	PB_USERS_LIST_RULE the list rule of the users collection
+//	PB_USERS_CREATE_RULE the create rule of the users collection
 //	PB_MFA          "true" turns MFA on for users
 //	PB_MAIL_LOG     "true" prints each email instead of sending it
 package main
@@ -60,6 +61,9 @@ func seed(app core.App) error {
 	}
 	if rule, ok := os.LookupEnv("PB_USERS_LIST_RULE"); ok {
 		users.ListRule = types.Pointer(rule)
+	}
+	if rule, ok := os.LookupEnv("PB_USERS_CREATE_RULE"); ok {
+		users.CreateRule = types.Pointer(rule)
 	}
 	if os.Getenv("PB_MFA") == "true" {
 		users.MFA.Enabled = true
