@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 
@@ -16,6 +17,9 @@ const lvtpbModule = "github.com/livetemplate/lvt/lvtpb"
 // version of this lvt binary. LVT_LVTPB_DIR points the app at a local lvtpb
 // checkout instead, for work on lvt itself.
 func newPocketBase(appName, moduleName string) error {
+	if appName != filepath.Base(appName) || appName == "." || appName == ".." {
+		return fmt.Errorf("app name %q must be a plain directory name", appName)
+	}
 	fmt.Printf("Creating new PocketBase app: %s\n", appName)
 	if err := pocketbase.Write(appName, moduleName); err != nil {
 		return err
@@ -23,6 +27,10 @@ func newPocketBase(appName, moduleName string) error {
 
 	steps := [][]string{}
 	if dir := os.Getenv("LVT_LVTPB_DIR"); dir != "" {
+		dir, err := filepath.Abs(dir) // the go commands run inside the app directory
+		if err != nil {
+			return err
+		}
 		// The replace points at the checkout. The require needs some version
 		// for the replace to apply to; v0.0.0 is never fetched, and the go mod
 		// tidy below fills in lvtpb's own requirements.

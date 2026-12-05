@@ -27,6 +27,11 @@
 // user that affects a list rule, such as a new role, shows after the page
 // reconnects or reloads.
 //
+// The sign-in page signs in with an email and a password only, whatever
+// identity fields the collection allows. It does not fire PocketBase's
+// auth request hooks (OnRecordAuthRequest), so an app that audits sign-ins
+// there does not see these.
+//
 // The sign-up page shows PocketBase's own validation errors, so it tells
 // whether an email already has an account, as PocketBase's REST API does.
 // The sign-in and reset pages do not.

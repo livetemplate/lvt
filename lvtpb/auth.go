@@ -80,9 +80,17 @@ func (s *server) signOut(e *core.RequestEvent) error {
 	return redirect(e, "/signin")
 }
 
-// crossSite reports whether r came from a page on another host, by its
-// Origin header. A request without one (an old browser, curl) passes.
+// crossSite reports whether r came from a page on another site. It trusts
+// the browser's Sec-Fetch-Site header, which a proxy does not change, and
+// falls back to comparing the Origin header with the Host. A request with
+// neither (an old browser, curl) passes.
 func crossSite(r *http.Request) bool {
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "cross-site":
+		return true
+	case "same-origin", "same-site", "none":
+		return false
+	}
 	origin := r.Header.Get("Origin")
 	if origin == "" {
 		return false

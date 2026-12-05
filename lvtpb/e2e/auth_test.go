@@ -122,22 +122,29 @@ func TestAuth_SignUpChecksRules(t *testing.T) {
 func TestAuth_SignOutRefusesCrossSite(t *testing.T) {
 	s := startServer(t)
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	for origin, want := range map[string]int{
-		"https://evil.example":                     http.StatusForbidden,
-		fmt.Sprintf("http://localhost:%d", s.port): http.StatusSeeOther,
-		"": http.StatusSeeOther,
+	self := fmt.Sprintf("http://localhost:%d", s.port)
+	for _, tc := range []struct {
+		name    string
+		headers map[string]string
+		want    int
+	}{
+		{"other origin", map[string]string{"Origin": "https://evil.example"}, http.StatusForbidden},
+		{"sec-fetch cross-site", map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": self}, http.StatusForbidden},
+		{"same origin", map[string]string{"Origin": self}, http.StatusSeeOther},
+		{"sec-fetch same-origin behind a host-rewriting proxy", map[string]string{"Sec-Fetch-Site": "same-origin", "Origin": "https://app.example"}, http.StatusSeeOther},
+		{"no headers", nil, http.StatusSeeOther},
 	} {
 		req, _ := http.NewRequest(http.MethodPost, s.url("/signout"), nil)
-		if origin != "" {
-			req.Header.Set("Origin", origin)
+		for k, v := range tc.headers {
+			req.Header.Set(k, v)
 		}
 		resp, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
-		if resp.StatusCode != want {
-			t.Errorf("Origin %q: status %d, want %d", origin, resp.StatusCode, want)
+		if resp.StatusCode != tc.want {
+			t.Errorf("%s: status %d, want %d", tc.name, resp.StatusCode, tc.want)
 		}
 	}
 }

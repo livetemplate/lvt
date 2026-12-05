@@ -1,6 +1,14 @@
 name: lvtpb
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'lvtpb/**'
+      - 'internal/starters/**'
+      - 'commands/new*.go'
+      - 'testing/**'
+      - '.github/workflows/lvtpb.yml'
   pull_request:
     types: [opened, synchronize, reopened]
     paths:

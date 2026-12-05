@@ -3,6 +3,7 @@ package lvtpb
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -48,7 +49,8 @@ type pageController struct {
 }
 
 func (c *pageController) Mount(st State, ctx *livetemplate.Context) (State, error) {
-	auth := c.s.authRecord(ctx.UserID())
+	userID := ctx.UserID()
+	auth := c.s.authRecord(userID)
 	st.Auth = c.s.authRow(auth)
 	st.Live = nil
 	if err := joinUserTopic(ctx); err != nil {
@@ -63,7 +65,9 @@ func (c *pageController) Mount(st State, ctx *livetemplate.Context) (State, erro
 	}
 	rows, err := c.s.firstRead(col, auth)
 	if err != nil {
-		return st, err
+		// The error can name the rule; the visitor gets a plain message.
+		c.s.app.Logger().Error("lvtpb: read live rows", "collection", col.Name, "error", err)
+		return st, errors.New("This page cannot load its rows. The server log says why.")
 	}
 	st.Live = map[string][]Row{col.Name: rows}
 	st.Collection = col.Name
@@ -73,7 +77,7 @@ func (c *pageController) Mount(st State, ctx *livetemplate.Context) (State, erro
 			if ev.Resync {
 				// Read the user again, for a role changed since Mount. The
 				// broker client keeps the Mount-time record until reconnect.
-				rows, err := c.s.firstRead(col, c.s.authRecord(ctx.UserID()))
+				rows, err := c.s.firstRead(col, c.s.authRecord(userID))
 				if err != nil {
 					return st, err
 				}
@@ -205,6 +209,7 @@ func toRow(rec *core.Record) (Row, error) {
 func (s *server) subscribe(col *core.Collection, auth *core.Record) func(context.Context) (<-chan Event, error) {
 	return func(ctx context.Context) (<-chan Event, error) {
 		client := subscriptions.NewDefaultClient()
+		client.Set(liveClientKey, true)
 		if auth != nil {
 			client.Set(apis.RealtimeClientAuthKey, auth)
 		}
@@ -235,6 +240,10 @@ func (s *server) subscribe(col *core.Collection, auth *core.Record) func(context
 		return out, nil
 	}
 }
+
+// liveClientKey marks the broker clients of live pages, so dropLostRows
+// does not touch PocketBase's own realtime clients.
+const liveClientKey = "lvtpb.live"
 
 // send never blocks. When out is full, it empties out and queues one
 // Resync event in place of the events it dropped.

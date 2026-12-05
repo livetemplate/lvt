@@ -58,6 +58,7 @@ func BenchmarkLive_Fanout100(b *testing.B) {
 		b.Fatal(err)
 	}
 	s.bindRoutes(&core.ServeEvent{App: app, Router: router})
+	s.bindHooks() // as Register does; dropLostRows checks each page on every update
 	mux, err := router.BuildMux()
 	if err != nil {
 		b.Fatal(err)
