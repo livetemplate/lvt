@@ -166,29 +166,42 @@ func (c *authController) SignIn(st State, ctx *livetemplate.Context) (State, err
 	return st, c.signInAs(ctx, rec)
 }
 
-// SignUp creates the account through PocketBase's field validation, then
-// signs in when signInRefusal allows it. A taken email shows PocketBase's
-// own "must be unique" error, as its REST API does; sign-in and reset do
-// not tell which emails have accounts. Only a public create rule ("")
-// takes sign-ups: lvtpb does not evaluate other create rules yet, so it
-// refuses them rather than skip them.
+// SignUp creates the account through PocketBase's own create route, so
+// the create rule, field validation and request hooks of the auth
+// collection apply as for the REST API. It then signs in when
+// signInRefusal allows it. A taken email shows PocketBase's own "must be
+// unique" error, as its REST API does; sign-in and reset do not tell which
+// emails have accounts.
 func (c *authController) SignUp(st State, ctx *livetemplate.Context) (State, error) {
 	col, err := c.s.authCollection()
 	if err != nil {
 		return st, err
 	}
-	if col.CreateRule == nil || *col.CreateRule != "" {
-		ctx.SetFlash("error", "This app does not take new accounts here.")
-		return st, nil
-	}
 	password, err := confirmedPassword(ctx)
 	if err != nil {
 		return st, err
 	}
-	rec := core.NewRecord(col)
-	rec.SetEmail(strings.TrimSpace(ctx.GetString("email")))
-	rec.SetPassword(password)
-	if err := c.s.app.Save(rec); err != nil {
+	row, err := c.s.writeRecord(nil, http.MethodPost, col.Name, "", map[string]any{
+		"email":           strings.TrimSpace(ctx.GetString("email")),
+		"password":        password,
+		"passwordConfirm": password,
+	})
+	var refused *WriteError
+	if errors.As(err, &refused) {
+		c.s.visitorError(err)
+		msg := refused.Message
+		if refused.Status == http.StatusBadRequest || refused.Status == http.StatusForbidden {
+			msg = "This app does not take new accounts here."
+		}
+		ctx.SetFlash("error", msg)
+		return st, nil
+	}
+	if err != nil {
+		return st, err
+	}
+	id, _ := row["id"].(string)
+	rec, err := c.s.app.FindRecordById(col, id)
+	if err != nil {
 		return st, err
 	}
 	if why := c.s.signInRefusal(col, rec); why != "" {

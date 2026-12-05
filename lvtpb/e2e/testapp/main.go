@@ -11,17 +11,21 @@
 //	PB_USERS_CREATE_RULE the create rule of the users collection
 //	PB_MFA          "true" turns MFA on for users
 //	PB_MAIL_LOG     "true" prints each email instead of sending it
+//	PB_TEST_ROUTES  "true" adds POST /test/mark-done/{id}, which saves a task
+//	                with app.Save as a cron job would
 package main
 
 import (
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"strings"
 
 	"ganigeorgiev.com/pocketbase/pocketbase"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
+	"github.com/livetemplate/livetemplate"
 	"github.com/livetemplate/lvt/lvtpb"
 )
 
@@ -30,11 +34,27 @@ func main() {
 		DefaultDataDir:  os.Getenv("PB_DATA"),
 		HideStartBanner: true,
 	})
-	lvtpb.Register(app, lvtpb.Config{Pages: os.DirFS(envOr("PAGES", "pages"))})
+	lvtpb.Register(app, lvtpb.Config{
+		Pages:       os.DirFS(envOr("PAGES", "pages")),
+		Controllers: map[string]any{"tasks": &tasksController{}},
+	})
 
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		if err := seed(se.App); err != nil {
 			return err
+		}
+		if os.Getenv("PB_TEST_ROUTES") == "true" {
+			se.Router.POST("/test/mark-done/{id}", func(e *core.RequestEvent) error {
+				rec, err := e.App.FindRecordById("tasks", e.Request.PathValue("id"))
+				if err != nil {
+					return e.NotFoundError("", err)
+				}
+				rec.Set("done", true)
+				if err := e.App.Save(rec); err != nil {
+					return err
+				}
+				return e.NoContent(http.StatusNoContent)
+			})
 		}
 		return se.Next()
 	})
@@ -81,9 +101,11 @@ func seed(app core.App) error {
 		tasks.CreateRule = types.Pointer("@request.auth.id != '' && owner = @request.auth.id")
 		tasks.Fields.Add(
 			&core.TextField{Name: "title", Required: true},
+			&core.TextField{Name: "code"},
 			&core.BoolField{Name: "done"},
 			&core.RelationField{Name: "owner", CollectionId: users.Id, MaxSelect: 1, Required: true},
 		)
+		tasks.AddIndex("idx_tasks_code", true, "code", "code != ''")
 		if err := app.Save(tasks); err != nil {
 			return err
 		}
@@ -95,6 +117,25 @@ func seed(app core.App) error {
 		}
 	}
 	return ensureAccount(app, core.CollectionNameSuperusers, os.Getenv("SEED_SUPERUSER"))
+}
+
+// tasksController adds a Go action to the tasks page. Its writes go
+// through the collection rules as the signed-in user.
+type tasksController struct{ lvtpb.Page }
+
+func (c *tasksController) ClearDone(s lvtpb.State, ctx *livetemplate.Context) (lvtpb.State, error) {
+	recs := c.As(ctx)
+	done, err := recs.Find("tasks", "done = true")
+	if err != nil {
+		return s, err
+	}
+	for _, r := range done {
+		if err := recs.Delete("tasks", r["id"].(string)); err != nil {
+			return s, err
+		}
+	}
+	ctx.SetFlash("success", fmt.Sprintf("Cleared %d tasks", len(done)))
+	return s, nil
 }
 
 func ensureAccount(app core.App, collection, cred string) error {

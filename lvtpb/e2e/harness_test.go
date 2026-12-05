@@ -159,13 +159,25 @@ type browser struct {
 	events []string
 }
 
+// startChrome starts a Chrome container. A free port can be taken again
+// before docker binds it, so a failed start retries on a new port.
 func startChrome(t *testing.T) context.Context {
 	t.Helper()
-	debugPort, err := e2etest.GetFreePort()
+	var debugPort int
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		if debugPort, err = e2etest.GetFreePort(); err != nil {
+			t.Fatal(err)
+		}
+		if err = e2etest.StartDockerChrome(t, debugPort); err == nil {
+			break
+		}
+		e2etest.StopDockerChrome(t, debugPort)
+		t.Logf("chrome start on port %d failed, retrying: %v", debugPort, err)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = e2etest.StartDockerChrome(t, debugPort)
 	t.Cleanup(func() { e2etest.StopDockerChrome(t, debugPort) })
 	alloc, cancel := chromedp.NewRemoteAllocator(context.Background(), fmt.Sprintf("http://localhost:%d", debugPort))
 	t.Cleanup(cancel)

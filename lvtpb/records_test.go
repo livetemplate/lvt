@@ -1,0 +1,160 @@
+package lvtpb
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"testing"
+
+	"ganigeorgiev.com/pocketbase/ozzo-validation/v4"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
+	"github.com/livetemplate/livetemplate"
+)
+
+// writeApp is an audit app whose tasks have write rules, a required title
+// and a unique code, served by a Page that writes through PocketBase's mux.
+func writeApp(t *testing.T) (*auditApp, *Page) {
+	t.Helper()
+	a := newAuditApp(t, "owner = @request.auth.id")
+	a.tasks.CreateRule = types.Pointer("@request.auth.id != '' && @request.body.owner = @request.auth.id")
+	a.tasks.UpdateRule = types.Pointer("owner = @request.auth.id")
+	a.tasks.DeleteRule = types.Pointer("owner = @request.auth.id")
+	a.tasks.Fields.Add(&core.TextField{Name: "code"}, &core.BoolField{Name: "done"})
+	a.tasks.AddIndex("idx_write_code", true, "code", "code != ''")
+	a.tasks.Fields.GetByName("title").(*core.TextField).Required = true
+	if err := a.Save(a.tasks); err != nil {
+		t.Fatal(err)
+	}
+	s, err := newServer(a, Config{}.withDefaults())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.srv = &http.Server{Handler: auditMux(t, a)}
+	return a, &Page{s: s, collection: a.tasks.Name}
+}
+
+func act(user *core.Record, action string, data map[string]any) *livetemplate.Context {
+	ctx := livetemplate.NewContext(context.Background(), action, data)
+	if user != nil {
+		ctx = ctx.WithUserID(user.Id)
+	}
+	return ctx
+}
+
+func refusal(err error) string {
+	var we *WriteError
+	if errors.As(err, &we) {
+		return fmt.Sprint(we.Status)
+	}
+	return fmt.Sprint(err)
+}
+
+// TestPage_WriteRules: the built-in actions go through each write rule.
+// The create fills the owner from the signed-in user.
+func TestPage_WriteRules(t *testing.T) {
+	a, p := writeApp(t)
+
+	if _, err := p.Create(State{}, act(a.alice, "create", map[string]any{"title": "mine", "lvt-x": "ignored"})); err != nil {
+		t.Fatalf("alice creates: %v", err)
+	}
+	mine, err := a.FindFirstRecordByData(a.tasks.Name, "title", "mine")
+	if err != nil || mine.GetString("owner") != a.alice.Id {
+		t.Fatalf("created task = %v %v, want owner alice", mine, err)
+	}
+
+	_, err = p.Create(State{}, act(a.alice, "create", map[string]any{"title": "for bob", "owner": a.bob.Id}))
+	if got := refusal(err); got != "400" {
+		t.Errorf("alice creates for bob: %s, want the create rule's 400", got)
+	}
+	_, err = p.Create(State{}, act(nil, "create", map[string]any{"title": "anon"}))
+	if got := refusal(err); got != "400" {
+		t.Errorf("signed out creates: %s, want 400", got)
+	}
+	_, err = p.Update(State{}, act(a.bob, "update", map[string]any{"id": mine.Id, "title": "bob was here"}))
+	if got := refusal(err); got != "404" {
+		t.Errorf("bob updates alice's task: %s, want 404", got)
+	}
+	_, err = p.Delete(State{}, act(a.bob, "delete", map[string]any{"id": mine.Id}))
+	if got := refusal(err); got != "404" {
+		t.Errorf("bob deletes alice's task: %s, want 404", got)
+	}
+
+	if _, err := p.Update(State{}, act(a.alice, "update", map[string]any{"id": mine.Id, "done": true})); err != nil {
+		t.Fatalf("alice ticks her task: %v", err)
+	}
+	if _, err := p.Update(State{}, act(a.alice, "update", map[string]any{"id": mine.Id, "done": false})); err != nil {
+		t.Fatalf("alice unticks her task: %v", err)
+	}
+	if r, _ := a.FindRecordById(a.tasks, mine.Id); r.GetBool("done") {
+		t.Error("unticking did not save false")
+	}
+	if _, err := p.Delete(State{}, act(a.alice, "delete", map[string]any{"id": mine.Id})); err != nil {
+		t.Fatalf("alice deletes her task: %v", err)
+	}
+}
+
+// TestPage_FieldErrors: a required field and a unique index each come back
+// under their field, as the map that core shows beside each field.
+func TestPage_FieldErrors(t *testing.T) {
+	a, p := writeApp(t)
+	_, err := p.Create(State{}, act(a.alice, "create", map[string]any{"title": ""}))
+	var fe validation.Errors
+	if !errors.As(err, &fe) || fe["title"] == nil {
+		t.Fatalf("blank title: %v, want a title field error", err)
+	}
+	if _, err := p.Create(State{}, act(a.alice, "create", map[string]any{"title": "one", "code": "x"})); err != nil {
+		t.Fatal(err)
+	}
+	_, err = p.Create(State{}, act(a.alice, "create", map[string]any{"title": "two", "code": "x"}))
+	if !errors.As(err, &fe) || fe["code"] == nil {
+		t.Fatalf("duplicate code: %v, want a code field error", err)
+	}
+}
+
+// TestRecords_FindAndDelete: Find applies the list rule and the filter;
+// Delete applies the delete rule.
+func TestRecords_FindAndDelete(t *testing.T) {
+	a, p := writeApp(t)
+	for _, owner := range []*core.Record{a.alice, a.alice, a.bob} {
+		r := core.NewRecord(a.tasks)
+		r.Set("title", "t")
+		r.Set("owner", owner.Id)
+		r.Set("done", true)
+		if err := a.Save(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recs := p.As(act(a.alice, "", nil))
+	done, err := recs.Find(a.tasks.Name, "done = true")
+	if err != nil || len(done) != 2 {
+		t.Fatalf("alice finds %d done tasks (%v), want 2", len(done), err)
+	}
+	for _, r := range done {
+		if err := recs.Delete(a.tasks.Name, r["id"].(string)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, _ := a.CountRecords(a.tasks.Name); n != 1 {
+		t.Errorf("%d tasks left, want bob's one", n)
+	}
+}
+
+func TestFormBool(t *testing.T) {
+	for _, tc := range []struct {
+		in, want any
+	}{
+		{true, true},
+		{false, false},
+		{"on", true},
+		{"On", true},
+		{"false", "false"},
+		{[]any{"false", "on"}, true},
+		{[]any{"false"}, "false"},
+	} {
+		if got := formBool(tc.in); got != tc.want {
+			t.Errorf("formBool(%v) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+}

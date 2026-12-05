@@ -112,7 +112,13 @@ func TestAuth_SignUpChecksRules(t *testing.T) {
 		adminTok, _ := s.signInAPI(t, "_superusers", admin, adminPw)
 		res := s.api(t, http.MethodGet, "/api/collections/users/records?filter="+url.QueryEscape("email='erin@example.com'"), adminTok, nil)
 		if n, _ := res["totalItems"].(float64); n != 0 {
-			t.Fatalf("sign-up created an account under a create rule: %v", res)
+			t.Fatalf("sign-up created an account that the create rule refuses: %v", res)
+		}
+		// The rule is evaluated, not refused outright: a matching email signs up.
+		if err := chromedp.Run(b.ctx, signUp(s, "frank@example.org", "frank-password"),
+			chromedp.WaitVisible(`[data-testid="auth-email"]`, chromedp.ByQuery),
+		); err != nil {
+			t.Fatal(err)
 		}
 	})
 }

@@ -1,19 +1,15 @@
 package lvtpb
 
 import (
-	"encoding/json"
-
-	"ganigeorgiev.com/pocketbase/pocketbase/apis"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
-	"ganigeorgiev.com/pocketbase/pocketbase/tools/subscriptions"
 	"github.com/livetemplate/livetemplate"
 )
 
 // bindHooks ends a user's open pages when their token stops being valid: a
 // new tokenKey (a password change or reset) or a deleted account. The pages
-// reconnect and the authenticator signs them out. It also removes rows that
-// an update hides from a page. PocketBase runs these hooks only after the
-// change commits.
+// reconnect and the authenticator signs them out. It also rechecks rows
+// that an update or delete may hide from a page. PocketBase runs these hooks
+// only after the change commits.
 func (s *server) bindHooks() {
 	s.app.OnRecordAfterUpdateSuccess(s.cfg.AuthCollection).BindFunc(func(e *core.RecordEvent) error {
 		if e.Record.TokenKey() != e.Record.Original().TokenKey() {
@@ -25,37 +21,35 @@ func (s *server) bindHooks() {
 		s.closeUser(e.Record.Id)
 		return e.Next()
 	})
-	s.app.OnRecordAfterUpdateSuccess().BindFunc(func(e *core.RecordEvent) error {
-		s.dropLostRows(e.Record)
+	// A page that loses a row gets nothing from the broker, so the update
+	// and delete hooks queue a recheck for every page that holds the row.
+	// They make no queries; the page reads the row itself.
+	s.app.OnModelAfterUpdateSuccess().BindFunc(func(e *core.ModelEvent) error {
+		s.recheckHolders(e.Model)
+		return e.Next()
+	})
+	s.app.OnModelAfterDeleteSuccess().BindFunc(func(e *core.ModelEvent) error {
+		s.recheckHolders(e.Model)
 		return e.Next()
 	})
 }
 
-// dropLostRows sends a delete for rec to every live page that can no
-// longer see it. PocketBase's broker sends an update only to clients that
-// pass the list rule, so a page that just lost access to a row would
-// otherwise keep showing it. A delete for a row the page never had changes
-// nothing.
-func (s *server) dropLostRows(rec *core.Record) {
-	col := rec.Collection()
-	topic := col.Name + "/*"
-	var msg subscriptions.Message
+// recheckHolders queues a recheck of the record behind m for every live
+// page that holds it.
+func (s *server) recheckHolders(m core.Model) {
+	var rec *core.Record
+	switch v := m.(type) {
+	case *core.Record:
+		rec = v
+	case core.RecordProxy:
+		rec = v.ProxyRecord()
+	default:
+		return
+	}
 	for _, client := range s.app.SubscriptionsBroker().Clients() {
-		if client.Get(liveClientKey) == nil || !client.HasSubscription(topic) {
-			continue
+		if c, ok := client.(*liveClient); ok && c.src.col.Id == rec.Collection().Id && c.holds(rec.Id) {
+			c.signal(rec.Id)
 		}
-		auth, _ := client.Get(apis.RealtimeClientAuthKey).(*core.Record)
-		if ok, _ := s.app.CanAccessRecord(rec, requestInfo(auth), col.ListRule); ok {
-			continue
-		}
-		if msg.Name == "" {
-			data, _ := json.Marshal(Event{Action: "delete", Record: Row{"id": rec.Id}})
-			msg = subscriptions.Message{Name: col.Name + "/" + rec.Id, Data: data}
-		}
-		// Sent in line, as PocketBase's own broadcast does, so this delete
-		// cannot overtake a later update of the same row. The page's reader
-		// drains the channel at once, and Send returns for a discarded client.
-		client.Send(msg)
 	}
 }
 

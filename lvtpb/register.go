@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 
@@ -38,7 +39,24 @@ type Config struct {
 	// when the app URL in PocketBase's settings is not https://, for an app
 	// behind a proxy that ends TLS.
 	SecureCookies bool
+
+	// Live holds named live queries. A page whose own template file uses
+	// .Live.<name> shows the rows of the query with that name. The name
+	// must appear in that form in the page's file: a partial in another
+	// file or index .Live "name" does not count.
+	Live Queries
+
+	// Controllers adds Go actions to pages, by page name. Each value is a
+	// pointer to a struct that embeds Page.
+	Controllers map[string]any
+
+	// MaxRows is the most rows that one live list holds. It keeps the
+	// oldest rows. Default: 500.
+	MaxRows int
 }
+
+// DefaultMaxRows is the default of Config.MaxRows.
+const DefaultMaxRows = 500
 
 func (c Config) withDefaults() Config {
 	if c.AuthCollection == "" {
@@ -46,6 +64,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.CookieName == "" {
 		c.CookieName = "pb_auth"
+	}
+	if c.MaxRows <= 0 {
+		c.MaxRows = DefaultMaxRows
 	}
 	return c
 }
@@ -85,9 +106,15 @@ func Register(app core.App, cfg Config) {
 		if err != nil {
 			return fmt.Errorf("lvtpb: %w", err)
 		}
-		s.bindRoutes(se)
+		if err := s.bindRoutes(se); err != nil {
+			return fmt.Errorf("lvtpb: %w", err)
+		}
 		s.bindHooks()
 		s.bindAccountHooks()
+		// PocketBase builds its mux in the last handler of this event, and
+		// starts serving only after the event returns. Page writes read
+		// se.Server.Handler then, after every OnServe handler has run.
+		s.srv = se.Server
 		return se.Next()
 	})
 }
@@ -105,6 +132,42 @@ type server struct {
 
 	decoyOnce sync.Once
 	decoy     *core.Record
+
+	// srv serves the app; page writes go through its handler.
+	srv *http.Server
+}
+
+// recordRoutes is the handler that page writes go through: PocketBase's
+// mux, with its record routes and middlewares.
+func (s *server) recordRoutes() http.Handler {
+	if s.srv == nil {
+		return nil
+	}
+	return s.srv.Handler
+}
+
+// pager is a controller that embeds Page.
+type pager interface{ lvtpbPage() *Page }
+
+// page returns the controller for a page template: the app's controller
+// from Config.Controllers, or a plain Page. collection is "" for a page
+// that is not named after a collection.
+func (s *server) page(name, template, collection string) (any, error) {
+	text, err := fs.ReadFile(s.pages, template+".tmpl")
+	if err != nil {
+		return nil, err
+	}
+	p := Page{s: s, collection: collection, queries: pageQueries(text, s.cfg.Live)}
+	ctrl, ok := s.cfg.Controllers[name]
+	if !ok {
+		return &p, nil
+	}
+	pg, ok := ctrl.(pager)
+	if !ok {
+		return nil, fmt.Errorf("the controller of page %q must be a pointer to a struct that embeds lvtpb.Page", name)
+	}
+	*pg.lvtpbPage() = p
+	return ctrl, nil
 }
 
 func newServer(app core.App, cfg Config) (*server, error) {
@@ -139,18 +202,29 @@ func (s *server) appPages() ([]string, error) {
 	return names, nil
 }
 
-func (s *server) bindRoutes(se *core.ServeEvent) {
+func (s *server) bindRoutes(se *core.ServeEvent) error {
 	names, err := s.appPages()
 	if err != nil {
 		se.App.Logger().Error("lvtpb: list pages", "error", err)
 	}
+	for name := range s.cfg.Controllers {
+		if name != "index" && !slices.Contains(names, name) {
+			return fmt.Errorf("Config.Controllers has %q, but Pages has no %s.tmpl", name, name)
+		}
+	}
 	for _, name := range names {
-		se.Router.Any("/"+name, s.serve(name, name, &pageController{s: s, collection: name}))
+		ctrl, err := s.page(name, name, name)
+		if err != nil {
+			return err
+		}
+		se.Router.Any("/"+name, s.serve(name, name, ctrl))
 	}
 	for _, p := range builtinPages {
-		var ctrl any = &pageController{s: s}
+		var ctrl any
 		if p.auth {
 			ctrl = &authController{s: s}
+		} else if ctrl, err = s.page(p.name, p.name, ""); err != nil {
+			return err
 		}
 		h := s.serve(p.name, p.name, ctrl)
 		if p.name == "reset-password" {
@@ -160,6 +234,7 @@ func (s *server) bindRoutes(se *core.ServeEvent) {
 	}
 	se.Router.POST("/signout", s.signOut)
 	se.Router.Any("/{collection}", s.serveCollection)
+	return nil
 }
 
 // serve returns a route handler for the page template page, served by the
@@ -186,7 +261,16 @@ func (s *server) serveCollection(e *core.RequestEvent) error {
 	if err != nil || col.System || col.IsView() || col.Name != name || col.ListRule == nil {
 		return e.NotFoundError("", nil)
 	}
-	return s.serve("collection:"+name, "collection", &pageController{s: s, collection: name})(e)
+	key := "collection:" + name
+	if h := s.cached(key); h != nil {
+		h.ServeHTTP(e.Response, e.Request)
+		return nil
+	}
+	ctrl, err := s.page(key, "collection", name)
+	if err != nil {
+		return err
+	}
+	return s.serve(key, "collection", ctrl)(e)
 }
 
 // handler returns the LiveHandler stored under key, building it from page
@@ -207,6 +291,13 @@ func (s *server) handler(key, page string, ctrl any) (livetemplate.LiveHandler, 
 	h := tmpl.Handle(ctrl, livetemplate.AsState(&State{}))
 	s.handlers[key] = h
 	return h, nil
+}
+
+// cached returns the handler stored under key, or nil.
+func (s *server) cached(key string) livetemplate.LiveHandler {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.handlers[key]
 }
 
 // allHandlers returns every handler built so far.
