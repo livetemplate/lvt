@@ -232,17 +232,22 @@ var resetLink = regexp.MustCompile(`href="[^"]*(/reset-password\?token=[^"]+)"`)
 func TestAccounts_PasswordReset(t *testing.T) {
 	s := startServer(t, "PB_MAIL_LOG=true")
 	b := newBrowser(t, startChrome(t))
-	err := chromedp.Run(b.ctx,
-		chromedp.Navigate(chromeURL(s, "/forgot-password")),
-		chromedp.WaitVisible(`input[name="email"]`, chromedp.ByQuery),
-		chromedp.SendKeys(`input[name="email"]`, alice, chromedp.ByQuery),
-		chromedp.Click(`button[name="request-reset"]`, chromedp.ByQuery),
-		e2etest.WaitForText(`body`, "a link to reset the password is on its way", 10*time.Second),
-	)
-	if err != nil {
-		t.Fatal(err)
+	requestReset := func() {
+		t.Helper()
+		if err := chromedp.Run(b.ctx,
+			chromedp.Navigate(chromeURL(s, "/forgot-password")),
+			chromedp.WaitVisible(`input[name="email"]`, chromedp.ByQuery),
+			chromedp.SendKeys(`input[name="email"]`, alice, chromedp.ByQuery),
+			chromedp.Click(`button[name="request-reset"]`, chromedp.ByQuery),
+			e2etest.WaitForText(`body`, "a link to reset the password is on its way", 10*time.Second),
+		); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Second) // the email goes out in the background
 	}
+	emails := func() int { return strings.Count(s.log.String(), "MAIL to="+alice) }
 
+	requestReset()
 	var link string
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		if m := resetLink.FindStringSubmatch(s.log.String()); m != nil {
@@ -254,8 +259,14 @@ func TestAccounts_PasswordReset(t *testing.T) {
 		t.Fatal("no reset link in the email")
 	}
 
+	// A second request within 2 minutes sends no second email.
+	requestReset()
+	if n := emails(); n != 1 {
+		t.Errorf("want 1 reset email within 2 minutes, got %d", n)
+	}
+
 	const newPw = "alice-reset-password"
-	err = chromedp.Run(b.ctx,
+	err := chromedp.Run(b.ctx,
 		chromedp.Navigate(chromeURL(s, link)),
 		chromedp.WaitVisible(`button[name="reset-password"]`, chromedp.ByQuery),
 		chromedp.SendKeys(`input[name="password"]`, newPw, chromedp.ByQuery),
@@ -274,20 +285,11 @@ func TestAccounts_PasswordReset(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A second request within 2 minutes sends no second email.
-	err = chromedp.Run(b.ctx,
-		chromedp.Navigate(chromeURL(s, "/forgot-password")),
-		chromedp.WaitVisible(`input[name="email"]`, chromedp.ByQuery),
-		chromedp.SendKeys(`input[name="email"]`, alice, chromedp.ByQuery),
-		chromedp.Click(`button[name="request-reset"]`, chromedp.ByQuery),
-		e2etest.WaitForText(`body`, "a link to reset the password is on its way", 10*time.Second),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(time.Second)
-	if n := strings.Count(s.log.String(), "MAIL to="+alice); n != 1 {
-		t.Errorf("want 1 reset email within 2 minutes, got %d", n)
+	// A finished reset clears the limit, as PocketBase's own confirm-reset
+	// does, so the next request sends a new email.
+	requestReset()
+	if n := emails(); n != 2 {
+		t.Errorf("want a new reset email after the reset, got %d emails in all", n)
 	}
 }
 

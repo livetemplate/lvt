@@ -128,3 +128,23 @@ func TestSend_OverflowQueuesOneResync(t *testing.T) {
 		t.Errorf("events after overflow = %+v, want exactly one Resync", got)
 	}
 }
+
+// TestResetProvesEmail: a reset link proves the email it was sent to, and
+// only while the account still has that email.
+func TestResetProvesEmail(t *testing.T) {
+	a := newAuditApp(t, "")
+	token, err := a.alice.NewPasswordResetToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !resetProvesEmail(a.alice, token) {
+		t.Error("a fresh reset token does not prove the email")
+	}
+	a.alice.SetEmail("alice-new@audit.test")
+	if resetProvesEmail(a.alice, token) {
+		t.Error("a reset token for the old email proves the new one")
+	}
+	if resetProvesEmail(a.alice, "not-a-jwt") {
+		t.Error("a malformed token proves the email")
+	}
+}

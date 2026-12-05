@@ -8,7 +8,9 @@ import (
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/mails"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/routine"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/security"
 	"github.com/livetemplate/livetemplate"
+	"github.com/spf13/cast"
 )
 
 const resetCookie = "lvtpb_reset"
@@ -87,6 +89,15 @@ func (c *authController) RequestReset(st State, ctx *livetemplate.Context) (Stat
 	return st, nil
 }
 
+// resetProvesEmail reports whether a reset token was sent to the record's
+// current email, which proves the address. PocketBase's own confirm-reset
+// makes the same check before it marks the account verified: after an
+// email change, the old link no longer proves the new address.
+func resetProvesEmail(rec *core.Record, token string) bool {
+	claims, err := security.ParseUnverifiedJWT(token)
+	return err == nil && rec.Email() == cast.ToString(claims[core.TokenClaimEmail])
+}
+
 // ResetPassword sets the new password, then asks the user to sign in with
 // it. It never signs in by itself: the reset link could be for an account
 // that someone else owns, sent to trick this browser into using it. The new
@@ -107,12 +118,13 @@ func (c *authController) ResetPassword(st State, ctx *livetemplate.Context) (Sta
 		return st, err
 	}
 	rec.SetPassword(password)
-	if !rec.Verified() {
-		rec.SetVerified(true) // the email link proves the address
+	if !rec.Verified() && resetProvesEmail(rec, cookie.Value) {
+		rec.SetVerified(true)
 	}
 	if err := c.s.app.Save(rec); err != nil {
 		return st, err
 	}
+	c.s.app.Store().Remove(resetResendKey(rec))
 	_ = ctx.SetCookie(c.s.resetTokenCookie("", -1))
 	ctx.SetFlash("success", "Your password is saved. Sign in with it.")
 	return st, nil
