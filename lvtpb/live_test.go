@@ -74,9 +74,7 @@ func (p *testPage) run(t *testing.T, s *server) {
 				return
 			case <-kicks:
 				p.mu.Lock()
-				if next, err := s.recheck(p.c, p.rows); err == nil {
-					p.rows = next
-				}
+				p.rows = s.recheck(p.c, p.rows)
 				p.mu.Unlock()
 			}
 		}
@@ -285,12 +283,12 @@ func TestResetProvesEmail(t *testing.T) {
 // a change hid during the read would stay on the page.
 func TestLiveClient_ReadingCountsAsHeld(t *testing.T) {
 	c := newLiveClient(source{}, nil, nil)
-	c.signal("a")
-	if ids, _ := c.take(); len(ids) != 1 || !c.holds("a") {
+	c.signal("a", false)
+	if ids, _, _ := c.take(); len(ids) != 1 || !c.holds("a") {
 		t.Errorf("an id being read is not held: %v", ids)
 	}
-	c.startFullRead()
-	if !c.holds("new") {
+	c.resyncAll()
+	if _, _, full := c.take(); !full || !c.holds("new") {
 		t.Error("during a full read, a change to a new row is not rechecked")
 	}
 	c.setHeld([]string{"a"})

@@ -12,6 +12,7 @@ import (
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/apis"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/list"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/subscriptions"
 	"github.com/livetemplate/livetemplate"
 )
@@ -31,10 +32,10 @@ type State struct {
 	Fields     []string
 }
 
-// recheck tells a page that some of its rows may have changed. The ids
+// wakeup tells a page that some of its rows may have changed. The ids
 // wait in the page's liveClient; the page reads them again as they are
 // now, so the order in which signals arrive does not matter.
-type recheck struct{}
+type wakeup struct{}
 
 // Page is the controller of every lvtpb page. It keeps the page's lists
 // live and gives its forms the create, update and delete actions. To add
@@ -72,8 +73,7 @@ func (p *Page) sources() []source {
 }
 
 func (p *Page) Mount(st State, ctx *livetemplate.Context) (State, error) {
-	userID := ctx.UserID()
-	auth := p.s.authRecord(userID)
+	auth := p.s.authRecord(ctx.UserID())
 	st.Auth = p.s.authRow(auth)
 	st.Live = map[string][]Row{}
 	if err := joinUserTopic(ctx); err != nil {
@@ -93,15 +93,11 @@ func (p *Page) Mount(st State, ctx *livetemplate.Context) (State, error) {
 		}
 		c := newLiveClient(src, auth, rowIDs(rows))
 		livetemplate.Stream(ctx, "live:"+src.name, p.s.subscribe(c),
-			func(st State, _ recheck) (State, error) {
+			func(st State, _ wakeup) (State, error) {
 				if st.Live == nil {
 					st.Live = map[string][]Row{}
 				}
-				rows, err := p.s.recheck(c, st.Live[src.name])
-				if err != nil {
-					return st, err
-				}
-				st.Live[src.name] = rows
+				st.Live[src.name] = p.s.recheck(c, st.Live[src.name])
 				return st, nil
 			})
 	}
@@ -160,14 +156,10 @@ func (s *server) find(src source, auth *core.Record, limit int, ids ...string) (
 		return nil, err
 	}
 	if len(ids) > 0 {
-		in := make([]any, len(ids))
-		for i, id := range ids {
-			in[i] = id
-		}
-		q.AndWhere(dbx.In(src.col.Name+".id", in...))
+		q.AndWhere(dbx.In(src.col.Name+".id", list.ToInterfaceSlice(ids)...))
 	}
 	if src.sort == "" && !src.col.IsView() {
-		// Insertion order, which is also where applyEvent appends a new row.
+		// Insertion order, which is also where applyRecheck appends a new row.
 		q.OrderBy("[[" + src.col.Name + ".rowid]] ASC")
 	}
 	if limit > 0 {
@@ -238,8 +230,14 @@ func toRow(rec *core.Record) (Row, error) {
 
 // subscribe returns a Stream source that registers c with PocketBase's
 // broker and unregisters it when the page closes.
-func (s *server) subscribe(c *liveClient) func(context.Context) (<-chan recheck, error) {
-	return func(ctx context.Context) (<-chan recheck, error) {
+func (s *server) subscribe(c *liveClient) func(context.Context) (<-chan wakeup, error) {
+	return func(ctx context.Context) (<-chan wakeup, error) {
+		// The broker client is made here, not in Mount: Mount also runs for
+		// plain HTTP requests, which never stream.
+		c.DefaultClient = subscriptions.NewDefaultClient()
+		if c.auth != nil {
+			c.Set(apis.RealtimeClientAuthKey, c.auth)
+		}
 		c.Subscribe(c.src.topic())
 		broker := s.app.SubscriptionsBroker()
 		broker.Register(c)
@@ -256,34 +254,37 @@ func (s *server) subscribe(c *liveClient) func(context.Context) (<-chan recheck,
 
 // recheck reads the rows that c has waiting, as they are now: under the
 // current list rule and filter, for the user the broker holds now. A row
-// that comes back replaces or joins rows; a row that does not is removed.
-// A sorted list reads all its rows again, so they stay in order.
+// that comes back replaces or joins rows; a row that does not, or was
+// deleted, is removed. A sorted list reads all its rows again, so they
+// stay in order.
 //
 // A read that fails hides the rows it was for: the page must not keep
 // showing rows it could not check. The error goes to the server log.
-func (s *server) recheck(c *liveClient, rows []Row) ([]Row, error) {
-	ids, all := c.take()
-	if len(ids) == 0 && !all {
-		return rows, nil
-	}
-	if all || c.src.sort != "" {
-		c.startFullRead()
+func (s *server) recheck(c *liveClient, rows []Row) []Row {
+	ids, gone, full := c.take()
+	if full {
 		fresh, err := s.read(c.src, c.user())
 		if err != nil {
 			s.app.Logger().Error("lvtpb: read live rows", "list", c.src.name, "error", err)
 			fresh = []Row{}
 		}
 		c.setHeld(rowIDs(fresh))
-		return fresh, nil
+		return fresh
 	}
-	found, err := s.find(c.src, c.user(), 0, ids...)
-	if err != nil {
-		s.app.Logger().Error("lvtpb: recheck live rows", "list", c.src.name, "error", err)
-		found = nil
+	if len(ids)+len(gone) == 0 {
+		return rows
 	}
-	rows = applyRecheck(rows, ids, found, s.cfg.MaxRows)
+	var found []Row
+	if len(ids) > 0 {
+		var err error
+		if found, err = s.find(c.src, c.user(), 0, ids...); err != nil {
+			s.app.Logger().Error("lvtpb: recheck live rows", "list", c.src.name, "error", err)
+			found = nil
+		}
+	}
+	rows = applyRecheck(rows, append(ids, gone...), found, s.cfg.MaxRows)
 	c.setHeld(rowIDs(rows))
-	return rows, nil
+	return rows
 }
 
 // applyRecheck applies a recheck of ids to rows: found holds the ids that
@@ -319,27 +320,20 @@ func applyRecheck(rows []Row, ids []string, found []Row, max int) []Row {
 // that lost a row, so the update and delete hooks queue the ids of rows the
 // page holds; Send skips those to avoid a second read.
 type liveClient struct {
-	*subscriptions.DefaultClient
-	src source
+	*subscriptions.DefaultClient // made by subscribe
+	src                          source
+	auth                         *core.Record // the user at Mount; the broker keeps it current
 
-	kick    chan recheck // holds at most one signal; the ids wait in pending
+	kick    chan wakeup // holds at most one wake-up; the ids wait in pending
 	mu      sync.Mutex
-	pending map[string]bool
+	pending map[string]bool // id -> deleted, so a deleted row needs no read
 	all     bool            // read the whole list, not just pending
 	held    map[string]bool // ids of the rows the page shows, or is reading
 	reading bool            // a read of the whole list is running
 }
 
 func newLiveClient(src source, auth *core.Record, held []string) *liveClient {
-	c := &liveClient{
-		DefaultClient: subscriptions.NewDefaultClient(),
-		src:           src,
-		kick:          make(chan recheck, 1),
-		pending:       map[string]bool{},
-	}
-	if auth != nil {
-		c.Set(apis.RealtimeClientAuthKey, auth)
-	}
+	c := &liveClient{src: src, auth: auth, kick: make(chan wakeup, 1), pending: map[string]bool{}}
 	c.setHeld(held)
 	return c
 }
@@ -347,6 +341,7 @@ func newLiveClient(src source, auth *core.Record, held []string) *liveClient {
 // Send takes one message from the broker. It never blocks.
 func (c *liveClient) Send(m subscriptions.Message) {
 	var msg struct {
+		Action string `json:"action"`
 		Record struct {
 			Id string `json:"id"`
 		} `json:"record"`
@@ -357,24 +352,21 @@ func (c *liveClient) Send(m subscriptions.Message) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.held[msg.Record.Id] {
-		c.queue(msg.Record.Id)
+		c.queue(msg.Record.Id, msg.Action == "delete")
 	}
 }
 
-// signal queues a recheck of id.
-func (c *liveClient) signal(id string) {
+// signal queues a recheck of id; deleted says the record is gone for good.
+func (c *liveClient) signal(id string, deleted bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.queue(id)
+	c.queue(id, deleted)
 }
 
 // queue adds id to pending and wakes the page. The caller holds mu.
-func (c *liveClient) queue(id string) {
-	c.pending[id] = true
-	select {
-	case c.kick <- recheck{}:
-	default: // a wake-up is already waiting; it will take this id too
-	}
+func (c *liveClient) queue(id string, deleted bool) {
+	c.pending[id] = c.pending[id] || deleted
+	c.wake()
 }
 
 // resyncAll queues a read of the whole list.
@@ -382,35 +374,39 @@ func (c *liveClient) resyncAll() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.all = true
+	c.wake()
+}
+
+// wake sends a wake-up unless one is already waiting; the page takes every
+// pending id when it wakes. The caller holds mu.
+func (c *liveClient) wake() {
 	select {
-	case c.kick <- recheck{}:
+	case c.kick <- wakeup{}:
 	default:
 	}
 }
 
-// take returns the ids waiting for a recheck, and whether the whole list
-// must be read, and clears both. The ids count as held from here on: a
-// change to one of them while the page reads it queues another recheck,
-// so the read cannot keep a row that the change hid.
-func (c *liveClient) take() (ids []string, all bool) {
+// take returns the ids waiting for a read, the ids deleted for good, and
+// whether to read the whole list (always, for a sorted list), and clears
+// them. What the page is about to read counts as held from here on, so a
+// change during the read queues another recheck and the read cannot keep a
+// row that the change hid.
+func (c *liveClient) take() (ids, gone []string, full bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	ids = make([]string, 0, len(c.pending))
-	for id := range c.pending {
-		ids = append(ids, id)
-		c.held[id] = true
+	full = c.all || (c.src.sort != "" && len(c.pending) > 0)
+	for id, deleted := range c.pending {
+		if deleted {
+			gone = append(gone, id)
+		} else {
+			ids = append(ids, id)
+			c.held[id] = true
+		}
 	}
 	clear(c.pending)
-	all, c.all = c.all, false
-	return ids, all
-}
-
-// startFullRead makes every id count as held until setHeld, so a change
-// while the whole list is read queues a recheck of that row.
-func (c *liveClient) startFullRead() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.reading = true
+	c.all = false
+	c.reading = full
+	return ids, gone, full
 }
 
 func (c *liveClient) holds(id string) bool {

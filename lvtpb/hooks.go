@@ -25,18 +25,18 @@ func (s *server) bindHooks() {
 	// and delete hooks queue a recheck for every page that holds the row.
 	// They make no queries; the page reads the row itself.
 	s.app.OnModelAfterUpdateSuccess().BindFunc(func(e *core.ModelEvent) error {
-		s.recheckHolders(e.Model)
+		s.recheckHolders(e.Model, false)
 		return e.Next()
 	})
 	s.app.OnModelAfterDeleteSuccess().BindFunc(func(e *core.ModelEvent) error {
-		s.recheckHolders(e.Model)
+		s.recheckHolders(e.Model, true)
 		return e.Next()
 	})
 }
 
 // recheckHolders queues a recheck of the record behind m for every live
-// page that holds it.
-func (s *server) recheckHolders(m core.Model) {
+// page that holds it. A deleted record is dropped without a read.
+func (s *server) recheckHolders(m core.Model, deleted bool) {
 	var rec *core.Record
 	switch v := m.(type) {
 	case *core.Record:
@@ -48,7 +48,7 @@ func (s *server) recheckHolders(m core.Model) {
 	}
 	for _, client := range s.app.SubscriptionsBroker().Clients() {
 		if c, ok := client.(*liveClient); ok && c.src.col.Id == rec.Collection().Id && c.holds(rec.Id) {
-			c.signal(rec.Id)
+			c.signal(rec.Id, deleted)
 		}
 	}
 }
