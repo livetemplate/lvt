@@ -130,6 +130,7 @@ func TestAuth_SignOutRefusesCrossSite(t *testing.T) {
 	}{
 		{"other origin", map[string]string{"Origin": "https://evil.example"}, http.StatusForbidden},
 		{"sec-fetch cross-site", map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": self}, http.StatusForbidden},
+		{"sec-fetch same-site from a sibling subdomain", map[string]string{"Sec-Fetch-Site": "same-site", "Origin": "https://evil.localhost"}, http.StatusForbidden},
 		{"same origin", map[string]string{"Origin": self}, http.StatusSeeOther},
 		{"sec-fetch same-origin behind a host-rewriting proxy", map[string]string{"Sec-Fetch-Site": "same-origin", "Origin": "https://app.example"}, http.StatusSeeOther},
 		{"no headers", nil, http.StatusSeeOther},
