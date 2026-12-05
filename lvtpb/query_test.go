@@ -1,0 +1,143 @@
+package lvtpb
+
+import (
+	"fmt"
+	"sort"
+	"testing"
+)
+
+func titlesOf(rows []Row) []string {
+	var out []string
+	for _, r := range rows {
+		out = append(out, fmt.Sprint(r["title"]))
+	}
+	sort.Strings(out)
+	return out
+}
+
+// TestQuery_FilterCannotWiden: a named query's filter narrows the list
+// rule and never widens it. "id = ” || id != ”" matches every row, so
+// joined to the rule as one string ("rule && id = ” || id != ”") it
+// would return every user's tasks.
+func TestQuery_FilterCannotWiden(t *testing.T) {
+	a := newAuditApp(t, "owner = @request.auth.id")
+	a.addTask(t, a.alice, "alice-1", "")
+	a.addTask(t, a.bob, "bob-1", "")
+	s, err := newServer(a, Config{}.withDefaults())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := source{name: "all", col: a.tasks, filter: "id = '' || id != ''"}
+
+	rows, err := s.read(src, a.bob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := titlesOf(rows); len(got) != 1 || got[0] != "bob-1" {
+		t.Errorf("first read as bob = %v, want [bob-1]", got)
+	}
+	// The recheck of one row reads through the same rule and filter.
+	other := a.addTask(t, a.alice, "alice-2", "")
+	if rows, err := s.find(src, a.bob, 0, other.Id); err != nil || len(rows) != 0 {
+		t.Errorf("a recheck as bob returns %v (%v), want no rows", rows, err)
+	}
+}
+
+// TestQuery_FilterNarrowsAndSorts: the filter drops rows that the rule
+// allows, and the sort orders them.
+func TestQuery_FilterNarrowsAndSorts(t *testing.T) {
+	a := newAuditApp(t, "owner = @request.auth.id")
+	a.addTask(t, a.alice, "b", "work")
+	a.addTask(t, a.alice, "a", "work")
+	a.addTask(t, a.alice, "c", "home")
+	s, err := newServer(a, Config{}.withDefaults())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.read(source{name: "work", col: a.tasks, filter: "tenant = 'work'", sort: "-title"}, a.alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprintf("%v %v %d", rows[0]["title"], rows[1]["title"], len(rows)); got != "b a 2" {
+		t.Errorf("work tasks = %s, want b a 2", got)
+	}
+}
+
+// TestLive_FilteredRowLeavesTheList: an update that moves a row out of a
+// query's filter removes it from the page. The broker sends that page
+// nothing, as for a row the list rule hides.
+func TestLive_FilteredRowLeavesTheList(t *testing.T) {
+	a := newAuditApp(t, "owner = @request.auth.id")
+	task := a.addTask(t, a.alice, "alice-1", "work")
+	s, err := newServer(a, Config{}.withDefaults())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.bindBroker(t)
+	s.bindHooks()
+	page := openLive(t, s, source{name: "work", col: a.tasks, filter: "tenant = 'work'"}, a.alice)
+	save(t, a, task, "tenant", "home")
+	page.waitTitles(t, "[]")
+	save(t, a, task, "tenant", "work")
+	page.waitTitles(t, "[alice-1]")
+}
+
+// TestLive_PagedRows: a list holds at most MaxRows rows, the oldest, and a
+// create past the limit does not grow it.
+func TestLive_PagedRows(t *testing.T) {
+	a := newAuditApp(t, "owner = @request.auth.id")
+	for i := 0; i < 5; i++ {
+		a.addTask(t, a.alice, fmt.Sprint("t", i), "")
+	}
+	s, err := newServer(a, Config{MaxRows: 3}.withDefaults())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.read(source{name: a.tasks.Name, col: a.tasks}, a.alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(titlesOf(rows)); got != "[t0 t1 t2]" {
+		t.Fatalf("rows = %s, want the oldest three", got)
+	}
+	rows = applyRecheck(rows, []string{"new"}, []Row{{"id": "new", "title": "t5"}}, s.cfg.MaxRows)
+	if len(rows) != 3 {
+		t.Errorf("a create past MaxRows grew the list to %d rows", len(rows))
+	}
+	if d := (Config{}).withDefaults().MaxRows; d != DefaultMaxRows {
+		t.Errorf("default MaxRows = %d, want %d", d, DefaultMaxRows)
+	}
+}
+
+// TestCheckQueries_FailsFast: a named query whose filter or sort does not
+// build stops the app at start; a query on a collection that does not exist
+// yet is skipped.
+func TestCheckQueries_FailsFast(t *testing.T) {
+	a := newAuditApp(t, "owner = @request.auth.id")
+	for _, tc := range []struct {
+		q    *QueryDef
+		fail bool
+	}{
+		{Query(a.tasks.Name).Filter("title = 'x'").Sort("-title"), false},
+		{Query(a.tasks.Name).Filter("nosuchfield = 1"), true},
+		{Query(a.tasks.Name).Sort("nosuchfield"), true},
+		{Query("not_made_yet").Filter("anything = 1"), false},
+	} {
+		s, err := newServer(a, Config{Live: Queries{"q": tc.q}}.withDefaults())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.checkQueries(nil); (err != nil) != tc.fail {
+			t.Errorf("query %+v: error %v, want failure %v", *tc.q, err, tc.fail)
+		}
+	}
+}
+
+// TestQueryDef_BuildersCopy: one base query can feed two names.
+func TestQueryDef_BuildersCopy(t *testing.T) {
+	base := Query("tasks")
+	open, done := base.Filter("done = false"), base.Filter("done = true")
+	if base.filter != "" || open.filter != "done = false" || done.filter != "done = true" {
+		t.Errorf("base %q, open %q, done %q", base.filter, open.filter, done.filter)
+	}
+}

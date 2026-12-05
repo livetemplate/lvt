@@ -6,6 +6,30 @@
 // the signed-in user: the collection's list rule applies on the first read
 // and on every change.
 //
+// A page named after a collection gets three actions for its forms:
+// create, update and delete. They go through PocketBase's own record
+// routes, so the collection's write rules, field validation and request
+// hooks apply exactly as for the REST API. A field error shows beside its
+// field ({{.lvt.ErrorTag "title"}}), and any other refusal shows as the
+// page's general error ({{.lvt.ErrorTag "_general"}}).
+//
+// Config.Live adds named queries: a filter and a sort on a collection,
+// shown at .Live.<name> on any page whose template uses that name. The
+// filter is checked apart from the list rule, so it can narrow what a user
+// sees but never widen it.
+//
+// A checkbox needs a hidden input of the same name with the value false in
+// front of it, so a plain form post (JavaScript off) can save false; over
+// the WebSocket the client sends true or false itself.
+//
+// A form can name any field of the collection. The write rules decide what
+// a user may set, exactly as for the REST API: guard sensitive fields in
+// the rules, for example with @request.body.role:isset = false.
+//
+// Config.Controllers adds Go actions to a page. A controller embeds Page,
+// and Page.As gives it Find, Create, Update and Delete as the signed-in
+// user, under the collection rules.
+//
 // PocketBase moved off GitHub, so its module path is
 // ganigeorgiev.com/pocketbase/pocketbase.
 //
@@ -18,6 +42,11 @@
 // PocketBase's rate limiter covers these pages only when its rules name
 // their paths, for example "POST /signin", "POST /signup" and
 // "POST /forgot-password". Every form posts to its own page's path.
+//
+// Page writes reach PocketBase's record routes as a request with no client
+// IP or headers. A collection rate-limit rule such as "tasks:create" then
+// counts all page users as one client, and request hooks see an empty
+// request.
 //
 // Signing out deletes the cookie. A PocketBase token stays valid until it
 // expires, so a copied cookie keeps working until then. A password change
@@ -38,8 +67,11 @@
 //
 // A live page refuses a collection whose list rule reads @request.headers,
 // @request.query or @request.body: a page has no request, so the rule
-// would see empty values.
+// would see empty values. For the same reason a page write is refused when
+// its create, update or delete rule reads @request.headers or
+// @request.query; @request.body works.
 //
-// A page holds every row the list rule allows, in insertion order. There
-// is no paging yet.
+// A live list holds at most Config.MaxRows rows (500 by default), the
+// oldest first. Once a list is full, a new row is saved but does not show
+// on the page, and the server log warns. There is no paging yet.
 package lvtpb
