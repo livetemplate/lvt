@@ -18,6 +18,10 @@
 // filter is checked apart from the list rule, so it can narrow what a user
 // sees but never widen it.
 //
+// A checkbox needs a hidden input of the same name with the value false in
+// front of it, so a plain form post (JavaScript off) can save false; over
+// the WebSocket the client sends true or false itself.
+//
 // A form can name any field of the collection. The write rules decide what
 // a user may set, exactly as for the REST API: guard sensitive fields in
 // the rules, for example with @request.body.role:isset = false.
@@ -63,7 +67,9 @@
 //
 // A live page refuses a collection whose list rule reads @request.headers,
 // @request.query or @request.body: a page has no request, so the rule
-// would see empty values.
+// would see empty values. For the same reason a page write is refused when
+// its create, update or delete rule reads @request.headers or
+// @request.query; @request.body works.
 //
 // A live list holds at most Config.MaxRows rows (500 by default), the
 // oldest first. Once a list is full, a new row is saved but does not show

@@ -200,3 +200,58 @@ func TestRecords_FindParams(t *testing.T) {
 		t.Errorf("found %d rows by placeholder, want 1", len(rows))
 	}
 }
+
+func TestWriteResult(t *testing.T) {
+	for _, tc := range []struct {
+		method string
+		status int
+		body   string
+		want   string
+	}{
+		{http.MethodPost, 200, `{"id":"a"}`, "row a"},
+		{http.MethodPost, 200, `not json`, "row "},
+		{http.MethodDelete, 204, ``, "row "},
+		{http.MethodPost, 400, `{"data":{"title":{"message":"Cannot be blank."}}}`, "fields title"},
+		{http.MethodPost, 400, `{"message":"Failed to create record."}`, "You cannot add this record."},
+		{http.MethodPatch, 400, `{"message":"bad"}`, "The change was not saved (400)."},
+		{http.MethodPatch, 403, `{}`, "You are not allowed to do this."},
+		{http.MethodPatch, 404, `{}`, notFoundMessage},
+		{http.MethodPost, 429, `{}`, "Too many changes at once. Try again in a moment."},
+	} {
+		row, err := writeResult(tc.method, tc.status, []byte(tc.body))
+		var got string
+		var fe validation.Errors
+		switch {
+		case errors.As(err, &fe):
+			got = "fields title"
+			if fe["title"] == nil {
+				got = fmt.Sprint(fe)
+			}
+		case err != nil:
+			got = err.Error()
+		default:
+			got = fmt.Sprint("row ", row["id"])
+			if row["id"] == nil {
+				got = "row "
+			}
+		}
+		if got != tc.want {
+			t.Errorf("%s %d %s: %q, want %q", tc.method, tc.status, tc.body, got, tc.want)
+		}
+	}
+}
+
+// TestPage_WriteRuleReadingHeadersIsRefused: a write rule that reads
+// request headers cannot be checked through a page write, so it fails
+// closed.
+func TestPage_WriteRuleReadingHeadersIsRefused(t *testing.T) {
+	a, p := writeApp(t)
+	a.tasks.CreateRule = types.Pointer("@request.headers.x_team = 'a'")
+	if err := a.Save(a.tasks); err != nil {
+		t.Fatal(err)
+	}
+	_, err := p.Create(State{}, act(a.alice, "create", map[string]any{"title": "t"}))
+	if got := refusal(err); got != "403" {
+		t.Errorf("create under a header rule: %s, want a 403 refusal", got)
+	}
+}

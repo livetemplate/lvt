@@ -137,6 +137,8 @@ type server struct {
 
 	// srv serves the app; page writes go through its handler.
 	srv *http.Server
+
+	liveCols liveCounts
 }
 
 // recordRoutes is the handler that page writes go through: PocketBase's

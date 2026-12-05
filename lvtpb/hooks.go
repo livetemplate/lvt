@@ -46,6 +46,9 @@ func (s *server) recheckHolders(m core.Model, deleted bool) {
 	default:
 		return
 	}
+	if !s.liveCols.has(rec.Collection().Id) {
+		return // no page shows this collection; most writes end here
+	}
 	for _, client := range s.app.SubscriptionsBroker().Clients() {
 		if c, ok := client.(*liveClient); ok && c.src.col.Id == rec.Collection().Id && c.holds(rec.Id) {
 			c.signal(rec.Id, deleted)

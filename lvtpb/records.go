@@ -200,6 +200,9 @@ func (s *server) writeRecord(auth *core.Record, method, collection, id string, d
 	if h == nil {
 		return nil, errors.New("lvtpb: the app is not serving yet")
 	}
+	if err := s.checkWriteRule(method, collection); err != nil {
+		return nil, err
+	}
 	path := "/api/collections/" + url.PathEscape(collection) + "/records"
 	if method != http.MethodPost {
 		if id == "" {
@@ -227,6 +230,27 @@ func (s *server) writeRecord(auth *core.Record, method, collection, id string, d
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return writeResult(method, rec.Code, rec.Body.Bytes())
+}
+
+// checkWriteRule refuses a write whose rule reads the request's headers or
+// query: the in-process request has neither (livetemplate#587), so the
+// rule would see empty values. @request.body is filled from the form.
+func (s *server) checkWriteRule(method, collection string) error {
+	col, err := s.app.FindCachedCollectionByNameOrId(collection)
+	if err != nil {
+		return nil // the route answers 404
+	}
+	rule := map[string]*string{http.MethodPost: col.CreateRule, http.MethodPatch: col.UpdateRule, http.MethodDelete: col.DeleteRule}[method]
+	if rule == nil {
+		return nil
+	}
+	for _, field := range []string{"@request.headers", "@request.query"} {
+		if strings.Contains(*rule, field) {
+			return &WriteError{Status: http.StatusForbidden, Message: "This page cannot make this change. The server log says why.",
+				Detail: fmt.Sprintf("the %s rule of %q uses %s, which page writes cannot send", method, col.Name, field)}
+		}
+	}
+	return nil
 }
 
 const notFoundMessage = "You cannot change this record, or it no longer exists."

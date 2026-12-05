@@ -83,6 +83,9 @@ func (p *Page) Mount(st State, ctx *livetemplate.Context) (State, error) {
 	}
 	for _, src := range p.sources() {
 		rows, err := p.s.read(src, auth)
+		if err == nil && len(rows) == p.s.cfg.MaxRows {
+			p.s.app.Logger().Warn("lvtpb: a live list is full; newer rows do not show", "list", src.name, "maxRows", p.s.cfg.MaxRows)
+		}
 		if err != nil {
 			// The error can name the rule; the visitor gets a plain message.
 			p.s.app.Logger().Error("lvtpb: read live rows", "list", src.name, "error", err)
@@ -171,9 +174,6 @@ func (s *server) find(src source, auth *core.Record, limit int, ids ...string) (
 	if err := q.All(&recs); err != nil {
 		return nil, err
 	}
-	if limit > 0 && len(recs) == limit && len(ids) == 0 {
-		s.app.Logger().Warn("lvtpb: a live list is full; newer rows do not show", "list", src.name, "maxRows", limit)
-	}
 	rows := make([]Row, 0, len(recs))
 	for _, rec := range recs {
 		row, err := s.exportRow(rec, info)
@@ -246,12 +246,14 @@ func (s *server) subscribe(c *liveClient) func(context.Context) (<-chan wakeup, 
 		c.Subscribe(c.src.topic())
 		broker := s.app.SubscriptionsBroker()
 		broker.Register(c)
+		s.liveCols.add(c.src.col.Id, 1)
 		// Changes between Mount's read and now reached no page: read the
 		// whole list once more, now that changes do reach this one.
 		c.resyncAll()
 		go func() {
 			<-ctx.Done()
 			broker.Unregister(c.Id())
+			s.liveCols.add(c.src.col.Id, -1)
 		}()
 		return c.kick, nil
 	}
@@ -436,6 +438,30 @@ func (c *liveClient) setHeld(ids []string) {
 func (c *liveClient) user() *core.Record {
 	auth, _ := c.Get(apis.RealtimeClientAuthKey).(*core.Record)
 	return auth
+}
+
+// liveCounts counts the live lists open on each collection, so the hooks
+// can skip writes to collections that no page shows.
+type liveCounts struct {
+	mu sync.Mutex
+	n  map[string]int
+}
+
+func (l *liveCounts) add(colID string, d int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.n == nil {
+		l.n = map[string]int{}
+	}
+	if l.n[colID] += d; l.n[colID] <= 0 {
+		delete(l.n, colID)
+	}
+}
+
+func (l *liveCounts) has(colID string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.n[colID] > 0
 }
 
 // rowIDs returns the ids of rows, so a long-lived client keeps only those.

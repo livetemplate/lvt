@@ -343,3 +343,42 @@ func TestLive_FailedRecheckHidesRows(t *testing.T) {
 	save(t, a, task, "title", "alice-1b")
 	page.waitTitles(t, "[]")
 }
+
+// TestLiveClient_ConcurrentSignals: broker sends, hook signals and takes run
+// at once without losing an id (run with -race).
+func TestLiveClient_ConcurrentSignals(t *testing.T) {
+	c := newLiveClient(source{}, nil, nil)
+	msg := func(id string) subscriptions.Message {
+		data, _ := json.Marshal(map[string]any{"action": "update", "record": map[string]any{"id": id}})
+		return subscriptions.Message{Data: data}
+	}
+	seen := map[string]bool{}
+	var mu sync.Mutex
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for len(seen) < 200 {
+			<-c.kick
+			ids, _, _ := c.take()
+			mu.Lock()
+			for _, id := range ids {
+				seen[id] = true
+			}
+			mu.Unlock()
+			c.setHeld(nil)
+		}
+	}()
+	var wg sync.WaitGroup
+	for i := 0; i < 100; i++ {
+		wg.Add(2)
+		go func(i int) { defer wg.Done(); c.Send(msg(fmt.Sprint("b", i))) }(i)
+		go func(i int) { defer wg.Done(); c.signal(fmt.Sprint("h", i), false) }(i)
+	}
+	wg.Wait()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		mu.Lock()
+		t.Fatalf("saw %d of 200 ids", len(seen))
+	}
+}
