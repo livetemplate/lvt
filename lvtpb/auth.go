@@ -39,16 +39,32 @@ func (s *server) authRecord(userID string) *core.Record {
 	return rec
 }
 
+// secureCookies reports whether cookies get the Secure flag: when the app
+// URL in PocketBase's settings uses https. An action cannot see its request
+// yet (livetemplate#587), so the setting decides, not the request.
+func (s *server) secureCookies() bool {
+	return strings.HasPrefix(s.app.Settings().Meta.AppURL, "https://")
+}
+
 // authCookie is the cookie that holds the token, or deletes it when
-// maxAge is negative. It is Secure when the app URL in PocketBase's
-// settings uses https.
-// TODO(livetemplate#584): replace with CookieAuthenticator.SignIn/SignOut.
+// maxAge is negative.
+// TODO(https://github.com/livetemplate/livetemplate/issues/584): replace
+// with CookieAuthenticator.SignIn/SignOut.
 func (s *server) authCookie(token string, maxAge int) *http.Cookie {
 	return &http.Cookie{
 		Name: s.cfg.CookieName, Value: token, Path: "/", MaxAge: maxAge,
-		HttpOnly: true, SameSite: http.SameSiteLaxMode,
-		Secure: strings.HasPrefix(s.app.Settings().Meta.AppURL, "https://"),
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secureCookies(),
 	}
+}
+
+// decoyRecord is an account of col with a random password that nobody
+// knows, hashed once as PocketBase hashes real ones.
+func (s *server) decoyRecord(col *core.Collection) *core.Record {
+	s.decoyOnce.Do(func() {
+		s.decoy = core.NewRecord(col)
+		s.decoy.SetRandomPassword()
+	})
+	return s.decoy
 }
 
 // signOut deletes the cookie and goes to the sign-in page. It is a plain
@@ -107,7 +123,12 @@ func (c *authController) SignIn(st State, ctx *livetemplate.Context) (State, err
 	}
 	email := strings.TrimSpace(ctx.GetString("email"))
 	rec, err := c.s.app.FindAuthRecordByEmail(col, email)
-	if err != nil || !rec.ValidatePassword(ctx.GetString("password")) {
+	if err != nil {
+		// Compare against a throwaway hash, so an unknown email takes as
+		// long as a wrong password and the timing does not tell them apart.
+		rec = c.s.decoyRecord(col)
+	}
+	if !rec.ValidatePassword(ctx.GetString("password")) || err != nil {
 		ctx.SetFlash("error", errSignIn)
 		return st, nil
 	}

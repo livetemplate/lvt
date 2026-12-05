@@ -110,6 +110,8 @@ func (s *server) firstRead(col *core.Collection, auth *core.Record) ([]Row, erro
 			}
 		}
 	}
+	// Insertion order, which is also where applyEvent appends a new row.
+	q.OrderBy("[[" + col.Name + ".rowid]] ASC")
 	var recs []*core.Record
 	if err := q.All(&recs); err != nil {
 		return nil, err

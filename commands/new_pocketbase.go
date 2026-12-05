@@ -23,6 +23,9 @@ func newPocketBase(appName, moduleName string) error {
 
 	steps := [][]string{}
 	if dir := os.Getenv("LVT_LVTPB_DIR"); dir != "" {
+		// The replace points at the checkout. The require needs some version
+		// for the replace to apply to; v0.0.0 is never fetched, and the go mod
+		// tidy below fills in lvtpb's own requirements.
 		steps = append(steps,
 			[]string{"go", "mod", "edit", "-replace", lvtpbModule + "=" + dir},
 			[]string{"go", "mod", "edit", "-require", lvtpbModule + "@v0.0.0"})
@@ -53,9 +56,18 @@ func newPocketBase(appName, moduleName string) error {
 // lvtpbVersion is the version of this lvt binary, which tags lvtpb too, or
 // "latest" for a development build.
 func lvtpbVersion() string {
-	if info, ok := debug.ReadBuildInfo(); ok && strings.HasPrefix(info.Main.Version, "v") &&
-		!strings.Contains(info.Main.Version, "-0.") {
-		return info.Main.Version
+	if info, ok := debug.ReadBuildInfo(); ok {
+		return releaseOrLatest(info.Main.Version)
+	}
+	return "latest"
+}
+
+// releaseOrLatest returns v when it is a release tag such as v0.3.6, and
+// "latest" for a dev build: (devel), a pseudo-version, a pre-release or
+// +dirty, none of which `go get` can fetch as lvtpb.
+func releaseOrLatest(v string) string {
+	if strings.HasPrefix(v, "v") && !strings.ContainsAny(v, "-+") {
+		return v
 	}
 	return "latest"
 }

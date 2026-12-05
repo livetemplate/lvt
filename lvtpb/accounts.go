@@ -38,17 +38,17 @@ func (s *server) openResetLink(page func(*core.RequestEvent) error) func(*core.R
 		if e.Request.Method != http.MethodGet || token == "" {
 			return page(e)
 		}
-		http.SetCookie(e.Response, resetTokenCookie(token, 30*60))
+		http.SetCookie(e.Response, s.resetTokenCookie(token, 30*60))
 		return redirect(e, "/reset-password")
 	}
 }
 
 // resetTokenCookie holds a reset token for the reset page only, or deletes
 // it when maxAge is negative.
-func resetTokenCookie(token string, maxAge int) *http.Cookie {
+func (s *server) resetTokenCookie(token string, maxAge int) *http.Cookie {
 	return &http.Cookie{
 		Name: resetCookie, Value: token, Path: "/reset-password", MaxAge: maxAge,
-		HttpOnly: true, SameSite: http.SameSiteLaxMode,
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secureCookies(),
 	}
 }
 
@@ -72,10 +72,11 @@ func (c *authController) RequestReset(st State, ctx *livetemplate.Context) (Stat
 		return st, nil
 	}
 	app, key := c.s.app, resetResendKey(rec)
-	if app.Store().Has(key) {
+	first := false
+	app.Store().GetOrSet(key, func() any { first = true; return struct{}{} })
+	if !first {
 		return st, nil
 	}
-	app.Store().Set(key, struct{}{})
 	time.AfterFunc(2*time.Minute, func() { app.Store().Remove(key) })
 	routine.FireAndForget(func() {
 		if err := mails.SendRecordPasswordReset(app, rec); err != nil {
@@ -111,7 +112,7 @@ func (c *authController) ResetPassword(st State, ctx *livetemplate.Context) (Sta
 	if err := c.s.app.Save(rec); err != nil {
 		return st, err
 	}
-	_ = ctx.SetCookie(resetTokenCookie("", -1))
+	_ = ctx.SetCookie(c.s.resetTokenCookie("", -1))
 	ctx.SetFlash("success", "Your password is saved. Sign in with it.")
 	return st, nil
 }

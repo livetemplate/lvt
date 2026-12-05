@@ -97,6 +97,9 @@ type server struct {
 
 	mu       sync.Mutex
 	handlers map[string]livetemplate.LiveHandler
+
+	decoyOnce sync.Once
+	decoy     *core.Record
 }
 
 func newServer(app core.App, cfg Config) (*server, error) {
