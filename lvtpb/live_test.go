@@ -54,6 +54,13 @@ func openLive(t *testing.T, s *server, src source, auth *core.Record) *testPage 
 		t.Fatal(err)
 	}
 	p := &testPage{rows: rows, c: newLiveClient(src, auth, rowIDs(rows))}
+	p.run(t, s)
+	return p
+}
+
+// run subscribes the page and rechecks its rows on each wake-up.
+func (p *testPage) run(t *testing.T, s *server) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	kicks, err := s.subscribe(p.c)(ctx)
@@ -74,7 +81,6 @@ func openLive(t *testing.T, s *server, src source, auth *core.Record) *testPage 
 			}
 		}
 	}()
-	return p
 }
 
 func (p *testPage) titles() string {
@@ -272,4 +278,70 @@ func TestResetProvesEmail(t *testing.T) {
 	if resetProvesEmail(a.alice, "not-a-jwt") {
 		t.Error("a malformed token proves the email")
 	}
+}
+
+// TestLiveClient_ReadingCountsAsHeld: while a page reads ids, or its whole
+// list, a change to those rows queues another recheck. Otherwise a row that
+// a change hid during the read would stay on the page.
+func TestLiveClient_ReadingCountsAsHeld(t *testing.T) {
+	c := newLiveClient(source{}, nil, nil)
+	c.signal("a")
+	if ids, _ := c.take(); len(ids) != 1 || !c.holds("a") {
+		t.Errorf("an id being read is not held: %v", ids)
+	}
+	c.startFullRead()
+	if !c.holds("new") {
+		t.Error("during a full read, a change to a new row is not rechecked")
+	}
+	c.setHeld([]string{"a"})
+	if c.holds("new") {
+		t.Error("after the read, an id the page does not show is still held")
+	}
+}
+
+// TestLive_ChangeBeforeRegisterIsRead: a change between Mount's read and the
+// page's broker registration reaches no page. The page reads its whole list
+// once it is registered, so it still ends up right.
+func TestLive_ChangeBeforeRegisterIsRead(t *testing.T) {
+	a := newAuditApp(t, "owner = @request.auth.id")
+	task := a.addTask(t, a.alice, "alice-1", "")
+	s, err := newServer(a, Config{}.withDefaults())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.bindBroker(t)
+	s.bindHooks()
+	src := source{name: a.tasks.Name, col: a.tasks}
+	rows, err := s.read(src, a.alice) // Mount's read
+	if err != nil {
+		t.Fatal(err)
+	}
+	save(t, a, task, "owner", a.bob.Id)  // before the page registers
+	a.addTask(t, a.alice, "alice-2", "") // likewise
+	page := &testPage{rows: rows, c: newLiveClient(src, a.alice, rowIDs(rows))}
+	page.run(t, s)
+	page.waitTitles(t, "[alice-2]")
+}
+
+// TestLive_FailedRecheckHidesRows: a recheck that fails hides the rows it
+// was for, instead of leaving rows on the page that nobody checked.
+func TestLive_FailedRecheckHidesRows(t *testing.T) {
+	var task *core.Record
+	a, _, page := livePage(t, "owner = @request.auth.id", func(a *auditApp) {
+		task = a.addTask(t, a.alice, "alice-1", "")
+	})
+	page.waitTitles(t, "[alice-1]")
+	tasks, err := a.FindCollectionByNameOrId(a.tasks.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks.ListRule = types.Pointer("owner = @request.auth.id && tenant = @request.headers.x_tenant")
+	if err := a.Save(tasks); err != nil {
+		t.Fatal(err)
+	}
+	if task, err = a.FindRecordById(tasks, task.Id); err != nil {
+		t.Fatal(err)
+	}
+	save(t, a, task, "title", "alice-1b")
+	page.waitTitles(t, "[]")
 }

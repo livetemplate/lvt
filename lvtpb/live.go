@@ -243,6 +243,9 @@ func (s *server) subscribe(c *liveClient) func(context.Context) (<-chan recheck,
 		c.Subscribe(c.src.topic())
 		broker := s.app.SubscriptionsBroker()
 		broker.Register(c)
+		// Changes between Mount's read and now reached no page: read the
+		// whole list once more, now that changes do reach this one.
+		c.resyncAll()
 		go func() {
 			<-ctx.Done()
 			broker.Unregister(c.Id())
@@ -255,22 +258,28 @@ func (s *server) subscribe(c *liveClient) func(context.Context) (<-chan recheck,
 // current list rule and filter, for the user the broker holds now. A row
 // that comes back replaces or joins rows; a row that does not is removed.
 // A sorted list reads all its rows again, so they stay in order.
+//
+// A read that fails hides the rows it was for: the page must not keep
+// showing rows it could not check. The error goes to the server log.
 func (s *server) recheck(c *liveClient, rows []Row) ([]Row, error) {
-	ids := c.take()
-	if len(ids) == 0 {
+	ids, all := c.take()
+	if len(ids) == 0 && !all {
 		return rows, nil
 	}
-	if c.src.sort != "" {
+	if all || c.src.sort != "" {
+		c.startFullRead()
 		fresh, err := s.read(c.src, c.user())
 		if err != nil {
-			return rows, err
+			s.app.Logger().Error("lvtpb: read live rows", "list", c.src.name, "error", err)
+			fresh = []Row{}
 		}
 		c.setHeld(rowIDs(fresh))
 		return fresh, nil
 	}
 	found, err := s.find(c.src, c.user(), 0, ids...)
 	if err != nil {
-		return rows, err
+		s.app.Logger().Error("lvtpb: recheck live rows", "list", c.src.name, "error", err)
+		found = nil
 	}
 	rows = applyRecheck(rows, ids, found, s.cfg.MaxRows)
 	c.setHeld(rowIDs(rows))
@@ -316,7 +325,9 @@ type liveClient struct {
 	kick    chan recheck // holds at most one signal; the ids wait in pending
 	mu      sync.Mutex
 	pending map[string]bool
-	held    map[string]bool // ids of the rows the page shows
+	all     bool            // read the whole list, not just pending
+	held    map[string]bool // ids of the rows the page shows, or is reading
+	reading bool            // a read of the whole list is running
 }
 
 func newLiveClient(src source, auth *core.Record, held []string) *liveClient {
@@ -366,22 +377,46 @@ func (c *liveClient) queue(id string) {
 	}
 }
 
-// take returns the ids waiting for a recheck and clears them.
-func (c *liveClient) take() []string {
+// resyncAll queues a read of the whole list.
+func (c *liveClient) resyncAll() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	ids := make([]string, 0, len(c.pending))
+	c.all = true
+	select {
+	case c.kick <- recheck{}:
+	default:
+	}
+}
+
+// take returns the ids waiting for a recheck, and whether the whole list
+// must be read, and clears both. The ids count as held from here on: a
+// change to one of them while the page reads it queues another recheck,
+// so the read cannot keep a row that the change hid.
+func (c *liveClient) take() (ids []string, all bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ids = make([]string, 0, len(c.pending))
 	for id := range c.pending {
 		ids = append(ids, id)
+		c.held[id] = true
 	}
 	clear(c.pending)
-	return ids
+	all, c.all = c.all, false
+	return ids, all
+}
+
+// startFullRead makes every id count as held until setHeld, so a change
+// while the whole list is read queues a recheck of that row.
+func (c *liveClient) startFullRead() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.reading = true
 }
 
 func (c *liveClient) holds(id string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.held[id]
+	return c.reading || c.held[id]
 }
 
 func (c *liveClient) setHeld(ids []string) {
@@ -391,6 +426,7 @@ func (c *liveClient) setHeld(ids []string) {
 	}
 	c.mu.Lock()
 	c.held = held
+	c.reading = false
 	c.mu.Unlock()
 }
 
