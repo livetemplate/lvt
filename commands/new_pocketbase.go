@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime/debug"
 	"strings"
 
@@ -13,12 +14,16 @@ import (
 
 const lvtpbModule = "github.com/livetemplate/lvt/lvtpb"
 
+// appNamePattern keeps the app name safe as a directory, a binary name, and
+// text inside the starter's Go, HTML and template files.
+var appNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
 // newPocketBase writes the PocketBase starter and pins lvtpb to the
 // version of this lvt binary. LVT_LVTPB_DIR points the app at a local lvtpb
 // checkout instead, for work on lvt itself.
 func newPocketBase(appName, moduleName string) error {
-	if appName != filepath.Base(appName) || appName == "." || appName == ".." {
-		return fmt.Errorf("app name %q must be a plain directory name", appName)
+	if !appNamePattern.MatchString(appName) {
+		return fmt.Errorf("app name %q may use only letters, digits, - and _", appName)
 	}
 	fmt.Printf("Creating new PocketBase app: %s\n", appName)
 	if err := pocketbase.Write(appName, moduleName); err != nil {

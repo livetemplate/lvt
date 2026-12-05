@@ -180,7 +180,10 @@ func (s *server) serve(key, page string, ctrl any) func(*core.RequestEvent) erro
 func (s *server) serveCollection(e *core.RequestEvent) error {
 	name := e.Request.PathValue("collection")
 	col, err := s.app.FindCachedCollectionByNameOrId(name)
-	if err != nil || col.System || col.IsView() || col.Name != name {
+	// A nil list rule lets only superusers list, and superusers cannot sign
+	// in to these pages, so a locked collection is a 404 like a missing one:
+	// the page does not tell visitors that it exists.
+	if err != nil || col.System || col.IsView() || col.Name != name || col.ListRule == nil {
 		return e.NotFoundError("", nil)
 	}
 	return s.serve("collection:"+name, "collection", &pageController{s: s, collection: name})(e)

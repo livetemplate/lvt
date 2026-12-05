@@ -81,8 +81,11 @@ func (c *pageController) Mount(st State, ctx *livetemplate.Context) (State, erro
 				if err != nil {
 					return st, err
 				}
-				st.Live[col.Name] = rows
+				st.Live = map[string][]Row{col.Name: rows}
 				return st, nil
+			}
+			if st.Live == nil {
+				st.Live = map[string][]Row{}
 			}
 			st.Live[col.Name] = applyEvent(st.Live[col.Name], ev)
 			return st, nil
@@ -246,7 +249,9 @@ func (s *server) subscribe(col *core.Collection, auth *core.Record) func(context
 const liveClientKey = "lvtpb.live"
 
 // send never blocks. When out is full, it empties out and queues one
-// Resync event in place of the events it dropped.
+// Resync event in place of the events it dropped. It assumes one producer
+// per channel (the subscribe goroutine): a second one could refill out
+// between the drain and the Resync and block the last send.
 func send(out chan Event, ev Event) {
 	select {
 	case out <- ev:

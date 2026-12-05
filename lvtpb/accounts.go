@@ -73,7 +73,7 @@ func (c *authController) RequestReset(st State, ctx *livetemplate.Context) (Stat
 		return st, nil
 	}
 	app, key := c.s.app, resetResendKey(rec)
-	first := false
+	first := false // GetOrSet runs the func under the store's write lock, at most once per key
 	app.Store().GetOrSet(key, func() any { first = true; return struct{}{} })
 	if !first {
 		return st, nil

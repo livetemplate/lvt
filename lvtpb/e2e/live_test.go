@@ -290,3 +290,25 @@ func TestAccounts_PasswordReset(t *testing.T) {
 		t.Errorf("want 1 reset email within 2 minutes, got %d", n)
 	}
 }
+
+// TestRules_LockedCollectionHidden: a collection whose list rule is locked
+// (superusers only) is a 404 at /<name>, like a missing one, so visitors
+// cannot learn which collections exist.
+func TestRules_LockedCollectionHidden(t *testing.T) {
+	s := startServer(t)
+	adminTok, _ := s.signInAPI(t, "_superusers", admin, adminPw)
+	s.api(t, http.MethodPost, "/api/collections", adminTok, map[string]any{
+		"name": "secrets", "type": "base",
+		"fields": []map[string]any{{"name": "title", "type": "text"}},
+	})
+	for path, want := range map[string]int{"/secrets": http.StatusNotFound, "/nosuch": http.StatusNotFound, "/tasks": http.StatusOK} {
+		resp, err := http.Get(s.url(path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("GET %s: %d, want %d", path, resp.StatusCode, want)
+		}
+	}
+}

@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
     paths:
+      - 'go.mod'
+      - 'go.sum'
       - 'lvtpb/**'
       - 'internal/starters/**'
       - 'commands/new*.go'
@@ -12,6 +14,8 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
     paths:
+      - 'go.mod'
+      - 'go.sum'
       - 'lvtpb/**'
       - 'internal/starters/**'
       - 'commands/new*.go'
