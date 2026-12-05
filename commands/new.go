@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 
 	"github.com/livetemplate/lvt/internal/generator"
 )
@@ -33,6 +34,8 @@ func New(args []string) error {
 	devMode := false            // Default to production (use CDN)
 	kit := "multi"              // Default kit
 	stylesAdapter := "tailwind" // Default style adapter
+	pocketBase := false
+	var otherKitFlags []string // flags of the default kit, which --pocketbase does not take
 
 	// Check for flags
 	for i := 1; i < len(args); i++ {
@@ -41,13 +44,25 @@ func New(args []string) error {
 			i++ // Skip next arg
 		} else if args[i] == "--dev" {
 			devMode = true
+			otherKitFlags = append(otherKitFlags, args[i])
 		} else if args[i] == "--kit" && i+1 < len(args) {
 			kit = args[i+1]
+			otherKitFlags = append(otherKitFlags, args[i])
 			i++ // Skip next arg
+		} else if args[i] == "--pocketbase" {
+			pocketBase = true
 		} else if args[i] == "--styles" && i+1 < len(args) {
 			stylesAdapter = args[i+1]
+			otherKitFlags = append(otherKitFlags, args[i])
 			i++ // Skip next arg
 		}
+	}
+
+	if pocketBase {
+		if len(otherKitFlags) > 0 {
+			return fmt.Errorf("--pocketbase does not take %s", strings.Join(otherKitFlags, ", "))
+		}
+		return newPocketBase(appName, moduleName)
 	}
 
 	// Validate styles adapter

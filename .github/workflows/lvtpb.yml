@@ -1,0 +1,57 @@
+name: lvtpb
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'go.mod'
+      - 'go.sum'
+      - 'lvtpb/**'
+      - 'internal/starters/**'
+      - 'commands/new*.go'
+      - 'testing/**'
+      - '.github/workflows/lvtpb.yml'
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'go.mod'
+      - 'go.sum'
+      - 'lvtpb/**'
+      - 'internal/starters/**'
+      - 'commands/new*.go'
+      - 'testing/**'
+      - '.github/workflows/lvtpb.yml'
+
+jobs:
+  lvtpb:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      GOWORK: 'off'
+      GOTOOLCHAIN: auto
+    steps:
+      - uses: actions/checkout@v4
+
+      # lvtpb needs the Go version in its own go.mod (PocketBase needs 1.27);
+      # the main lvt module stays on its older Go.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: lvtpb/go.mod
+          cache-dependency-path: |
+            lvtpb/go.sum
+            lvtpb/e2e/go.sum
+
+      - name: Vet and unit tests
+        working-directory: lvtpb
+        run: |
+          go vet ./...
+          go test -race ./...
+
+      - name: Fan-out benchmark (one change, 100 pages)
+        working-directory: lvtpb
+        run: go test -run '^$' -bench Fanout100 -benchtime 20x ./...
+
+      - name: Browser e2e tests (Docker Chrome)
+        working-directory: lvtpb/e2e
+        run: go test -timeout 20m ./...

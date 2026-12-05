@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{{block "title" .}}App{{end}}</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2.0.6/css/pico.min.css">
+  <link rel="stylesheet" href="{{lvtClientStyleURL}}">
+  <script defer src="{{lvtClientScriptURL}}"></script>
+</head>
+<body>
+  <main class="container">
+    <nav>
+      <ul><li><a href="/"><strong>{{template "title" .}}</strong></a></li></ul>
+      <ul>
+        {{with .Auth}}
+        <li><span data-testid="auth-email">{{.email}}</span></li>
+        <li><form method="post" action="/signout" lvt-form:no-intercept style="margin:0"><button class="secondary outline">Sign out</button></form></li>
+        {{else}}
+        <li><a href="/signin">Sign in</a></li>
+        {{end}}
+      </ul>
+    </nav>
+    {{.lvt.FlashTag "error"}}
+    {{.lvt.FlashTag "success"}}
+    {{template "page" .}}
+  </main>
+</body>
+</html>

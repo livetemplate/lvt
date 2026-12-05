@@ -224,6 +224,13 @@ generate_changelog() {
     fi
 }
 
+# Nested modules that get their own tag. Tagging, pushing and the recovery
+# check all read this one list, so they cannot disagree. Test-only e2e
+# modules are not published.
+nested_gomods() {
+    find . -name "go.mod" -not -path "./vendor/*" -not -path "./.git/*" -not -path "./.worktrees/*" -not -path "*/e2e/*" | grep -v "^\./go.mod$" | sort
+}
+
 # Commit and tag
 commit_and_tag() {
     local new_version=$1
@@ -253,7 +260,7 @@ Release LVT CLI v$new_version
             log_step "Creating nested module tag ${subdir}/v${new_version}"
             git tag -a "${subdir}/v${new_version}" -m "Release ${subdir}/v${new_version}"
         fi
-    done < <(find . -name "go.mod" -not -path "./vendor/*" -not -path "./.git/*" -not -path "./.worktrees/*" | grep -v "^\./go.mod$" | sort)
+    done < <(nested_gomods)
 
     log_info "Committed and tagged v$new_version"
 }
@@ -266,6 +273,15 @@ build_and_test() {
         exit 1
     }
     log_info "Tests passed"
+
+    # lvtpb is a nested module on a newer Go (PocketBase needs 1.27), so the
+    # root `go test ./...` skips it. Its browser tests run in CI.
+    log_step "Running lvtpb unit tests..."
+    (cd lvtpb && GOWORK=off GOTOOLCHAIN=auto go test ./... -timeout=300s) || {
+        log_error "lvtpb tests failed, aborting release"
+        exit 1
+    }
+    log_info "lvtpb tests passed"
 
     log_step "Building LVT CLI..."
     GOWORK=off go build -o /tmp/lvt . || {
@@ -355,7 +371,7 @@ publish_github() {
         if [ "$subdir" != "." ]; then
             git push origin "${subdir}/v${new_version}"
         fi
-    done < <(find . -name "go.mod" -not -path "./vendor/*" -not -path "./.git/*" -not -path "./.worktrees/*" | grep -v "^\./go.mod$" | sort)
+    done < <(nested_gomods)
 
     log_info "Pushed to GitHub"
 
@@ -466,7 +482,7 @@ main() {
             subdir=$(dirname "$gomod")
             subdir=${subdir#./}
             [ "$subdir" != "." ] && expected+=("${subdir}/v$pending")
-        done < <(find . -name "go.mod" -not -path "./vendor/*" -not -path "./.git/*" -not -path "./.worktrees/*" | grep -v "^\./go.mod$" | sort)
+        done < <(nested_gomods)
 
         local t
         for t in "${expected[@]}"; do
