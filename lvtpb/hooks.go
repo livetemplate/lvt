@@ -52,7 +52,10 @@ func (s *server) dropLostRows(rec *core.Record) {
 			data, _ := json.Marshal(Event{Action: "delete", Record: Row{"id": rec.Id}})
 			msg = subscriptions.Message{Name: col.Name + "/" + rec.Id, Data: data}
 		}
-		go client.Send(msg) // the page's reader drains it; Send never panics
+		// Sent in line, as PocketBase's own broadcast does, so this delete
+		// cannot overtake a later update of the same row. The page's reader
+		// drains the channel at once, and Send returns for a discarded client.
+		client.Send(msg)
 	}
 }
 

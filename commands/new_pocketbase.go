@@ -10,20 +10,21 @@ import (
 	"strings"
 
 	"github.com/livetemplate/lvt/internal/starters/pocketbase"
+	"golang.org/x/mod/module"
 )
 
 const lvtpbModule = "github.com/livetemplate/lvt/lvtpb"
 
 // appNamePattern keeps the app name safe as a directory, a binary name, and
 // text inside the starter's Go, HTML and template files.
-var appNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+var appNamePattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_-]*$`)
 
 // newPocketBase writes the PocketBase starter and pins lvtpb to the
 // version of this lvt binary. LVT_LVTPB_DIR points the app at a local lvtpb
 // checkout instead, for work on lvt itself.
 func newPocketBase(appName, moduleName string) error {
-	if !appNamePattern.MatchString(appName) {
-		return fmt.Errorf("app name %q may use only letters, digits, - and _", appName)
+	if err := checkPocketBaseNames(appName, moduleName); err != nil {
+		return err
 	}
 	fmt.Printf("Creating new PocketBase app: %s\n", appName)
 	if err := pocketbase.Write(appName, moduleName); err != nil {
@@ -64,6 +65,18 @@ func newPocketBase(appName, moduleName string) error {
 	fmt.Println("  go run . serve")
 	fmt.Println()
 	fmt.Println("Then open http://127.0.0.1:8090 for the app and http://127.0.0.1:8090/_/ for the dashboard.")
+	return nil
+}
+
+// checkPocketBaseNames refuses an app name or module path that would be
+// unsafe in a directory path, go.mod, or the starter's files.
+func checkPocketBaseNames(appName, moduleName string) error {
+	if !appNamePattern.MatchString(appName) {
+		return fmt.Errorf("app name %q may use only letters, digits, - and _", appName)
+	}
+	if err := module.CheckImportPath(moduleName); err != nil {
+		return fmt.Errorf("module path: %w", err)
+	}
 	return nil
 }
 
