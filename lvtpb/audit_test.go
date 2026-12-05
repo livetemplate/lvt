@@ -80,7 +80,7 @@ func (a *auditApp) addTask(t *testing.T, owner *core.Record, title, tenant strin
 }
 
 // listAs runs the collection's list rule the way apis/record_crud.go does,
-// with a RequestInfo that carries headers. lvtpb's firstRead has no headers
+// with a RequestInfo that carries headers. lvtpb's read has no headers
 // to pass yet (a page's Context has no request), so A2 keeps this copy.
 func (a *auditApp) listAs(t *testing.T, info *core.RequestInfo) []string {
 	t.Helper()
@@ -157,7 +157,7 @@ func (a *auditApp) bindBroker(t *testing.T) {
 }
 
 // A1: a RequestInfo built outside a request resolves @request.auth.* both for
-// the first read and in the broker. It runs lvtpb's own firstRead and
+// the first read and in the broker. It runs lvtpb's own read and
 // subscribe.
 func TestAudit_A1_AuthOutsideRequest(t *testing.T) {
 	a := newAuditApp(t, "owner = @request.auth.id")
@@ -169,7 +169,7 @@ func TestAudit_A1_AuthOutsideRequest(t *testing.T) {
 	}
 
 	titles := func(auth *core.Record) []string {
-		rows, err := s.firstRead(a.tasks, auth)
+		rows, err := s.read(source{name: a.tasks.Name, col: a.tasks}, auth)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -190,7 +190,7 @@ func TestAudit_A1_AuthOutsideRequest(t *testing.T) {
 	events := func(auth *core.Record) <-chan string {
 		ctx, cancel := context.WithCancel(context.Background())
 		t.Cleanup(cancel)
-		ch, err := s.subscribe(a.tasks, auth)(ctx)
+		ch, err := s.subscribe(source{name: a.tasks.Name, col: a.tasks}, auth, nil)(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}

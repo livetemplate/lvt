@@ -57,7 +57,9 @@ func BenchmarkLive_Fanout100(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	s.bindRoutes(&core.ServeEvent{App: app, Router: router})
+	if err := s.bindRoutes(&core.ServeEvent{App: app, Router: router}); err != nil {
+		b.Fatal(err)
+	}
 	s.bindHooks() // as Register does; dropLostRows checks each page on every update
 	mux, err := router.BuildMux()
 	if err != nil {
@@ -68,7 +70,7 @@ func BenchmarkLive_Fanout100(b *testing.B) {
 
 	// Build the page's handler first: its own background goroutines live as
 	// long as the app, so they are not counted as leaks.
-	if _, err := s.handler("collection:bench_tasks", "collection", &pageController{s: s, collection: "bench_tasks"}); err != nil {
+	if _, err := s.handler("collection:bench_tasks", "collection", &Page{s: s, collection: "bench_tasks"}); err != nil {
 		b.Fatal(err)
 	}
 	baseline := runtime.NumGoroutine()

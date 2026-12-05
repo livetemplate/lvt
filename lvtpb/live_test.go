@@ -26,7 +26,7 @@ func TestFirstRead_RefusesRequestRules(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = s.firstRead(col, a.alice)
+		_, err = s.read(source{name: col.Name, col: col}, a.alice)
 		if got := err != nil && strings.Contains(err.Error(), "live pages cannot see"); got != refused {
 			t.Errorf("rule %q: refused=%v, want %v (err %v)", rule, got, refused, err)
 		}
@@ -48,7 +48,7 @@ func TestLive_UpdateThatHidesRowRemovesIt(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	ch, err := s.subscribe(a.tasks, a.alice)(ctx)
+	ch, err := s.subscribe(source{name: a.tasks.Name, col: a.tasks}, a.alice, []string{task.Id})(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestApplyEvent(t *testing.T) {
 		{Event{Action: "delete", Record: Row{"id": "zz"}}, "a=2,c=1"},
 		{Event{Action: "update", Record: Row{"id": "d", "v": 1}}, "a=2,c=1,d=1"},
 	} {
-		rows = applyEvent(rows, step.ev)
+		rows = applyEvent(rows, step.ev, 0)
 		if got := ids(rows); got != step.want {
 			t.Fatalf("after %s %v: %s, want %s", step.ev.Action, step.ev.Record, got, step.want)
 		}

@@ -3,7 +3,6 @@ package lvtpb
 import (
 	"encoding/json"
 
-	"ganigeorgiev.com/pocketbase/pocketbase/apis"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/subscriptions"
 	"github.com/livetemplate/livetemplate"
@@ -26,36 +25,37 @@ func (s *server) bindHooks() {
 		return e.Next()
 	})
 	s.app.OnRecordAfterUpdateSuccess().BindFunc(func(e *core.RecordEvent) error {
+		// After e.Next(), so PocketBase's broadcast of this update (a later
+		// handler of the same model event) has already reached each page.
+		err := e.Next()
 		s.dropLostRows(e.Record)
-		return e.Next()
+		return err
 	})
 }
 
 // dropLostRows sends a delete for rec to every live page that can no
 // longer see it. PocketBase's broker sends an update only to clients that
-// pass the list rule, so a page that just lost access to a row would
-// otherwise keep showing it. A delete for a row the page never had changes
-// nothing.
+// pass the list rule and filter, so a page that just lost a row would
+// otherwise keep showing it. A page that got this update can still see the
+// row, and a page that never held it has nothing to drop, so only the rest
+// cost a rule check.
 func (s *server) dropLostRows(rec *core.Record) {
-	col := rec.Collection()
-	topic := col.Name + "/*"
 	var msg subscriptions.Message
 	for _, client := range s.app.SubscriptionsBroker().Clients() {
-		if client.Get(liveClientKey) == nil || !client.HasSubscription(topic) {
+		c, ok := client.(*liveClient)
+		if !ok || c.src.col.Id != rec.Collection().Id || !c.mayHaveLost(rec.Id) {
 			continue
 		}
-		auth, _ := client.Get(apis.RealtimeClientAuthKey).(*core.Record)
-		if ok, _ := s.app.CanAccessRecord(rec, requestInfo(auth), col.ListRule); ok {
+		if s.canSee(rec, c.src, c.auth) {
 			continue
 		}
-		if msg.Name == "" {
+		if msg.Data == nil {
 			data, _ := json.Marshal(Event{Action: "delete", Record: Row{"id": rec.Id}})
-			msg = subscriptions.Message{Name: col.Name + "/" + rec.Id, Data: data}
+			msg = subscriptions.Message{Data: data}
 		}
-		// Sent in line, as PocketBase's own broadcast does, so this delete
-		// cannot overtake a later update of the same row. The page's reader
-		// drains the channel at once, and Send returns for a discarded client.
-		client.Send(msg)
+		// In line, as PocketBase's own broadcast does, so this delete cannot
+		// overtake a later update of the same row.
+		c.Send(msg)
 	}
 }
 

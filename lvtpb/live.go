@@ -6,10 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/apis"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
-	"ganigeorgiev.com/pocketbase/pocketbase/tools/search"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/subscriptions"
 	"github.com/livetemplate/livetemplate"
 )
@@ -22,7 +22,7 @@ type Row = map[string]any
 type State struct {
 	// Auth is the signed-in user, or nil.
 	Auth Row
-	// Live holds the rows of each live collection, by collection name.
+	// Live holds the rows of each live list, by collection or query name.
 	Live map[string][]Row
 	// Collection and Fields describe the collection of the generic page.
 	Collection string
@@ -42,54 +42,84 @@ type Event struct {
 // a page must never block it.
 const eventBuffer = 64
 
-// pageController serves a page and keeps its collection live.
-type pageController struct {
+// Page is the controller of every lvtpb page. It keeps the page's lists
+// live and gives its forms the create, update and delete actions. To add
+// actions in Go, embed Page in a struct, add methods, and list the struct
+// in Config.Controllers:
+//
+//	type TasksController struct{ lvtpb.Page }
+//
+//	func (c *TasksController) ClearDone(s lvtpb.State, ctx *livetemplate.Context) (lvtpb.State, error) {
+//	    ...
+//	}
+type Page struct {
 	s          *server
-	collection string
+	collection string               // the collection named like the page, or ""
+	queries    map[string]*QueryDef // the named queries the page's template uses
 }
 
-func (c *pageController) Mount(st State, ctx *livetemplate.Context) (State, error) {
+func (p *Page) lvtpbPage() *Page { return p }
+
+// sources lists the live lists of the page: its collection, then its named
+// queries. A collection or query that does not exist yet is skipped.
+func (p *Page) sources() []source {
+	var out []source
+	if p.collection != "" {
+		if col, err := p.s.app.FindCachedCollectionByNameOrId(p.collection); err == nil {
+			out = append(out, source{name: col.Name, col: col})
+		}
+	}
+	for name, q := range p.queries {
+		if col, err := p.s.app.FindCachedCollectionByNameOrId(q.collection); err == nil {
+			out = append(out, source{name: name, col: col, filter: q.filter, sort: q.sort})
+		}
+	}
+	return out
+}
+
+func (p *Page) Mount(st State, ctx *livetemplate.Context) (State, error) {
 	userID := ctx.UserID()
-	auth := c.s.authRecord(userID)
-	st.Auth = c.s.authRow(auth)
-	st.Live = nil
+	auth := p.s.authRecord(userID)
+	st.Auth = p.s.authRow(auth)
+	st.Live = map[string][]Row{}
 	if err := joinUserTopic(ctx); err != nil {
 		return st, err
 	}
-	if c.collection == "" {
-		return st, nil
-	}
-	col, err := c.s.app.FindCachedCollectionByNameOrId(c.collection)
-	if err != nil {
-		return st, nil // a page written before its collection exists
-	}
-	rows, err := c.s.firstRead(col, auth)
-	if err != nil {
-		// The error can name the rule; the visitor gets a plain message.
-		c.s.app.Logger().Error("lvtpb: read live rows", "collection", col.Name, "error", err)
-		return st, errors.New("This page cannot load its rows. The server log says why.")
-	}
-	st.Live = map[string][]Row{col.Name: rows}
-	st.Collection = col.Name
-	st.Fields = fieldNames(col)
-	livetemplate.Stream(ctx, "live:"+col.Name, c.s.subscribe(col, auth),
-		func(st State, ev Event) (State, error) {
-			if ev.Resync {
-				// Read the user again, for a role changed since Mount. The
-				// broker client keeps the Mount-time record until reconnect.
-				rows, err := c.s.firstRead(col, c.s.authRecord(userID))
-				if err != nil {
-					return st, err
+	for _, src := range p.sources() {
+		rows, err := p.s.read(src, auth)
+		if err != nil {
+			// The error can name the rule; the visitor gets a plain message.
+			p.s.app.Logger().Error("lvtpb: read live rows", "list", src.name, "error", err)
+			return st, errors.New("This page cannot load its rows. The server log says why.")
+		}
+		st.Live[src.name] = rows
+		if src.name == p.collection {
+			st.Collection = src.col.Name
+			st.Fields = fieldNames(src.col)
+		}
+		livetemplate.Stream(ctx, "live:"+src.name, p.s.subscribe(src, auth, rowIDs(rows)),
+			func(st State, ev Event) (State, error) {
+				if st.Live == nil {
+					st.Live = map[string][]Row{}
 				}
-				st.Live = map[string][]Row{col.Name: rows}
+				if ev.Resync || (src.sort != "" && ev.Action != "delete") {
+					who := auth
+					if ev.Resync {
+						// Read the user again, for a role changed since Mount. The
+						// broker client keeps the Mount-time record until reconnect.
+						who = p.s.authRecord(userID)
+					}
+					rows, err := p.s.read(src, who)
+					if err != nil {
+						return st, err
+					}
+					st.Live[src.name] = rows
+					return st, nil
+				}
+				st.Live[src.name] = applyEvent(st.Live[src.name], ev, p.s.cfg.MaxRows)
 				return st, nil
-			}
-			if st.Live == nil {
-				st.Live = map[string][]Row{}
-			}
-			st.Live[col.Name] = applyEvent(st.Live[col.Name], ev)
-			return st, nil
-		})
+			})
+	}
 	return st, nil
 }
 
@@ -115,33 +145,36 @@ func requestInfo(auth *core.Record) *core.RequestInfo {
 	return &core.RequestInfo{Context: core.RequestInfoContextRealtime, Method: "GET", Auth: auth}
 }
 
-// firstRead lists the rows of col that its list rule lets auth see, the way
-// PocketBase's list API does. A nil list rule allows only superusers.
-func (s *server) firstRead(col *core.Collection, auth *core.Record) ([]Row, error) {
-	if err := checkLiveRule(col); err != nil {
+// read lists the rows of src that auth may see, the way PocketBase's list
+// API does: the list rule, then the query's own filter and sort. It reads
+// at most Config.MaxRows rows.
+func (s *server) read(src source, auth *core.Record) ([]Row, error) {
+	return s.find(src, auth, s.cfg.MaxRows)
+}
+
+// find is read with a row limit; 0 means no limit.
+func (s *server) find(src source, auth *core.Record, limit int) ([]Row, error) {
+	if err := checkLiveRule(src.col); err != nil {
 		return nil, err
 	}
 	info := requestInfo(auth)
-	q := s.app.RecordQuery(col)
-	if !info.HasSuperuserAuth() {
-		if col.ListRule == nil {
-			return []Row{}, nil
-		}
-		if *col.ListRule != "" {
-			resolver := core.NewRecordFieldResolver(s.app, col, info, true)
-			expr, err := search.FilterData(*col.ListRule).BuildExpr(resolver)
-			if err != nil {
-				return nil, err
-			}
-			q.AndWhere(expr)
-			if err := resolver.UpdateQuery(q); err != nil {
-				return nil, err
-			}
-		}
+	q := s.app.RecordQuery(src.col)
+	allowed, err := s.applyRule(q, src.col, info, src.col.ListRule)
+	if err != nil {
+		return nil, err
 	}
-	if !col.IsView() {
+	if !allowed {
+		return []Row{}, nil
+	}
+	if err := s.applyFilter(q, src.col, info, src.filter, src.sort); err != nil {
+		return nil, err
+	}
+	if src.sort == "" && !src.col.IsView() {
 		// Insertion order, which is also where applyEvent appends a new row.
-		q.OrderBy("[[" + col.Name + ".rowid]] ASC")
+		q.OrderBy("[[" + src.col.Name + ".rowid]] ASC")
+	}
+	if limit > 0 {
+		q.Limit(int64(limit))
 	}
 	var recs []*core.Record
 	if err := q.All(&recs); err != nil {
@@ -207,50 +240,124 @@ func toRow(rec *core.Record) (Row, error) {
 }
 
 // subscribe returns a Stream source that registers one broker client for
-// the page and unregisters it when the page closes. The broker checks the
-// list rule of col for auth on each record it sends.
-func (s *server) subscribe(col *core.Collection, auth *core.Record) func(context.Context) (<-chan Event, error) {
+// the list and unregisters it when the page closes. The broker checks the
+// list rule and the filter of src for auth on each record it sends. held
+// is the ids of the rows the page already shows.
+func (s *server) subscribe(src source, auth *core.Record, held []string) func(context.Context) (<-chan Event, error) {
 	return func(ctx context.Context) (<-chan Event, error) {
-		client := subscriptions.NewDefaultClient()
-		client.Set(liveClientKey, true)
-		if auth != nil {
-			client.Set(apis.RealtimeClientAuthKey, auth)
-		}
-		client.Subscribe(col.Name + "/*")
+		c := newLiveClient(src, auth, held)
+		c.Subscribe(src.topic())
 		broker := s.app.SubscriptionsBroker()
-		broker.Register(client)
-
-		out := make(chan Event, eventBuffer)
+		broker.Register(c)
 		go func() {
-			defer close(out)
-			defer broker.Unregister(client.Id())
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case msg, ok := <-client.Channel():
-					if !ok {
-						return
-					}
-					var ev Event
-					if err := json.Unmarshal(msg.Data, &ev); err != nil || ev.Record == nil {
-						continue
-					}
-					send(out, ev)
-				}
-			}
+			<-ctx.Done()
+			broker.Unregister(c.Id())
+			c.close()
 		}()
-		return out, nil
+		return c.out, nil
 	}
 }
 
-// liveClientKey marks the broker clients of live pages, so dropLostRows
-// does not touch PocketBase's own realtime clients.
-const liveClientKey = "lvtpb.live"
+// liveClient is the broker client of one live list on one page. PocketBase's
+// broker calls Send in line for each record it lets the client see, so Send
+// decodes the event and records which rows the page holds before the
+// broadcast returns. dropLostRows relies on that.
+type liveClient struct {
+	*subscriptions.DefaultClient
+	src  source
+	auth *core.Record
+
+	mu     sync.Mutex
+	out    chan Event
+	closed bool
+	held   map[string]bool // ids of rows the page shows, or may show
+	sent   map[string]int  // updates sent per id since dropLostRows last looked
+}
+
+func newLiveClient(src source, auth *core.Record, held []string) *liveClient {
+	c := &liveClient{
+		DefaultClient: subscriptions.NewDefaultClient(),
+		src:           src,
+		auth:          auth,
+		out:           make(chan Event, eventBuffer),
+		held:          map[string]bool{},
+		sent:          map[string]int{},
+	}
+	if auth != nil {
+		c.Set(apis.RealtimeClientAuthKey, auth)
+	}
+	for _, id := range held {
+		c.held[id] = true
+	}
+	return c
+}
+
+// rowIDs returns the ids of rows, so a long-lived client keeps only those.
+func rowIDs(rows []Row) []string {
+	ids := make([]string, 0, len(rows))
+	for _, r := range rows {
+		if id, ok := r["id"].(string); ok {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// Send takes one message from the broker, or a delete from dropLostRows.
+// It never blocks: see send.
+func (c *liveClient) Send(m subscriptions.Message) {
+	var ev Event
+	if err := json.Unmarshal(m.Data, &ev); err != nil || ev.Record == nil {
+		return
+	}
+	id, _ := ev.Record["id"].(string)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return
+	}
+	switch ev.Action {
+	case "delete":
+		delete(c.held, id)
+		delete(c.sent, id)
+	case "update":
+		c.sent[id]++
+		c.held[id] = true
+	default:
+		c.held[id] = true
+	}
+	send(c.out, ev)
+}
+
+// mayHaveLost reports whether the page holds row id but got no update for
+// it since the last call. The broker sends an update only to pages that
+// still see the row, so only those pages need a rule check.
+func (c *liveClient) mayHaveLost(id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if n := c.sent[id]; n > 0 {
+		if n == 1 {
+			delete(c.sent, id)
+		} else {
+			c.sent[id] = n - 1
+		}
+		return false
+	}
+	return c.held[id]
+}
+
+func (c *liveClient) close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.closed {
+		c.closed = true
+		close(c.out)
+	}
+}
 
 // send never blocks. When out is full, it empties out and queues one
-// Resync event in place of the events it dropped. It assumes one producer
-// per channel (the subscribe goroutine): a second one could refill out
+// Resync event in place of the events it dropped. Callers hold the
+// client's lock, so out has one producer: a second one could refill out
 // between the drain and the Resync and block the last send.
 func send(out chan Event, ev Event) {
 	select {
@@ -269,9 +376,10 @@ func send(out chan Event, ev Event) {
 }
 
 // applyEvent applies one broker event to rows. A create or an update the
-// page has not seen is appended; the first read has no sort, so new rows go
-// last there too.
-func applyEvent(rows []Row, ev Event) []Row {
+// page has not seen is appended while the page holds fewer than max rows
+// (0 means no limit). A fresh read keeps the oldest rows, so it would not
+// show that row either.
+func applyEvent(rows []Row, ev Event, max int) []Row {
 	id, _ := ev.Record["id"].(string)
 	at := -1
 	for i, r := range rows {
@@ -288,7 +396,7 @@ func applyEvent(rows []Row, ev Event) []Row {
 	case "create", "update":
 		if at >= 0 {
 			rows[at] = ev.Record
-		} else {
+		} else if max == 0 || len(rows) < max {
 			rows = append(rows, ev.Record)
 		}
 	}
