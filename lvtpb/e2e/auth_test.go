@@ -149,3 +149,29 @@ func TestAuth_SignOutRefusesCrossSite(t *testing.T) {
 		}
 	}
 }
+
+// TestAuth_RateLimitCoversSignIn: PocketBase's rate limiter is bound to the
+// whole router, so a rule naming "POST /signin" throttles password guesses
+// on the page, as doc.go says.
+func TestAuth_RateLimitCoversSignIn(t *testing.T) {
+	s := startServer(t)
+	adminTok, _ := s.signInAPI(t, "_superusers", admin, adminPw)
+	s.api(t, http.MethodPatch, "/api/settings", adminTok, map[string]any{
+		"rateLimits": map[string]any{"enabled": true, "rules": []map[string]any{
+			{"label": "POST /signin", "maxRequests": 2, "duration": 60},
+		}},
+	})
+	form := url.Values{"email": {alice}, "password": {"wrong"}, "sign-in": {""}}
+	var codes []int
+	for i := 0; i < 4; i++ {
+		resp, err := http.PostForm(s.url("/signin"), form)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		codes = append(codes, resp.StatusCode)
+	}
+	if codes[len(codes)-1] != http.StatusTooManyRequests {
+		t.Errorf("sign-in statuses = %v, want the last to be 429", codes)
+	}
+}
