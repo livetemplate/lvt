@@ -1,11 +1,9 @@
 package lvtpb
 
 import (
-	"context"
 	"fmt"
 	"sort"
 	"testing"
-	"time"
 )
 
 func titlesOf(rows []Row) []string {
@@ -38,8 +36,10 @@ func TestQuery_FilterCannotWiden(t *testing.T) {
 	if got := titlesOf(rows); len(got) != 1 || got[0] != "bob-1" {
 		t.Errorf("first read as bob = %v, want [bob-1]", got)
 	}
-	if s.canSee(a.addTask(t, a.alice, "alice-2", ""), src, a.bob) {
-		t.Error("canSee lets bob see alice's task through the filter")
+	// The recheck of one row reads through the same rule and filter.
+	other := a.addTask(t, a.alice, "alice-2", "")
+	if rows, err := s.find(src, a.bob, 0, other.Id); err != nil || len(rows) != 0 {
+		t.Errorf("a recheck as bob returns %v (%v), want no rows", rows, err)
 	}
 }
 
@@ -73,34 +73,13 @@ func TestLive_FilteredRowLeavesTheList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.bindHooks()
 	a.bindBroker(t)
-
-	src := source{name: "work", col: a.tasks, filter: "tenant = 'work'"}
-	held, err := s.read(src, a.alice)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	ch, err := s.subscribe(src, a.alice, rowIDs(held))(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	events := make(chan string, 16)
-	go func() {
-		for ev := range ch {
-			events <- ev.Action + " " + fmt.Sprint(ev.Record["id"])
-		}
-	}()
-
-	task.Set("tenant", "home")
-	if err := a.Save(task); err != nil {
-		t.Fatal(err)
-	}
-	if got := received(events, time.Second); len(got) != 1 || got[0] != "delete "+task.Id {
-		t.Errorf("events = %v, want [delete %s]", got, task.Id)
-	}
+	s.bindHooks()
+	page := openLive(t, s, source{name: "work", col: a.tasks, filter: "tenant = 'work'"}, a.alice)
+	save(t, a, task, "tenant", "home")
+	page.waitTitles(t, "[]")
+	save(t, a, task, "tenant", "work")
+	page.waitTitles(t, "[alice-1]")
 }
 
 // TestLive_PagedRows: a list holds at most MaxRows rows, the oldest, and a
@@ -121,36 +100,11 @@ func TestLive_PagedRows(t *testing.T) {
 	if got := fmt.Sprint(titlesOf(rows)); got != "[t0 t1 t2]" {
 		t.Fatalf("rows = %s, want the oldest three", got)
 	}
-	rows = applyEvent(rows, Event{Action: "create", Record: Row{"id": "new", "title": "t5"}}, s.cfg.MaxRows)
+	rows = applyRecheck(rows, []string{"new"}, []Row{{"id": "new", "title": "t5"}}, s.cfg.MaxRows)
 	if len(rows) != 3 {
 		t.Errorf("a create past MaxRows grew the list to %d rows", len(rows))
 	}
 	if d := (Config{}).withDefaults().MaxRows; d != DefaultMaxRows {
 		t.Errorf("default MaxRows = %d, want %d", d, DefaultMaxRows)
 	}
-}
-
-// TestDropLostRows_SkipsPagesTheBrokerUpdated: a page that got the update
-// needs no rule check, and a page that never held the row gets no delete.
-func TestDropLostRows_SkipsPagesTheBrokerUpdated(t *testing.T) {
-	c := newLiveClient(source{}, nil, []string{"a"})
-	if !c.mayHaveLost("a") {
-		t.Error("a held row with no update is not checked")
-	}
-	if c.mayHaveLost("b") {
-		t.Error("a row the page never held is checked")
-	}
-	c.Send(msgFor("update", "a"))
-	if c.mayHaveLost("a") {
-		t.Error("a row the broker just updated is checked")
-	}
-	if !c.mayHaveLost("a") {
-		t.Error("the next change of the row is not checked")
-	}
-	c.Send(msgFor("delete", "a"))
-	if c.mayHaveLost("a") {
-		t.Error("a deleted row is still checked")
-	}
-	c.close()
-	c.Send(msgFor("create", "z")) // after close: dropped, no panic
 }

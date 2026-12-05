@@ -1,7 +1,6 @@
 package lvtpb
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -187,30 +186,15 @@ func TestAudit_A1_AuthOutsideRequest(t *testing.T) {
 	}
 
 	a.bindBroker(t)
-	events := func(auth *core.Record) <-chan string {
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		ch, err := s.subscribe(source{name: a.tasks.Name, col: a.tasks}, auth, nil)(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got := make(chan string, 16)
-		go func() {
-			for ev := range ch {
-				got <- fmt.Sprint(ev.Record["title"])
-			}
-		}()
-		return got
-	}
-	aliceCh, anonCh := events(a.alice), events(nil)
+	src := source{name: a.tasks.Name, col: a.tasks}
+	alicePage, anonPage := openLive(t, s, src, a.alice), openLive(t, s, src, nil)
 	a.addTask(t, a.bob, "bob-2", "")
 	a.addTask(t, a.alice, "alice-2", "")
 
-	if got := received(aliceCh, time.Second); len(got) != 1 || got[0] != "alice-2" {
-		t.Errorf("broker events for alice = %v, want [alice-2]", got)
-	}
-	if got := received(anonCh, 200*time.Millisecond); len(got) != 0 {
-		t.Errorf("broker events signed out = %v, want none", got)
+	alicePage.waitTitles(t, "[alice-1 alice-2]")
+	time.Sleep(200 * time.Millisecond)
+	if got := anonPage.titles(); got != "[]" {
+		t.Errorf("signed-out page = %s, want no rows", got)
 	}
 }
 

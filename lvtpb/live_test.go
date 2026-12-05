@@ -2,10 +2,16 @@ package lvtpb
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/subscriptions"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 )
 
 // TestFirstRead_RefusesRequestRules: a list rule that reads the request
@@ -33,54 +39,195 @@ func TestFirstRead_RefusesRequestRules(t *testing.T) {
 	}
 }
 
-// TestLive_UpdateThatHidesRowRemovesIt: when an update makes a row fail the
-// list rule for a page, the page gets a delete for it. PocketBase's broker
-// sends that page nothing, so without dropLostRows the row would stay.
-func TestLive_UpdateThatHidesRowRemovesIt(t *testing.T) {
-	a := newAuditApp(t, "owner = @request.auth.id")
-	task := a.addTask(t, a.alice, "alice-1", "")
+// testPage runs one live list the way a page does: it subscribes, and on
+// each wake-up rechecks its rows.
+type testPage struct {
+	mu   sync.Mutex
+	rows []Row
+	c    *liveClient
+}
+
+func openLive(t *testing.T, s *server, src source, auth *core.Record) *testPage {
+	t.Helper()
+	rows, err := s.read(src, auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &testPage{rows: rows, c: newLiveClient(src, auth, rowIDs(rows))}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	kicks, err := s.subscribe(p.c)(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-kicks:
+				p.mu.Lock()
+				if next, err := s.recheck(p.c, p.rows); err == nil {
+					p.rows = next
+				}
+				p.mu.Unlock()
+			}
+		}
+	}()
+	return p
+}
+
+func (p *testPage) titles() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return fmt.Sprint(titlesOf(p.rows))
+}
+
+// waitTitles waits until the page's titles, sorted, print as want.
+func (p *testPage) waitTitles(t *testing.T, want string) {
+	t.Helper()
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if p.titles() == want {
+			return
+		}
+	}
+	t.Errorf("page titles = %s, want %s", p.titles(), want)
+}
+
+// livePage is a test app with the hooks and broker bound, and alice's page.
+func livePage(t *testing.T, listRule string, setup func(a *auditApp)) (*auditApp, *server, *testPage) {
+	t.Helper()
+	a := newAuditApp(t, listRule)
+	if setup != nil {
+		setup(a)
+	}
 	s, err := newServer(a, Config{}.withDefaults())
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.bindHooks()
 	a.bindBroker(t)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	ch, err := s.subscribe(source{name: a.tasks.Name, col: a.tasks}, a.alice, []string{task.Id})(ctx)
+	s.bindHooks()
+	// A copy, as a real page loads its own: the test changes a.alice later.
+	alice, err := a.FindRecordById("users", a.alice.Id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	events := make(chan string, 16)
-	go func() {
-		for ev := range ch {
-			events <- ev.Action + " " + fmt.Sprint(ev.Record["id"])
-		}
-	}()
+	return a, s, openLive(t, s, source{name: a.tasks.Name, col: a.tasks}, alice)
+}
 
-	task.Set("owner", a.bob.Id)
-	if err := a.Save(task); err != nil {
+func save(t *testing.T, a *auditApp, rec *core.Record, field string, v any) {
+	t.Helper()
+	rec.Set(field, v)
+	if err := a.Save(rec); err != nil {
 		t.Fatal(err)
-	}
-	want := "delete " + task.Id
-	if got := received(events, time.Second); len(got) != 1 || got[0] != want {
-		t.Errorf("events for alice = %v, want [%s]", got, want)
-	}
-
-	// An update that alice can still see arrives as an update, not a delete.
-	mine := a.addTask(t, a.alice, "alice-2", "")
-	received(events, 200*time.Millisecond)
-	mine.Set("title", "alice-2b")
-	if err := a.Save(mine); err != nil {
-		t.Fatal(err)
-	}
-	if got := received(events, time.Second); len(got) != 1 || got[0] != "update "+mine.Id {
-		t.Errorf("events for alice = %v, want [update %s]", got, mine.Id)
 	}
 }
 
-func TestApplyEvent(t *testing.T) {
+// TestLive_UpdateThatHidesRowRemovesIt: when an update makes a row fail the
+// list rule for a page, the page drops it. PocketBase's broker sends that
+// page nothing; the update hook queues the recheck.
+func TestLive_UpdateThatHidesRowRemovesIt(t *testing.T) {
+	var task *core.Record
+	a, _, page := livePage(t, "owner = @request.auth.id", func(a *auditApp) {
+		task = a.addTask(t, a.alice, "alice-1", "")
+	})
+	save(t, a, task, "owner", a.bob.Id)
+	page.waitTitles(t, "[]")
+
+	mine := a.addTask(t, a.alice, "alice-2", "")
+	page.waitTitles(t, "[alice-2]")
+	save(t, a, mine, "title", "alice-2b")
+	page.waitTitles(t, "[alice-2b]")
+	if err := a.Delete(mine); err != nil {
+		t.Fatal(err)
+	}
+	page.waitTitles(t, "[]")
+}
+
+// TestLive_HidingUpdateAfterVisibleUpdate: an update the page sees, then an
+// update that hides the row. The second still drops it.
+func TestLive_HidingUpdateAfterVisibleUpdate(t *testing.T) {
+	var task *core.Record
+	a, _, page := livePage(t, "owner = @request.auth.id", func(a *auditApp) {
+		task = a.addTask(t, a.alice, "alice-1", "")
+	})
+	save(t, a, task, "title", "alice-1b")
+	page.waitTitles(t, "[alice-1b]")
+	save(t, a, task, "owner", a.bob.Id)
+	page.waitTitles(t, "[]")
+}
+
+// TestLive_StaleMessageCannotRestoreRow: PocketBase sends each message from
+// its own goroutine, so an old update can arrive after the change that hid
+// the row. The page rechecks the row instead of applying the message, so
+// the row stays gone.
+func TestLive_StaleMessageCannotRestoreRow(t *testing.T) {
+	var task *core.Record
+	a, s, page := livePage(t, "owner = @request.auth.id", func(a *auditApp) {
+		task = a.addTask(t, a.alice, "alice-1", "")
+	})
+	stale, err := json.Marshal(map[string]any{"action": "update", "record": map[string]any{"id": task.Id, "title": "alice-1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	save(t, a, task, "owner", a.bob.Id)
+	page.waitTitles(t, "[]")
+
+	page.c.Send(subscriptions.Message{Data: stale})
+	time.Sleep(200 * time.Millisecond)
+	fresh, err := s.read(page.c.src, a.alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := page.titles(), fmt.Sprint(titlesOf(fresh)); got != want {
+		t.Errorf("after a stale message the page shows %s, a fresh read %s", got, want)
+	}
+}
+
+// TestLive_TightenedRuleDropsRows: a list rule tightened after the page
+// subscribed applies to the recheck, as it does in the broker.
+func TestLive_TightenedRuleDropsRows(t *testing.T) {
+	var task *core.Record
+	a, _, page := livePage(t, "owner = @request.auth.id", func(a *auditApp) {
+		task = a.addTask(t, a.alice, "alice-1", "")
+	})
+	tasks, err := a.FindCollectionByNameOrId(a.tasks.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks.ListRule = types.Pointer("owner = @request.auth.id && title != 'hidden'")
+	if err := a.Save(tasks); err != nil {
+		t.Fatal(err)
+	}
+	if task, err = a.FindRecordById(tasks, task.Id); err != nil {
+		t.Fatal(err)
+	}
+	save(t, a, task, "title", "hidden")
+	page.waitTitles(t, "[]")
+}
+
+// TestLive_ChangedUserDropsRows: when the user changes after the page
+// subscribed (here, loses verified), the recheck uses the user the broker
+// holds now, not the one from Mount.
+func TestLive_ChangedUserDropsRows(t *testing.T) {
+	var task *core.Record
+	a, _, page := livePage(t, "owner = @request.auth.id && @request.auth.verified = true", func(a *auditApp) {
+		a.alice.SetVerified(true)
+		if err := a.Save(a.alice); err != nil {
+			t.Fatal(err)
+		}
+		task = a.addTask(t, a.alice, "alice-1", "")
+	})
+	page.waitTitles(t, "[alice-1]")
+	a.alice.SetVerified(false)
+	if err := a.Save(a.alice); err != nil {
+		t.Fatal(err)
+	}
+	save(t, a, task, "title", "alice-1b")
+	page.waitTitles(t, "[]")
+}
+
+func TestApplyRecheck(t *testing.T) {
 	ids := func(rows []Row) string {
 		var out []string
 		for _, r := range rows {
@@ -90,42 +237,20 @@ func TestApplyEvent(t *testing.T) {
 	}
 	rows := []Row{{"id": "a", "v": 1}, {"id": "b", "v": 1}}
 	for _, step := range []struct {
-		ev   Event
-		want string
+		ids   []string
+		found []Row
+		max   int
+		want  string
 	}{
-		{Event{Action: "update", Record: Row{"id": "a", "v": 2}}, "a=2,b=1"},
-		{Event{Action: "create", Record: Row{"id": "c", "v": 1}}, "a=2,b=1,c=1"},
-		{Event{Action: "delete", Record: Row{"id": "b"}}, "a=2,c=1"},
-		{Event{Action: "delete", Record: Row{"id": "zz"}}, "a=2,c=1"},
-		{Event{Action: "update", Record: Row{"id": "d", "v": 1}}, "a=2,c=1,d=1"},
+		{[]string{"a"}, []Row{{"id": "a", "v": 2}}, 0, "a=2,b=1"},
+		{[]string{"c"}, []Row{{"id": "c", "v": 1}}, 0, "a=2,b=1,c=1"},
+		{[]string{"b", "zz"}, nil, 0, "a=2,c=1"},
+		{[]string{"d"}, []Row{{"id": "d", "v": 1}}, 2, "a=2,c=1"},
 	} {
-		rows = applyEvent(rows, step.ev, 0)
+		rows = applyRecheck(rows, step.ids, step.found, step.max)
 		if got := ids(rows); got != step.want {
-			t.Fatalf("after %s %v: %s, want %s", step.ev.Action, step.ev.Record, got, step.want)
+			t.Fatalf("after recheck of %v: %s, want %s", step.ids, got, step.want)
 		}
-	}
-}
-
-// TestSend_OverflowQueuesOneResync: a full buffer never blocks the broker;
-// its events are dropped for one Resync, which re-reads the rows.
-func TestSend_OverflowQueuesOneResync(t *testing.T) {
-	out := make(chan Event, 2)
-	for i := 0; i < 5; i++ {
-		send(out, Event{Action: "update", Record: Row{"id": fmt.Sprint(i)}})
-	}
-	close(out)
-	var got []Event
-	for ev := range out {
-		got = append(got, ev)
-	}
-	resyncs := 0
-	for _, ev := range got {
-		if ev.Resync {
-			resyncs++
-		}
-	}
-	if resyncs != 1 {
-		t.Errorf("events after overflow = %+v, want exactly one Resync", got)
 	}
 }
 

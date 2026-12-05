@@ -119,21 +119,14 @@ func (s *server) applyFilter(q *dbx.SelectQuery, col *core.Collection, info *cor
 	return resolver.UpdateQuery(q)
 }
 
-// canSee reports whether rec passes the list rule and the filter of src for
-// auth: what PocketBase's broker checks before it sends a record.
-func (s *server) canSee(rec *core.Record, src source, auth *core.Record) bool {
-	info := requestInfo(auth)
-	if ok, _ := s.app.CanAccessRecord(rec, info, src.col.ListRule); !ok {
-		return false
+// current returns src with the collection as it is now, so a rule changed
+// in the dashboard applies from the next read or check, as it does in
+// PocketBase's broker. A deleted collection is an error.
+func (s *server) current(src source) (source, error) {
+	col, err := s.app.FindCachedCollectionByNameOrId(src.col.Id)
+	if err != nil {
+		return src, fmt.Errorf("collection %q: %w", src.col.Name, err)
 	}
-	if src.filter == "" {
-		return true
-	}
-	q := s.app.ConcurrentDB().Select("(1)").From(src.col.Name).
-		AndWhere(dbx.HashExp{src.col.Name + ".id": rec.Id})
-	if err := s.applyFilter(q, src.col, info, src.filter, ""); err != nil {
-		return false
-	}
-	var exists int
-	return q.Limit(1).Row(&exists) == nil && exists > 0
+	src.col = col
+	return src, nil
 }

@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
+	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/apis"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/subscriptions"
@@ -29,18 +31,10 @@ type State struct {
 	Fields     []string
 }
 
-// Event is one change from PocketBase's realtime broker. Resync means
-// events were dropped, so the page reads the rows again.
-type Event struct {
-	Action string `json:"action"`
-	Record Row    `json:"record"`
-	Resync bool   `json:"-"`
-}
-
-// eventBuffer is how many events a page holds before it drops them and
-// reads its rows again. The broker waits for each page to take an event, so
-// a page must never block it.
-const eventBuffer = 64
+// recheck tells a page that some of its rows may have changed. The ids
+// wait in the page's liveClient; the page reads them again as they are
+// now, so the order in which signals arrive does not matter.
+type recheck struct{}
 
 // Page is the controller of every lvtpb page. It keeps the page's lists
 // live and gives its forms the create, update and delete actions. To add
@@ -97,26 +91,17 @@ func (p *Page) Mount(st State, ctx *livetemplate.Context) (State, error) {
 			st.Collection = src.col.Name
 			st.Fields = fieldNames(src.col)
 		}
-		livetemplate.Stream(ctx, "live:"+src.name, p.s.subscribe(src, auth, rowIDs(rows)),
-			func(st State, ev Event) (State, error) {
+		c := newLiveClient(src, auth, rowIDs(rows))
+		livetemplate.Stream(ctx, "live:"+src.name, p.s.subscribe(c),
+			func(st State, _ recheck) (State, error) {
 				if st.Live == nil {
 					st.Live = map[string][]Row{}
 				}
-				if ev.Resync || (src.sort != "" && ev.Action != "delete") {
-					who := auth
-					if ev.Resync {
-						// Read the user again, for a role changed since Mount. The
-						// broker client keeps the Mount-time record until reconnect.
-						who = p.s.authRecord(userID)
-					}
-					rows, err := p.s.read(src, who)
-					if err != nil {
-						return st, err
-					}
-					st.Live[src.name] = rows
-					return st, nil
+				rows, err := p.s.recheck(c, st.Live[src.name])
+				if err != nil {
+					return st, err
 				}
-				st.Live[src.name] = applyEvent(st.Live[src.name], ev, p.s.cfg.MaxRows)
+				st.Live[src.name] = rows
 				return st, nil
 			})
 	}
@@ -152,8 +137,13 @@ func (s *server) read(src source, auth *core.Record) ([]Row, error) {
 	return s.find(src, auth, s.cfg.MaxRows)
 }
 
-// find is read with a row limit; 0 means no limit.
-func (s *server) find(src source, auth *core.Record, limit int) ([]Row, error) {
+// find is read with a row limit (0 means no limit), and only the given
+// ids when there are any.
+func (s *server) find(src source, auth *core.Record, limit int, ids ...string) ([]Row, error) {
+	src, err := s.current(src)
+	if err != nil {
+		return nil, err
+	}
 	if err := checkLiveRule(src.col); err != nil {
 		return nil, err
 	}
@@ -168,6 +158,13 @@ func (s *server) find(src source, auth *core.Record, limit int) ([]Row, error) {
 	}
 	if err := s.applyFilter(q, src.col, info, src.filter, src.sort); err != nil {
 		return nil, err
+	}
+	if len(ids) > 0 {
+		in := make([]any, len(ids))
+		for i, id := range ids {
+			in[i] = id
+		}
+		q.AndWhere(dbx.In(src.col.Name+".id", in...))
 	}
 	if src.sort == "" && !src.col.IsView() {
 		// Insertion order, which is also where applyEvent appends a new row.
@@ -239,57 +236,169 @@ func toRow(rec *core.Record) (Row, error) {
 	return row, json.Unmarshal(raw, &row)
 }
 
-// subscribe returns a Stream source that registers one broker client for
-// the list and unregisters it when the page closes. The broker checks the
-// list rule and the filter of src for auth on each record it sends. held
-// is the ids of the rows the page already shows.
-func (s *server) subscribe(src source, auth *core.Record, held []string) func(context.Context) (<-chan Event, error) {
-	return func(ctx context.Context) (<-chan Event, error) {
-		c := newLiveClient(src, auth, held)
-		c.Subscribe(src.topic())
+// subscribe returns a Stream source that registers c with PocketBase's
+// broker and unregisters it when the page closes.
+func (s *server) subscribe(c *liveClient) func(context.Context) (<-chan recheck, error) {
+	return func(ctx context.Context) (<-chan recheck, error) {
+		c.Subscribe(c.src.topic())
 		broker := s.app.SubscriptionsBroker()
 		broker.Register(c)
 		go func() {
 			<-ctx.Done()
 			broker.Unregister(c.Id())
-			c.close()
 		}()
-		return c.out, nil
+		return c.kick, nil
 	}
 }
 
-// liveClient is the broker client of one live list on one page. PocketBase's
-// broker calls Send in line for each record it lets the client see, so Send
-// decodes the event and records which rows the page holds before the
-// broadcast returns. dropLostRows relies on that.
+// recheck reads the rows that c has waiting, as they are now: under the
+// current list rule and filter, for the user the broker holds now. A row
+// that comes back replaces or joins rows; a row that does not is removed.
+// A sorted list reads all its rows again, so they stay in order.
+func (s *server) recheck(c *liveClient, rows []Row) ([]Row, error) {
+	ids := c.take()
+	if len(ids) == 0 {
+		return rows, nil
+	}
+	if c.src.sort != "" {
+		fresh, err := s.read(c.src, c.user())
+		if err != nil {
+			return rows, err
+		}
+		c.setHeld(rowIDs(fresh))
+		return fresh, nil
+	}
+	found, err := s.find(c.src, c.user(), 0, ids...)
+	if err != nil {
+		return rows, err
+	}
+	rows = applyRecheck(rows, ids, found, s.cfg.MaxRows)
+	c.setHeld(rowIDs(rows))
+	return rows, nil
+}
+
+// applyRecheck applies a recheck of ids to rows: found holds the ids that
+// the user can still see. A row the page does not show yet is appended
+// while the page holds fewer than max rows (0 means no limit); a fresh read
+// keeps the oldest rows, so it would not show that row either.
+func applyRecheck(rows []Row, ids []string, found []Row, max int) []Row {
+	byID := make(map[string]Row, len(found))
+	for _, r := range found {
+		if id, ok := r["id"].(string); ok {
+			byID[id] = r
+		}
+	}
+	for _, id := range ids {
+		at := slices.IndexFunc(rows, func(r Row) bool { return r["id"] == id })
+		row, ok := byID[id]
+		switch {
+		case ok && at >= 0:
+			rows[at] = row
+		case ok && (max == 0 || len(rows) < max):
+			rows = append(rows, row)
+		case !ok && at >= 0:
+			rows = append(rows[:at:at], rows[at+1:]...)
+		}
+	}
+	return rows
+}
+
+// liveClient is the broker client of one live list on one page. It does
+// not trust the broker's messages: PocketBase sends each one from its own
+// goroutine, so they can arrive late or out of order. Each message only
+// queues its record id for a recheck. The broker sends nothing to a page
+// that lost a row, so the update and delete hooks queue the ids of rows the
+// page holds; Send skips those to avoid a second read.
 type liveClient struct {
 	*subscriptions.DefaultClient
-	src  source
-	auth *core.Record
+	src source
 
-	mu     sync.Mutex
-	out    chan Event
-	closed bool
-	held   map[string]bool // ids of rows the page shows, or may show
-	sent   map[string]int  // updates sent per id since dropLostRows last looked
+	kick    chan recheck // holds at most one signal; the ids wait in pending
+	mu      sync.Mutex
+	pending map[string]bool
+	held    map[string]bool // ids of the rows the page shows
 }
 
 func newLiveClient(src source, auth *core.Record, held []string) *liveClient {
 	c := &liveClient{
 		DefaultClient: subscriptions.NewDefaultClient(),
 		src:           src,
-		auth:          auth,
-		out:           make(chan Event, eventBuffer),
-		held:          map[string]bool{},
-		sent:          map[string]int{},
+		kick:          make(chan recheck, 1),
+		pending:       map[string]bool{},
 	}
 	if auth != nil {
 		c.Set(apis.RealtimeClientAuthKey, auth)
 	}
-	for _, id := range held {
-		c.held[id] = true
-	}
+	c.setHeld(held)
 	return c
+}
+
+// Send takes one message from the broker. It never blocks.
+func (c *liveClient) Send(m subscriptions.Message) {
+	var msg struct {
+		Record struct {
+			Id string `json:"id"`
+		} `json:"record"`
+	}
+	if err := json.Unmarshal(m.Data, &msg); err != nil || msg.Record.Id == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.held[msg.Record.Id] {
+		c.queue(msg.Record.Id)
+	}
+}
+
+// signal queues a recheck of id.
+func (c *liveClient) signal(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.queue(id)
+}
+
+// queue adds id to pending and wakes the page. The caller holds mu.
+func (c *liveClient) queue(id string) {
+	c.pending[id] = true
+	select {
+	case c.kick <- recheck{}:
+	default: // a wake-up is already waiting; it will take this id too
+	}
+}
+
+// take returns the ids waiting for a recheck and clears them.
+func (c *liveClient) take() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ids := make([]string, 0, len(c.pending))
+	for id := range c.pending {
+		ids = append(ids, id)
+	}
+	clear(c.pending)
+	return ids
+}
+
+func (c *liveClient) holds(id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.held[id]
+}
+
+func (c *liveClient) setHeld(ids []string) {
+	held := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		held[id] = true
+	}
+	c.mu.Lock()
+	c.held = held
+	c.mu.Unlock()
+}
+
+// user is the client's user as the broker holds it now. PocketBase
+// replaces it when the auth record changes, for example a new role.
+func (c *liveClient) user() *core.Record {
+	auth, _ := c.Get(apis.RealtimeClientAuthKey).(*core.Record)
+	return auth
 }
 
 // rowIDs returns the ids of rows, so a long-lived client keeps only those.
@@ -301,106 +410,6 @@ func rowIDs(rows []Row) []string {
 		}
 	}
 	return ids
-}
-
-// Send takes one message from the broker, or a delete from dropLostRows.
-// It never blocks: see send.
-func (c *liveClient) Send(m subscriptions.Message) {
-	var ev Event
-	if err := json.Unmarshal(m.Data, &ev); err != nil || ev.Record == nil {
-		return
-	}
-	id, _ := ev.Record["id"].(string)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed {
-		return
-	}
-	switch ev.Action {
-	case "delete":
-		delete(c.held, id)
-		delete(c.sent, id)
-	case "update":
-		c.sent[id]++
-		c.held[id] = true
-	default:
-		c.held[id] = true
-	}
-	send(c.out, ev)
-}
-
-// mayHaveLost reports whether the page holds row id but got no update for
-// it since the last call. The broker sends an update only to pages that
-// still see the row, so only those pages need a rule check.
-func (c *liveClient) mayHaveLost(id string) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if n := c.sent[id]; n > 0 {
-		if n == 1 {
-			delete(c.sent, id)
-		} else {
-			c.sent[id] = n - 1
-		}
-		return false
-	}
-	return c.held[id]
-}
-
-func (c *liveClient) close() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if !c.closed {
-		c.closed = true
-		close(c.out)
-	}
-}
-
-// send never blocks. When out is full, it empties out and queues one
-// Resync event in place of the events it dropped. Callers hold the
-// client's lock, so out has one producer: a second one could refill out
-// between the drain and the Resync and block the last send.
-func send(out chan Event, ev Event) {
-	select {
-	case out <- ev:
-		return
-	default:
-	}
-	for {
-		select {
-		case <-out:
-		default:
-			out <- Event{Resync: true}
-			return
-		}
-	}
-}
-
-// applyEvent applies one broker event to rows. A create or an update the
-// page has not seen is appended while the page holds fewer than max rows
-// (0 means no limit). A fresh read keeps the oldest rows, so it would not
-// show that row either.
-func applyEvent(rows []Row, ev Event, max int) []Row {
-	id, _ := ev.Record["id"].(string)
-	at := -1
-	for i, r := range rows {
-		if r["id"] == id {
-			at = i
-			break
-		}
-	}
-	switch ev.Action {
-	case "delete":
-		if at >= 0 {
-			rows = append(rows[:at:at], rows[at+1:]...)
-		}
-	case "create", "update":
-		if at >= 0 {
-			rows[at] = ev.Record
-		} else if max == 0 || len(rows) < max {
-			rows = append(rows, ev.Record)
-		}
-	}
-	return rows
 }
 
 func fieldNames(col *core.Collection) []string {

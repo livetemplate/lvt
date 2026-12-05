@@ -2,7 +2,6 @@ package lvtpb
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,15 +9,9 @@ import (
 
 	"ganigeorgiev.com/pocketbase/ozzo-validation/v4"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
-	"ganigeorgiev.com/pocketbase/pocketbase/tools/subscriptions"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 	"github.com/livetemplate/livetemplate"
 )
-
-func msgFor(action, id string) subscriptions.Message {
-	data, _ := json.Marshal(Event{Action: action, Record: Row{"id": id}})
-	return subscriptions.Message{Data: data}
-}
 
 // writeApp is an audit app whose tasks have write rules, a required title
 // and a unique code, served by a Page that writes through PocketBase's mux.
