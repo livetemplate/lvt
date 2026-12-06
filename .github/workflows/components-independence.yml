@@ -69,3 +69,13 @@ jobs:
           GOWORK=off go mod tidy
           GOWORK=off go build .
           GOWORK=off go run .
+
+      # The CLI's go.mod requires the published components module (a replace
+      # line would break go install), so nothing else builds the CLI against
+      # the copy in this tree. The workspace file lives only in this job.
+      - name: Build and test the CLI against the in-tree components
+        run: |
+          go work init . ./components
+          go vet ./commands/... ./internal/eject/... ./internal/generator/...
+          go test ./commands/... ./internal/eject/... ./internal/generator/...
+          rm -f go.work go.work.sum
