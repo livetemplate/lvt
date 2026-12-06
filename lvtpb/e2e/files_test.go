@@ -76,12 +76,12 @@ func TestFiles_UploadIntoFileField(t *testing.T) {
 	// uploaded file must not run script in the app's origin.
 	var headers string
 	if err := chromedp.Run(ab.ctx, chromedp.Evaluate(fmt.Sprintf(
-		`fetch(%q).then(r => r.headers.get("content-security-policy") + " | " + r.headers.get("content-disposition"))`, href),
+		`fetch(%q).then(r => [r.headers.get("content-security-policy"), r.headers.get("content-disposition"), r.headers.get("cache-control")].join(" | "))`, href),
 		&headers, func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithAwaitPromise(true) })); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(headers, "sandbox") || !strings.Contains(headers, "attachment") {
-		t.Errorf("file headers = %q, want a sandboxing CSP and an attachment disposition", headers)
+	if !strings.Contains(headers, "sandbox") || !strings.Contains(headers, "attachment") || !strings.Contains(headers, "private, no-store") {
+		t.Errorf("file headers = %q, want a sandboxing CSP, an attachment disposition, and private no-store caching", headers)
 	}
 
 	if err := signIn(bb.ctx, s, bob, bobPw); err != nil {

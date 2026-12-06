@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"github.com/spf13/cobra"
@@ -157,6 +159,9 @@ func pageTemplate(col *core.Collection, auth *core.Collection, related func(id s
 			}
 			fmt.Fprintf(&add, "%s<input type=\"file\" name=%q%s></label>\n  {{if .lvt.HasUploadError %q}}<small>{{.lvt.UploadError %q}}</small>{{end}}\n%s",
 				label, name, multiple, name, name, errTag)
+			// Rows link files; a hand-written form with an <input
+			// type="file"> and the update action replaces a single file, or
+			// adds to a field that holds several.
 			link := fmt.Sprintf("<a href=\"/files/%s/{{$row.id}}/{{.}}\">{{.}}</a>", col.Name)
 			fmt.Fprintf(&row, "      "+each+"\n", link)
 		default:
@@ -167,7 +172,8 @@ func pageTemplate(col *core.Collection, auth *core.Collection, related func(id s
 	if multipart {
 		enctype = ` enctype="multipart/form-data"`
 	}
-	title := strings.ToUpper(col.Name[:1]) + col.Name[1:]
+	first, size := utf8.DecodeRuneInString(col.Name)
+	title := string(unicode.ToUpper(first)) + col.Name[size:]
 	var out strings.Builder
 	fmt.Fprintf(&out, "{{define \"title\"}}%s{{end}}\n{{define \"page\"}}\n<h1>%s</h1>\n{{.lvt.ErrorTag \"_general\"}}\n", title, title)
 	fmt.Fprintf(&out, "<form method=\"post\" id=\"add\"%s>\n%s  <button name=\"create\">Add</button>\n</form>\n", enctype, add.String())

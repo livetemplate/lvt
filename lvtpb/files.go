@@ -24,8 +24,15 @@ func (s *server) serveFile(e *core.RequestEvent) error {
 			q.Set(k, v)
 		}
 	}
-	if token := s.fileToken(e.Request); token != "" {
+	protected, token := s.fileToken(e.Request)
+	if token != "" {
 		q.Set("token", token)
+	}
+	if protected {
+		// The URL holds no token, so a shared cache must not keep one
+		// user's file for the next. PocketBase sets Cache-Control only
+		// when it is missing.
+		e.Response.Header().Set("Cache-Control", "private, no-store")
 	}
 	req := e.Request.Clone(e.Request.Context())
 	req.URL = &url.URL{
@@ -39,24 +46,26 @@ func (s *server) serveFile(e *core.RequestEvent) error {
 	return nil
 }
 
-// fileToken is a file token for the signed-in user of r, or "". PocketBase
-// reads it only for protected file fields, so other collections skip it.
-func (s *server) fileToken(r *http.Request) string {
+// fileToken reports whether the collection of r has a protected file field
+// and, if so, returns a file token for the signed-in user of r, or "".
+// PocketBase reads the token only for protected fields, so other
+// collections skip the work.
+func (s *server) fileToken(r *http.Request) (protected bool, token string) {
 	col, err := s.app.FindCachedCollectionByNameOrId(r.PathValue("collection"))
 	if err != nil || !slices.ContainsFunc(col.Fields, func(f core.Field) bool {
 		ff, ok := f.(*core.FileField)
 		return ok && ff.Protected
 	}) {
-		return ""
+		return false, ""
 	}
 	c, err := r.Cookie(s.cfg.CookieName)
 	if err != nil {
-		return ""
+		return true, ""
 	}
 	user, err := s.app.FindAuthRecordByToken(c.Value, core.TokenTypeAuth)
 	if err != nil || user.Collection().Name != s.cfg.AuthCollection {
-		return ""
+		return true, ""
 	}
-	token, _ := user.NewFileToken()
-	return token
+	token, _ = user.NewFileToken()
+	return true, token
 }

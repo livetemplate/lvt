@@ -43,7 +43,7 @@ func GenPage(args []string) error {
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	cmd.Env = append(os.Environ(), "GOWORK=off")
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("go run . page %s: %w", collection, err)
+		return fmt.Errorf("go run . page %s: %w (the app's main.go must call lvtpb.Register on the app from pocketbase.New())", collection, err)
 	}
 	return nil
 }

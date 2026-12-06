@@ -1,0 +1,87 @@
+package lvtpb
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
+	"github.com/livetemplate/livetemplate"
+)
+
+// fakeUploads stands in for core's upload registry: the finished uploads of
+// each field, plus fields whose only upload core refused.
+type fakeUploads struct {
+	done    map[string][]*livetemplate.UploadEntry
+	refused map[string]bool
+}
+
+func (f fakeUploads) HasUploads(name string) bool { return len(f.done[name]) > 0 || f.refused[name] }
+func (f fakeUploads) GetCompletedUploads(name string) []*livetemplate.UploadEntry {
+	return f.done[name]
+}
+
+func tempUpload(t *testing.T, name, body string) *livetemplate.UploadEntry {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return &livetemplate.UploadEntry{ClientName: name, TempPath: path, Done: true, Valid: true}
+}
+
+// TestPage_UploadsIntoFileFields: create saves files into a single and a
+// multi-file field; update replaces the single file and adds to the multi
+// field; temp files are removed; a refused upload saves nothing.
+func TestPage_UploadsIntoFileFields(t *testing.T) {
+	a, p := writeApp(t)
+	a.tasks.Fields.Add(
+		&core.FileField{Name: "cover", MaxSelect: 1, MaxSize: 1 << 20},
+		&core.FileField{Name: "photos", MaxSelect: 5, MaxSize: 1 << 20},
+	)
+	a.tasks.ViewRule = types.Pointer("owner = @request.auth.id")
+	if err := a.Save(a.tasks); err != nil {
+		t.Fatal(err)
+	}
+	withUploads := func(ctx *livetemplate.Context, f fakeUploads) *livetemplate.Context { return ctx.WithUploads(f) }
+
+	cover1 := tempUpload(t, "c1.txt", "one")
+	photo1 := tempUpload(t, "p1.txt", "p1")
+	ctx := withUploads(act(a.alice, "create", map[string]any{"title": "with files"}),
+		fakeUploads{done: map[string][]*livetemplate.UploadEntry{"cover": {cover1}, "photos": {photo1}}})
+	if _, err := p.Create(State{}, ctx); err != nil {
+		t.Fatalf("create with files: %v", err)
+	}
+	rec, err := a.FindFirstRecordByData(a.tasks.Name, "title", "with files")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.GetString("cover") == "" || len(rec.GetStringSlice("photos")) != 1 {
+		t.Fatalf("after create: cover %q, photos %v", rec.GetString("cover"), rec.GetStringSlice("photos"))
+	}
+	if _, err := os.Stat(cover1.TempPath); !os.IsNotExist(err) {
+		t.Errorf("the temp file was not removed: %v", err)
+	}
+	firstCover := rec.GetString("cover")
+
+	ctx = withUploads(act(a.alice, "update", map[string]any{"id": rec.Id}),
+		fakeUploads{done: map[string][]*livetemplate.UploadEntry{"cover": {tempUpload(t, "c2.txt", "two")}, "photos": {tempUpload(t, "p2.txt", "p2")}}})
+	if _, err := p.Update(State{}, ctx); err != nil {
+		t.Fatalf("update with files: %v", err)
+	}
+	rec, _ = a.FindRecordById(a.tasks, rec.Id)
+	if rec.GetString("cover") == firstCover || len(rec.GetStringSlice("photos")) != 2 {
+		t.Errorf("after update: cover %q (was %q), photos %v; want a new cover and two photos",
+			rec.GetString("cover"), firstCover, rec.GetStringSlice("photos"))
+	}
+
+	ctx = withUploads(act(a.alice, "update", map[string]any{"id": rec.Id, "title": "renamed"}),
+		fakeUploads{refused: map[string]bool{"cover": true}})
+	if _, err := p.Update(State{}, ctx); err == nil {
+		t.Error("an update with a refused file succeeded")
+	}
+	if rec, _ = a.FindRecordById(a.tasks, rec.Id); rec.GetString("title") != "with files" {
+		t.Errorf("an update with a refused file saved the title %q", rec.GetString("title"))
+	}
+}
