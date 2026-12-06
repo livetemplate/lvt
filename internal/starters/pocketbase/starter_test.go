@@ -17,6 +17,8 @@ func TestWrite(t *testing.T) {
 		".gitignore":       "pb_data",
 		"main.go":          "lvtpb.Register",
 		"pages/index.tmpl": "{{define",
+		// Not a template: copied as it is, page examples and all.
+		"AGENTS.md": `{{.lvt.ErrorTag "title"}}`,
 	} {
 		raw, err := os.ReadFile(filepath.Join("todos", file))
 		if err != nil {
