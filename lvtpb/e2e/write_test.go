@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/chromedp"
 	e2etest "github.com/livetemplate/lvt/testing"
 )
@@ -183,5 +184,28 @@ func TestController_ClearDone(t *testing.T) {
 		return li && li.querySelector('input[type=checkbox]').checked;
 	})()`, id), 10*time.Second)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestActions_ValidationErrorsWithJSOff: with JavaScript off, a form post
+// with an empty field re-renders the page with the error beside the field.
+// The button arrives as "create=" beside the empty title, so this needs core
+// v0.29.2 to tell which field is the button.
+func TestActions_ValidationErrorsWithJSOff(t *testing.T) {
+	s := startServer(t)
+	b := newBrowser(t, startChrome(t))
+	if err := chromedp.Run(b.ctx,
+		emulation.SetScriptExecutionDisabled(true),
+		fillSignIn(s, alice, alicePw),
+		chromedp.WaitVisible(`[data-testid="auth-email"]`, chromedp.ByQuery),
+		chromedp.Navigate(chromeURL(s, "/tasks")),
+		chromedp.WaitVisible(`#add`, chromedp.ByQuery),
+		chromedp.Click(`#add button[name="create"]`, chromedp.ByQuery),
+		e2etest.WaitForText(`#add`, "Cannot be blank.", 10*time.Second),
+	); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+	}
+	if got := s.tasksOf(t, "title = ''"); len(got) != 0 {
+		t.Errorf("a task with no title was saved: %v", got)
 	}
 }
