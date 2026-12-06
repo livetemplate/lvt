@@ -31,15 +31,20 @@ func Write(name, module string) error {
 		if err != nil {
 			return err
 		}
-		tmpl, err := template.New(path).Parse(string(raw))
-		if err != nil {
-			return err
+		// Only *.tmpl files are templates; others, such as AGENTS.md with
+		// its page examples, are copied as they are.
+		rel, isTmpl := strings.CutSuffix(strings.TrimPrefix(path, "files/"), ".tmpl")
+		if isTmpl {
+			tmpl, err := template.New(path).Parse(string(raw))
+			if err != nil {
+				return err
+			}
+			var out bytes.Buffer
+			if err := tmpl.Execute(&out, data); err != nil {
+				return err
+			}
+			raw = out.Bytes()
 		}
-		var out bytes.Buffer
-		if err := tmpl.Execute(&out, data); err != nil {
-			return err
-		}
-		rel := strings.TrimSuffix(strings.TrimPrefix(path, "files/"), ".tmpl")
 		if rel == "gitignore" {
 			rel = ".gitignore"
 		}
@@ -47,6 +52,6 @@ func Write(name, module string) error {
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
-		return os.WriteFile(target, out.Bytes(), 0o644)
+		return os.WriteFile(target, raw, 0o644)
 	})
 }

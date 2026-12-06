@@ -1,0 +1,232 @@
+# Working on this app
+
+This app is one PocketBase binary with live pages from lvtpb. The pages are HTML that the server renders. They update in the browser when any record changes, with no JavaScript to write.
+
+PocketBase's collection rules decide what each user can see and change. A collection rule is a filter that PocketBase stores with the collection. The same rules guard the pages, the REST API and the dashboard, so you write them once. A page never shows a user a row that the REST API would refuse them.
+
+## Commands
+
+```sh
+go run . serve                                     # the app at http://127.0.0.1:8090
+go run . superuser upsert admin@example.com PASSWORD   # an account for the dashboard at /_/
+lvt gen page tasks                                 # writes pages/tasks.tmpl for the tasks collection
+go build && ./APP serve                            # one binary, named after this directory, that holds the pages too
+```
+
+The app needs Go 1.27. With `GOTOOLCHAIN=auto`, the default, Go downloads it. Restart `go run . serve` after you change a page or a migration, because the pages are embedded in the binary.
+
+## Files
+
+- `main.go`: starts PocketBase and calls `lvtpb.Register`. Edit it to add Go actions or named queries.
+- `pages/<name>.tmpl`: a page at `/<name>`. `pages/index.tmpl` is `/`.
+- `pb_migrations/`: the schema, as Go migrations. Commit them.
+- `pb_data/`: the database and uploaded files. It is in `.gitignore`. Delete it to start again with an empty database.
+
+## Add a data type
+
+Add a collection with a Go migration. This file makes a `tasks` collection in which each user sees and changes only their own tasks:
+
+```go
+// pb_migrations/1765000000_tasks.go
+package pb_migrations
+
+import (
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	m "ganigeorgiev.com/pocketbase/pocketbase/migrations"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
+)
+
+func init() {
+	m.Register(func(app core.App) error {
+		users, err := app.FindCollectionByNameOrId("users")
+		if err != nil {
+			return err
+		}
+		tasks := core.NewBaseCollection("tasks")
+		owner := types.Pointer("owner = @request.auth.id")
+		tasks.ListRule, tasks.ViewRule, tasks.DeleteRule = owner, owner, owner
+		tasks.CreateRule = types.Pointer("@request.auth.id != '' && owner = @request.auth.id")
+		// The owner cannot give a task to someone else.
+		tasks.UpdateRule = types.Pointer("owner = @request.auth.id && (@request.body.owner:isset = false || @request.body.owner = @request.auth.id)")
+		tasks.Fields.Add(
+			&core.TextField{Name: "title", Required: true},
+			&core.BoolField{Name: "done"},
+			&core.RelationField{Name: "owner", CollectionId: users.Id, MaxSelect: 1, Required: true, CascadeDelete: true},
+			&core.AutodateField{Name: "created", OnCreate: true},
+		)
+		return app.Save(tasks)
+	}, func(app core.App) error {
+		tasks, err := app.FindCollectionByNameOrId("tasks")
+		if err != nil {
+			return err
+		}
+		return app.Delete(tasks)
+	})
+}
+```
+
+PocketBase runs migrations in file name order, once each, when the app starts. Name a new file after the current Unix time, for example `$(date +%s)_tasks.go`, so it runs after the ones before it. To change a collection later, add a new migration. Do not edit one that already ran.
+
+A person can make the same collection in the dashboard at `/_/`. Under `go run`, each change there writes a migration into `pb_migrations/` by itself.
+
+With no page file, `/tasks` already shows the collection as a live table.
+
+## Make a page
+
+Run this in the app directory after the migration is in `pb_migrations/` or the collection exists in the dashboard. The command applies the migrations first:
+
+```sh
+lvt gen page tasks
+```
+
+It writes `pages/tasks.tmpl` with these parts:
+
+- A form that adds a task, with an input for each field of its type.
+- A live list. Each row is a form with Save and Delete buttons, and `lvt-on:change="update"` saves each change as the user makes it.
+- Read-only fields, such as `created`, as text in the row.
+
+A relation to `users` is left out, because the create action fills it with the signed-in user. Change the file as you like. `--force` writes it again.
+
+A page template has two blocks. The layout supplies the HTML head, the navigation and the sign-out button:
+
+```html
+{{define "title"}}Tasks{{end}}
+{{define "page"}}
+{{.lvt.ErrorTag "_general"}}
+<form method="post">
+  <label>Title <input name="title" required {{.lvt.AriaInvalid "title"}}></label>
+  {{.lvt.ErrorTag "title"}}
+  <button name="create">Add</button>
+</form>
+<ul>
+  {{range .Live.tasks}}
+  <li data-key="{{.id}}">
+    <form method="post">
+      <input type="hidden" name="id" value="{{.id}}">
+      {{.title}}
+      <button name="delete">Delete</button>
+    </form>
+  </li>
+  {{end}}
+</ul>
+{{end}}
+```
+
+What a template can use:
+
+- `.Live.<collection>`: the rows of that collection that the list rule lets the signed-in user see, oldest first. It updates live. Each row is a map of PocketBase's JSON, so write `.id` and `.title`, not `.Id`.
+- `.Auth`: the signed-in user as a row (`.Auth.email`, `.Auth.id`), or nil when nobody is signed in.
+- `<button name="create">`, `name="update"`, `name="delete"`: the built-in actions on a page named after a collection. Update and delete need a hidden `id` input in the form. The form posts to its own page, so it also works with JavaScript off.
+- `{{.lvt.ErrorTag "field"}}`: the error for that field when PocketBase refuses a value. `{{.lvt.ErrorTag "_general"}}` shows any other refusal, such as a write rule that says no.
+- A checkbox needs a hidden input with the same name and the value `false` in front of it, so an unticked box saves `false`. A ticked box sends both values, and it saves `true`.
+- A file field needs `enctype="multipart/form-data"` on the form and `<input type="file" name="field">`. Link a saved file as `/files/<collection>/{{.id}}/{{.field}}`.
+
+## Decide who sees what
+
+The rules on a collection decide everything a user can read and write, on pages and everywhere else:
+
+| Rule | Applies to | Example |
+| --- | --- | --- |
+| list and view | the rows a page shows | `owner = @request.auth.id` |
+| create | the create action | `@request.auth.id != '' && owner = @request.auth.id` |
+| update | the update action | the `UpdateRule` in the migration above |
+| delete | the delete action | `owner = @request.auth.id` |
+
+An empty rule (`types.Pointer("")`) lets anyone, signed in or not. A nil rule lets only superusers. An update rule sees the record as it is before the change, so `owner = @request.auth.id` alone lets the owner set `owner` to another user. To stop users from setting a field, say so in the rule with `@request.body.<field>`, as the update rule above does for `owner`.
+
+A page has no HTTP request of its own. So lvtpb refuses to list a collection whose list rule reads `@request.headers`, `@request.query` or `@request.body`. It refuses a write when the create, update or delete rule reads `@request.headers` or `@request.query`. A write rule can read `@request.body`.
+
+## Sign-up and sign-in
+
+These pages come built in, for the `users` collection: `/signup`, `/signin`, `/signout` (a POST from the sign-out button) and `/forgot-password`. To change one, add a file with the same name to `pages/`, for example `pages/signin.tmpl`. The same works for `layout.tmpl` and `index.tmpl`.
+
+## Add a Go action
+
+A button whose name matches no built-in action calls a Go method on the page's controller. The name can be kebab-case, camelCase or snake_case: `clear-done`, `clearDone` and `clear_done` all call `ClearDone`. The method's reads and writes go through the collection rules as the signed-in user:
+
+```go
+import (
+	"fmt"
+
+	"github.com/livetemplate/livetemplate"
+	"github.com/livetemplate/lvt/lvtpb"
+)
+
+type tasksController struct{ lvtpb.Page }
+
+func (c *tasksController) ClearDone(s lvtpb.State, ctx *livetemplate.Context) (lvtpb.State, error) {
+	recs := c.As(ctx)
+	done, err := recs.Find("tasks", "done = true")
+	if err != nil {
+		return s, err
+	}
+	for _, r := range done {
+		if err := recs.Delete("tasks", r["id"].(string)); err != nil {
+			return s, err
+		}
+	}
+	ctx.SetFlash("success", fmt.Sprintf("Cleared %d tasks", len(done)))
+	return s, nil
+}
+```
+
+Register it in `main.go`, by page name:
+
+```go
+lvtpb.Register(app, lvtpb.Config{
+	Pages:       pages,
+	Controllers: map[string]any{"tasks": &tasksController{}},
+})
+```
+
+Run `go mod tidy` after you add the imports. The action does not change `s.Live`. The page updates by itself after a write. `recs.Create` and `recs.Update` take a `map[string]any` of fields. The layout shows the message of `ctx.SetFlash("success", ...)` or `ctx.SetFlash("error", ...)`, so a page does not show it again.
+
+## Show a filtered list
+
+A named query narrows a collection with a PocketBase filter and a sort. It never widens what the list rule allows:
+
+```go
+lvtpb.Register(app, lvtpb.Config{
+	Pages: pages,
+	Live:  lvtpb.Queries{"open": lvtpb.Query("tasks").Filter("done = false").Sort("-created")},
+})
+```
+
+A page shows it as `{{range .Live.open}}`. The name must appear like that in the page's own file.
+
+## Check your work
+
+1. Run `go run . serve` and open `http://127.0.0.1:8090/signup`. Sign up as two users in two browsers.
+2. Add a task as each user. Each user sees only their own tasks.
+3. Change a record from outside the page, in the dashboard or through the REST API. Every open page that may see the row updates with no reload:
+
+```sh
+TOKEN=$(curl -s -X POST http://127.0.0.1:8090/api/collections/_superusers/auth-with-password \
+  -H 'Content-Type: application/json' \
+  -d '{"identity":"admin@example.com","password":"PASSWORD"}' | sed 's/.*"token":"\([^"]*\)".*/\1/')
+curl -s http://127.0.0.1:8090/api/collections/tasks/records -H "Authorization: $TOKEN"
+curl -s -X PATCH http://127.0.0.1:8090/api/collections/tasks/records/RECORD_ID \
+  -H "Authorization: $TOKEN" -H 'Content-Type: application/json' -d '{"title":"changed"}'
+```
+
+When a page shows nothing or a write fails, search the output of `go run . serve` for `lvtpb:`. Under `go run`, lvtpb's warnings print there, among PocketBase's SQL and DEBUG lines. A DEBUG line is not an error. The dashboard shows the warnings too, under Logs.
+
+## Ship it
+
+```sh
+go build
+./APP serve --http=0.0.0.0:8090
+```
+
+`go build` names the binary after this directory, which `.gitignore` already leaves out. Replace `APP` with that name.
+
+Copy only the binary. It makes `pb_data/` beside itself and runs the migrations at start. Before production, set the app URL in the dashboard settings to the `https://` address, so the sign-in cookie gets the Secure flag.
+
+## Things that are easy to get wrong
+
+- A page called `tasks.tmpl` gets the create, update and delete actions for the `tasks` collection. A page with another name can show `.Live.tasks` but has no built-in actions.
+- An `app.Save` in your own Go code skips the collection rules. Use `c.As(ctx)` in an action instead.
+- A live list holds at most 500 rows, the oldest first. Change it with `Config.MaxRows`.
+- PocketBase's module path is `ganigeorgiev.com/pocketbase/pocketbase`, not a GitHub path.
+
+The full reference is `go doc -all github.com/livetemplate/lvt/lvtpb`. For one type, name it after a dot: `go doc github.com/livetemplate/lvt/lvtpb.Records`. PocketBase's own docs are at https://pocketbase.io/docs/.

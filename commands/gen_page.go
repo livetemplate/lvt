@@ -39,7 +39,9 @@ func GenPage(args []string) error {
 	if err != nil || !strings.Contains(string(mod), "github.com/livetemplate/lvt/lvtpb") {
 		return errors.New("lvt gen page runs in a PocketBase app made with `lvt new --pocketbase` (no lvtpb in ./go.mod)")
 	}
-	cmd := exec.Command("go", append([]string{"run", ".", "page", collection}, pass...)...)
+	// --dev=false: under go run PocketBase logs every SQL query, which
+	// would bury the one line this prints.
+	cmd := exec.Command("go", append([]string{"run", ".", "page", collection, "--dev=false"}, pass...)...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	cmd.Env = append(os.Environ(), "GOWORK=off")
 	if err := cmd.Run(); err != nil {
