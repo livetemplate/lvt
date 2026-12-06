@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 )
@@ -34,10 +35,18 @@ func (s *server) serveFile(e *core.RequestEvent) error {
 		// when it is missing.
 		e.Response.Header().Set("Cache-Control", "private, no-store")
 	}
+	// Path holds the decoded segments and RawPath the escaped ones, so a
+	// name that needs escaping reaches PocketBase once-encoded, and a "/"
+	// inside a segment stays in that segment.
+	parts := []string{e.Request.PathValue("collection"), e.Request.PathValue("record"), e.Request.PathValue("filename")}
+	escaped := make([]string, len(parts))
+	for i, p := range parts {
+		escaped[i] = url.PathEscape(p)
+	}
 	req := e.Request.Clone(e.Request.Context())
 	req.URL = &url.URL{
-		Path: "/api/files/" + url.PathEscape(e.Request.PathValue("collection")) + "/" +
-			url.PathEscape(e.Request.PathValue("record")) + "/" + url.PathEscape(e.Request.PathValue("filename")),
+		Path:     "/api/files/" + strings.Join(parts, "/"),
+		RawPath:  "/api/files/" + strings.Join(escaped, "/"),
 		RawQuery: q.Encode(),
 	}
 	req.RequestURI = req.URL.RequestURI()
@@ -67,7 +76,7 @@ func (s *server) fileToken(r *http.Request) (protected bool, token string) {
 		return true, ""
 	}
 	token, err = user.NewFileToken()
-	if err != nil {
+	if err != nil { // PocketBase then answers 404 for the protected file
 		s.app.Logger().Error("lvtpb: make a file token", "user", user.Id, "error", err)
 	}
 	return true, token

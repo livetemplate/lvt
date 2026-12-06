@@ -1,6 +1,8 @@
 package lvtpb
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -83,5 +85,34 @@ func TestPage_UploadsIntoFileFields(t *testing.T) {
 	}
 	if rec, _ = a.FindRecordById(a.tasks, rec.Id); rec.GetString("title") != "with files" {
 		t.Errorf("an update with a refused file saved the title %q", rec.GetString("title"))
+	}
+}
+
+// TestServeFile_ForwardsEscapedPath: a file name that needs escaping reaches
+// PocketBase's file route encoded once, and a "/" in a segment stays in it.
+func TestServeFile_ForwardsEscapedPath(t *testing.T) {
+	a := newAuditApp(t, "owner = @request.auth.id")
+	s, err := newServer(a, Config{}.withDefaults())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got *http.Request
+	s.srv = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = r })}
+	for name, want := range map[string]string{
+		"a b.txt":    "/api/files/" + a.tasks.Name + "/rec1/a%20b.txt",
+		"x/../y.txt": "/api/files/" + a.tasks.Name + "/rec1/x%2F..%2Fy.txt",
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/files/x/y/z?thumb=10x10&token=forged", nil)
+		req.SetPathValue("collection", a.tasks.Name)
+		req.SetPathValue("record", "rec1")
+		req.SetPathValue("filename", name)
+		e := &core.RequestEvent{App: a}
+		e.Request, e.Response = req, httptest.NewRecorder()
+		if err := s.serveFile(e); err != nil {
+			t.Fatal(err)
+		}
+		if got.URL.EscapedPath() != want || got.URL.Query().Get("token") != "" || got.URL.Query().Get("thumb") != "10x10" {
+			t.Errorf("%q forwarded as %s ?%s, want %s with thumb and no token", name, got.URL.EscapedPath(), got.URL.RawQuery, want)
+		}
 	}
 }
