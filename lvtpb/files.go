@@ -1,0 +1,62 @@
+package lvtpb
+
+import (
+	"net/http"
+	"net/url"
+	"slices"
+
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+)
+
+// serveFile serves /files/<collection>/<record>/<filename> through
+// PocketBase's own file route, in process. A signed-in user's request gets
+// a fresh file token, so PocketBase checks the view rule for a protected
+// file, and a link on a page that has been open for hours still works.
+// ?thumb=WxH and ?download=1 pass through to PocketBase.
+func (s *server) serveFile(e *core.RequestEvent) error {
+	h := s.recordRoutes()
+	if h == nil {
+		return e.NotFoundError("", nil)
+	}
+	q := url.Values{}
+	for _, k := range []string{"thumb", "download"} {
+		if v := e.Request.URL.Query().Get(k); v != "" {
+			q.Set(k, v)
+		}
+	}
+	if token := s.fileToken(e.Request); token != "" {
+		q.Set("token", token)
+	}
+	req := e.Request.Clone(e.Request.Context())
+	req.URL = &url.URL{
+		Path: "/api/files/" + url.PathEscape(e.Request.PathValue("collection")) + "/" +
+			url.PathEscape(e.Request.PathValue("record")) + "/" + url.PathEscape(e.Request.PathValue("filename")),
+		RawQuery: q.Encode(),
+	}
+	req.RequestURI = req.URL.RequestURI()
+	req.Header.Del("Authorization")
+	h.ServeHTTP(e.Response, req)
+	return nil
+}
+
+// fileToken is a file token for the signed-in user of r, or "". PocketBase
+// reads it only for protected file fields, so other collections skip it.
+func (s *server) fileToken(r *http.Request) string {
+	col, err := s.app.FindCachedCollectionByNameOrId(r.PathValue("collection"))
+	if err != nil || !slices.ContainsFunc(col.Fields, func(f core.Field) bool {
+		ff, ok := f.(*core.FileField)
+		return ok && ff.Protected
+	}) {
+		return ""
+	}
+	c, err := r.Cookie(s.cfg.CookieName)
+	if err != nil {
+		return ""
+	}
+	user, err := s.app.FindAuthRecordByToken(c.Value, core.TokenTypeAuth)
+	if err != nil || user.Collection().Name != s.cfg.AuthCollection {
+		return ""
+	}
+	token, _ := user.NewFileToken()
+	return token
+}

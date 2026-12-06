@@ -57,8 +57,10 @@ func Gen(args []string) error {
 		return GenAPI(args[1:])
 	case "task":
 		return GenTask(args[1:])
+	case "page":
+		return GenPage(args[1:])
 	default:
-		return fmt.Errorf("unknown subcommand: %s\n\nAvailable subcommands:\n  resource  Generate full CRUD resource with database\n  view      Generate view-only handler (no database)\n  schema    Generate database schema only\n  auth      Generate authentication system\n  authz     Generate role-based authorization\n  api       Generate JSON API endpoints\n  stack     Generate deployment stack configuration\n  queue     Set up background job processing (River)\n  job       Scaffold a new background job handler\n  task      Scaffold a new scheduled task\n\nRun 'lvt gen' for interactive mode", subcommand)
+		return fmt.Errorf("unknown subcommand: %s\n\nAvailable subcommands:\n  resource  Generate full CRUD resource with database\n  view      Generate view-only handler (no database)\n  schema    Generate database schema only\n  auth      Generate authentication system\n  authz     Generate role-based authorization\n  api       Generate JSON API endpoints\n  stack     Generate deployment stack configuration\n  queue     Set up background job processing (River)\n  job       Scaffold a new background job handler\n  task      Scaffold a new scheduled task\n  page      Write a page template for a PocketBase collection\n\nRun 'lvt gen' for interactive mode", subcommand)
 	}
 }
 
@@ -73,6 +75,7 @@ func interactiveGen() error {
 	fmt.Println("  stack <target>                        Generate deployment stack configuration")
 	fmt.Println("  queue                                 Set up background job processing (River)")
 	fmt.Println("  job <name>                            Scaffold a new background job handler")
+	fmt.Println("  page <collection>                     Write a page template for a PocketBase collection")
 	fmt.Println()
 	fmt.Println("Examples:")
 	fmt.Println("  lvt gen resource posts title content:text published:bool")

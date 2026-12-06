@@ -5,14 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/ozzo-validation/v4"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 	"github.com/livetemplate/livetemplate"
 )
 
@@ -53,6 +57,14 @@ func (r Records) Find(collection, filter string, params ...dbx.Params) ([]Row, e
 	return r.s.find(source{name: col.Name, col: col, filter: filter, params: params}, r.auth, 0)
 }
 
+// File is a file on disk to save into a file field. Put it, or a []File,
+// in the data of Create or Update under the field's name. For a field that
+// holds several files, the key "<field>+" adds to the files it has.
+type File struct {
+	Path string // the file to read
+	Name string // the file name to keep
+}
+
 // Create adds a record through the create rule and returns it. The row is
 // nil if PocketBase's answer could not be read; the record was still saved.
 func (r Records) Create(collection string, data map[string]any) (Row, error) {
@@ -84,6 +96,11 @@ func (p *Page) Create(st State, ctx *livetemplate.Context) (State, error) {
 	if err != nil {
 		return st, err
 	}
+	cleanup, err := attachUploads(col, ctx, data, false)
+	defer cleanup()
+	if err != nil {
+		return st, err
+	}
 	recs := p.As(ctx)
 	if auth := recs.auth; auth != nil {
 		for _, f := range col.Fields {
@@ -105,6 +122,11 @@ func (p *Page) Update(st State, ctx *livetemplate.Context) (State, error) {
 		return st, err
 	}
 	data, err := formData(col, ctx)
+	if err != nil {
+		return st, err
+	}
+	cleanup, err := attachUploads(col, ctx, data, true)
+	defer cleanup()
 	if err != nil {
 		return st, err
 	}
@@ -144,6 +166,49 @@ func (s *server) visitorError(err error) error {
 	return err
 }
 
+// attachUploads adds the form's finished uploads to data, one upload per
+// file field of col, named like the field. On an update, files for a field
+// that holds several are added to the ones it has. The returned func
+// deletes the uploaded temp files.
+//
+// Core runs the action even when it refused a file (too big, wrong type),
+// and shows that error beside the field. A field with an upload but no
+// accepted file is an error here, so the record is not saved without the
+// file the visitor chose.
+func attachUploads(col *core.Collection, ctx *livetemplate.Context, data map[string]any, update bool) (func(), error) {
+	var temps []string
+	cleanup := func() {
+		for _, p := range temps {
+			_ = os.Remove(p)
+		}
+	}
+	var refused bool
+	for _, f := range col.Fields {
+		ff, ok := f.(*core.FileField)
+		if !ok {
+			continue
+		}
+		var files []File
+		for _, e := range ctx.GetCompletedUploads(ff.Name) {
+			files = append(files, File{Path: e.TempPath, Name: e.ClientName})
+			temps = append(temps, e.TempPath)
+		}
+		if len(files) == 0 {
+			refused = refused || ctx.HasUploads(ff.Name)
+			continue
+		}
+		key := ff.Name
+		if update && ff.IsMultiple() {
+			key += "+"
+		}
+		data[key] = files
+	}
+	if refused {
+		return cleanup, errors.New("Nothing was saved: a file was not accepted. The reason is beside the file field.")
+	}
+	return cleanup, nil
+}
+
 // formData picks the form values that are fields of col. A form can carry
 // other values (a button's name, a hidden id), and PocketBase would treat
 // an unknown key as an error. Files arrive through uploads, not here. Any
@@ -166,6 +231,8 @@ func formData(col *core.Collection, ctx *livetemplate.Context) (map[string]any, 
 			continue
 		case core.FieldTypeBool:
 			v = formBool(v)
+		case core.FieldTypeDate:
+			v = formDate(v)
 		}
 		data[name] = v
 	}
@@ -175,6 +242,23 @@ func formData(col *core.Collection, ctx *livetemplate.Context) (map[string]any, 
 		}
 	}
 	return data, nil
+}
+
+// formDate turns an <input type="datetime-local"> value, such as
+// "2026-12-24T10:30", into the form PocketBase reads; PocketBase drops the
+// browser's form with no error. The time is taken as UTC.
+func formDate(v any) any {
+	s, ok := v.(string)
+	if !ok {
+		return v
+	}
+	if len(s) == len("2006-01-02T15:04") && s[10] == 'T' {
+		s += ":00" // the one browser form PocketBase's parser lacks
+	}
+	if dt, err := types.ParseDateTime(s); err == nil && !dt.IsZero() {
+		return dt.String()
+	}
+	return v
 }
 
 // formBool reads a checkbox. Over a WebSocket the client sends true or
@@ -211,16 +295,16 @@ func (s *server) writeRecord(auth *core.Record, method, collection, id string, d
 		}
 		path += "/" + url.PathEscape(id)
 	}
-	var body []byte
-	if data != nil {
-		var err error
-		if body, err = json.Marshal(data); err != nil {
-			return nil, err
-		}
+	body, contentType, err := requestBody(data)
+	if err != nil {
+		return nil, err
 	}
-	req := httptest.NewRequest(method, path, bytes.NewReader(body))
+	if c, ok := body.(io.Closer); ok {
+		defer c.Close() // stops the multipart writer if the route did not read it all
+	}
+	req := httptest.NewRequest(method, path, body)
 	req.RemoteAddr = "127.0.0.1:0"
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	if auth != nil {
 		token, err := auth.NewAuthToken()
 		if err != nil {
@@ -231,6 +315,66 @@ func (s *server) writeRecord(auth *core.Record, method, collection, id string, d
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return writeResult(method, rec.Code, rec.Body.Bytes())
+}
+
+// requestBody encodes data as JSON, or as multipart when it holds files:
+// the other fields go in PocketBase's @jsonPayload part.
+// A *bytes.Reader keeps its length, which an empty DELETE body needs.
+func requestBody(data map[string]any) (io.Reader, string, error) {
+	if data == nil {
+		return bytes.NewReader(nil), "application/json", nil
+	}
+	fields := map[string]any{}
+	files := map[string][]File{}
+	for k, v := range data {
+		switch f := v.(type) {
+		case File:
+			files[k] = []File{f}
+		case []File:
+			files[k] = f
+		default:
+			fields[k] = v
+		}
+	}
+	payload, err := json.Marshal(fields)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(files) == 0 {
+		return bytes.NewReader(payload), "application/json", nil
+	}
+	// Stream the files from disk instead of holding them in memory.
+	pr, pw := io.Pipe()
+	w := multipart.NewWriter(pw)
+	go func() {
+		err := w.WriteField("@jsonPayload", string(payload))
+		for field, list := range files {
+			for _, f := range list {
+				if err == nil {
+					err = copyFilePart(w, field, f)
+				}
+			}
+		}
+		if err == nil {
+			err = w.Close()
+		}
+		pw.CloseWithError(err)
+	}()
+	return pr, w.FormDataContentType(), nil
+}
+
+func copyFilePart(w *multipart.Writer, field string, f File) error {
+	src, err := os.Open(f.Path)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	part, err := w.CreateFormFile(field, f.Name)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(part, src)
+	return err
 }
 
 // checkWriteRule refuses a write whose rule reads the request's headers or

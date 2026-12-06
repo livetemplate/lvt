@@ -54,6 +54,7 @@ func printGenHelp() {
 	fmt.Println("  schema <table> <field:type>...    Generate database schema only")
 	fmt.Println("  auth [StructName] [table_name]    Generate authentication system")
 	fmt.Println("  stack <provider>                  Generate deployment stack")
+	fmt.Println("  page <collection>                 Write a page template for a PocketBase collection")
 	fmt.Println()
 	fmt.Println("Run 'lvt gen <subcommand> --help' for subcommand-specific help.")
 	fmt.Println("Run 'lvt --help' for full documentation.")
