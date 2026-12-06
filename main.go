@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/livetemplate/lvt/commands"
@@ -86,8 +87,19 @@ func main() {
 	}
 }
 
+// versionString is the version that release builds inject. A binary from
+// `go install ...@vX` has none, so it reports its module version.
+func versionString(injected string, info *debug.BuildInfo) string {
+	if injected == "dev" && info != nil && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return strings.TrimPrefix(info.Main.Version, "v")
+	}
+	return injected
+}
+
 func printVersion() {
-	fmt.Printf("lvt version %s\n", version)
+	info, _ := debug.ReadBuildInfo()
+	shown := versionString(version, info)
+	fmt.Printf("lvt version %s\n", shown)
 
 	// Try to get build info from debug.ReadBuildInfo()
 	if info, ok := debug.ReadBuildInfo(); ok {
@@ -134,7 +146,7 @@ func printVersion() {
 	}
 
 	// If no build timestamp was injected, show when this binary could have been built
-	if date == "unknown" {
+	if date == "unknown" && shown == "dev" {
 		fmt.Printf("\nNote: Build without timestamp. To add build info, use:\n")
 		fmt.Printf("  go build -ldflags \"-X main.date=$(date -u +%%Y-%%m-%%dT%%H:%%M:%%SZ)\" -o lvt\n")
 	}
