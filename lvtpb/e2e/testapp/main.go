@@ -111,6 +111,7 @@ func seed(app core.App) error {
 			&core.BoolField{Name: "done"},
 			&core.FileField{Name: "cover", MaxSelect: 1, MaxSize: 2048, Protected: true},
 			&core.RelationField{Name: "owner", CollectionId: users.Id, MaxSelect: 1, Required: true},
+			&core.AutodateField{Name: "created", OnCreate: true},
 		)
 		tasks.AddIndex("idx_tasks_code", true, "code", "code != ''")
 		if err := app.Save(tasks); err != nil {
