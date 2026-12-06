@@ -51,7 +51,7 @@ type wakeup struct{}
 type Page struct {
 	s          *server
 	collection string               // the collection named like the page, or ""
-	queries    map[string]*QueryDef // the named queries the page's template uses
+	queries    map[string]*QueryDef // the other live lists the page's template uses
 }
 
 func (p *Page) lvtpbPage() *Page { return p }

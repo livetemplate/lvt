@@ -255,3 +255,18 @@ func TestPage_WriteRuleReadingHeadersIsRefused(t *testing.T) {
 		t.Errorf("create under a header rule: %s, want a 403 refusal", got)
 	}
 }
+
+func TestFormDate(t *testing.T) {
+	for in, want := range map[any]any{
+		"2026-12-24T10:30":         "2026-12-24 10:30:00.000Z",
+		"2026-12-24T10:30:15":      "2026-12-24 10:30:15.000Z",
+		"2026-12-24":               "2026-12-24 00:00:00.000Z",
+		"2026-12-24 10:30:00.000Z": "2026-12-24 10:30:00.000Z",
+		"":                         "",
+		float64(3):                 float64(3),
+	} {
+		if got := formDate(in); got != want {
+			t.Errorf("formDate(%v) = %v, want %v", in, got, want)
+		}
+	}
+}

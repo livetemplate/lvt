@@ -59,12 +59,18 @@ func (src source) topic() string {
 // liveNames finds the names a page template reads as .Live.<name>.
 var liveNames = regexp.MustCompile(`\.Live\.([A-Za-z_][A-Za-z0-9_]*)`)
 
-// pageQueries returns the named queries that the text of a page uses.
-func pageQueries(text []byte, all Queries) map[string]*QueryDef {
+// pageQueries returns the live lists that the text of a page uses, other
+// than own (the page's own collection): each .Live.<name> is the named query
+// of that name, or else the collection of that name, unfiltered. A name that
+// is neither is skipped when the page loads.
+func pageQueries(text []byte, all Queries, own string) map[string]*QueryDef {
 	found := map[string]*QueryDef{}
 	for _, m := range liveNames.FindAllSubmatch(text, -1) {
-		if q, ok := all[string(m[1])]; ok {
-			found[string(m[1])] = q
+		name := string(m[1])
+		if q, ok := all[name]; ok {
+			found[name] = q
+		} else if name != own {
+			found[name] = Query(name)
 		}
 	}
 	return found

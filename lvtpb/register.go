@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"ganigeorgiev.com/pocketbase/pocketbase"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"github.com/livetemplate/livetemplate"
 )
@@ -42,9 +43,10 @@ type Config struct {
 	SecureCookies bool
 
 	// Live holds named live queries. A page whose own template file uses
-	// .Live.<name> shows the rows of the query with that name. The name
-	// must appear in that form in the page's file: a partial in another
-	// file or index .Live "name" does not count.
+	// .Live.<name> shows the rows of the query with that name; any other
+	// .Live.<name> shows the collection of that name. The name must appear
+	// in that form in the page's file: a partial in another file or
+	// index .Live "name" does not count.
 	Live Queries
 
 	// Controllers adds Go actions to pages, by page name. Each value is a
@@ -103,6 +105,13 @@ func isBuiltin(name string) bool {
 // before app.Start.
 func Register(app core.App, cfg Config) {
 	cfg = cfg.withDefaults()
+	// The page command needs the app's command line, which only a
+	// *pocketbase.PocketBase has; lvt gen page needs that type in main.go.
+	if pb, ok := app.(*pocketbase.PocketBase); ok {
+		if cmd, _, err := pb.RootCmd.Find([]string{"page"}); err != nil || cmd == pb.RootCmd {
+			pb.RootCmd.AddCommand(pageCommand(app, cfg))
+		}
+	}
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		s, err := newServer(se.App, cfg)
 		if err != nil {
@@ -161,8 +170,13 @@ func (s *server) checkQueries(pageNames []string) error {
 		if err != nil {
 			continue
 		}
-		for q := range pageQueries(text, s.cfg.Live) {
+		for q := range pageQueries(text, s.cfg.Live, name) {
 			used[q] = true
+			if _, named := s.cfg.Live[q]; !named {
+				if _, err := s.app.FindCachedCollectionByNameOrId(q); err != nil {
+					s.app.Logger().Warn("lvtpb: a page uses .Live."+q+", but no live query or collection has that name", "page", name)
+				}
+			}
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.cfg.Live)) {
@@ -193,7 +207,7 @@ func (s *server) page(name, template, collection string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := Page{s: s, collection: collection, queries: pageQueries(text, s.cfg.Live)}
+	p := Page{s: s, collection: collection, queries: pageQueries(text, s.cfg.Live, collection)}
 	ctrl, ok := s.cfg.Controllers[name]
 	if !ok {
 		return &p, nil
@@ -272,6 +286,7 @@ func (s *server) bindRoutes(se *core.ServeEvent) error {
 		se.Router.Any(p.route, h)
 	}
 	se.Router.POST("/signout", s.signOut)
+	se.Router.GET("/files/{collection}/{record}/{filename}", s.serveFile)
 	se.Router.Any("/{collection}", s.serveCollection)
 	return nil
 }
@@ -320,16 +335,67 @@ func (s *server) handler(key, page string, ctrl any) (livetemplate.LiveHandler, 
 	if h, ok := s.handlers[key]; ok {
 		return h, nil
 	}
-	tmpl, err := livetemplate.New(page,
+	opts := []livetemplate.Option{
 		livetemplate.WithParseFS(s.pages, "layout.tmpl", page+".tmpl"),
 		livetemplate.WithAuthenticator(s.auth),
-	)
+	}
+	if pg, ok := ctrl.(pager); ok {
+		opts = append(opts, s.uploadOptions(pg.lvtpbPage().collection)...)
+	}
+	tmpl, err := livetemplate.New(page, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("page %s: %w", page, err)
 	}
 	h := tmpl.Handle(ctrl, livetemplate.AsState(&State{}))
 	s.handlers[key] = h
 	return h, nil
+}
+
+// uploadOptions declares one upload for each file field of collection,
+// named like the field. The resolver reads the field's limits from
+// PocketBase on each page load, so a change in the dashboard applies with
+// no restart; a file field added later needs one, as core declares uploads
+// when it builds the page.
+func (s *server) uploadOptions(collection string) []livetemplate.Option {
+	if collection == "" {
+		return nil
+	}
+	col, err := s.app.FindCachedCollectionByNameOrId(collection)
+	if err != nil {
+		return nil
+	}
+	var opts []livetemplate.Option
+	for _, f := range col.Fields {
+		if ff, ok := f.(*core.FileField); ok {
+			opts = append(opts, livetemplate.WithUpload(ff.Name, uploadConfig(ff, livetemplate.UploadConfig{})))
+		}
+	}
+	if len(opts) == 0 {
+		return nil
+	}
+	return append(opts, livetemplate.WithUploadResolver(func(name string, c livetemplate.UploadConfig) livetemplate.UploadConfig {
+		col, err := s.app.FindCachedCollectionByNameOrId(collection)
+		if err != nil {
+			return c
+		}
+		if ff, ok := col.Fields.GetByName(name).(*core.FileField); ok {
+			return uploadConfig(ff, c)
+		}
+		return c
+	}))
+}
+
+// uploadConfig sets the limits of c from a PocketBase file field. A field
+// with no MaxSize gets PocketBase's default of 5 MB; the two defaults here
+// mirror FileField's unexported maxSelect and maxSize.
+func uploadConfig(ff *core.FileField, c livetemplate.UploadConfig) livetemplate.UploadConfig {
+	c.MaxEntries = max(ff.MaxSelect, 1)
+	c.MaxFileSize = core.DefaultFileFieldMaxSize
+	if ff.MaxSize > 0 {
+		c.MaxFileSize = ff.MaxSize
+	}
+	c.Accept = ff.MimeTypes
+	return c
 }
 
 // cached returns the handler stored under key, or nil.

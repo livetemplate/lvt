@@ -39,10 +39,14 @@ func main() {
 		Controllers: map[string]any{"tasks": &tasksController{}},
 	})
 
-	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
-		if err := seed(se.App); err != nil {
+	// Seed on bootstrap, so the hidden page command sees the collections too.
+	app.OnBootstrap().BindFunc(func(e *core.BootstrapEvent) error {
+		if err := e.Next(); err != nil {
 			return err
 		}
+		return seed(e.App)
+	})
+	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		if os.Getenv("PB_TEST_ROUTES") == "true" {
 			se.Router.POST("/test/mark-done/{id}", func(e *core.RequestEvent) error {
 				rec, err := e.App.FindRecordById("tasks", e.Request.PathValue("id"))
@@ -65,7 +69,9 @@ func main() {
 		})
 	}
 
-	app.RootCmd.SetArgs([]string{"serve", "--http=0.0.0.0:" + envOr("PORT", "8090")})
+	if len(os.Args) == 1 { // other commands, such as page, come from the command line
+		app.RootCmd.SetArgs([]string{"serve", "--http=0.0.0.0:" + envOr("PORT", "8090")})
+	}
 	if err := app.Start(); err != nil {
 		log.Fatal(err)
 	}
@@ -103,6 +109,7 @@ func seed(app core.App) error {
 			&core.TextField{Name: "title", Required: true},
 			&core.TextField{Name: "code"},
 			&core.BoolField{Name: "done"},
+			&core.FileField{Name: "cover", MaxSelect: 1, MaxSize: 2048, Protected: true},
 			&core.RelationField{Name: "owner", CollectionId: users.Id, MaxSelect: 1, Required: true},
 		)
 		tasks.AddIndex("idx_tasks_code", true, "code", "code != ''")
