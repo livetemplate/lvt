@@ -33,7 +33,7 @@ func TestPageCmd_FieldsToWidgets(t *testing.T) {
 		&core.URLField{Name: "link"},
 		&core.DateField{Name: "due"},
 		&core.AutodateField{Name: "created", OnCreate: true},
-		&core.SelectField{Name: "status", Values: []string{"open", "closed"}, MaxSelect: 1},
+		&core.SelectField{Name: "status", Values: []string{"open", `a "b" <c> {{d}}`}, MaxSelect: 1},
 		&core.SelectField{Name: "tags", Values: []string{"a", "b"}, MaxSelect: 2},
 		&core.RelationField{Name: "owner", CollectionId: users.Id, MaxSelect: 1},
 		&core.RelationField{Name: "task", CollectionId: a.tasks.Id, MaxSelect: 1},
@@ -81,7 +81,7 @@ func TestPageCmd_FieldsToWidgets(t *testing.T) {
 		t.Fatalf("the template does not parse: %v", err)
 	}
 	st := State{Live: map[string][]Row{
-		"things": {{"id": "r1", "title": "first", "done": true, "status": "open", "tags": []any{"a"},
+		"things": {{"id": "r1", "title": "first", "done": true, "status": `a "b" <c> {{d}}`, "tags": []any{"a"},
 			"task": "t1", "watchers": []any{"u1"}, "cover": "c.png", "photos": []any{"p.png"}}},
 		"audit_tasks": {{"id": "t1", "title": "a task"}},
 		"users":       {{"id": "u1", "email": "u@example.com"}},
@@ -90,9 +90,16 @@ func TestPageCmd_FieldsToWidgets(t *testing.T) {
 	if err := tmpl.Execute(&out, st); err != nil {
 		t.Fatalf("the template does not render: %v", err)
 	}
-	for _, want := range []string{`/files/things/r1/c.png`, `value="t1" selected`, `value="u1" selected`, `checked`} {
+	for _, want := range []string{`/files/things/r1/c.png`, `value="t1" selected`, `value="u1" selected`, `checked`,
+		`<option selected>a &#34;b&#34; &lt;c&gt; {{d}}</option>`} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("rendered page lacks %q", want)
 		}
+	}
+	// A row with empty values, as PocketBase sends for unset fields.
+	empty := State{Live: map[string][]Row{"things": {{"id": "r2", "title": "", "done": false, "status": "",
+		"tags": []any{}, "task": "", "watchers": []any{}, "cover": "", "photos": []any{}}}}}
+	if err := tmpl.Execute(&bytes.Buffer{}, empty); err != nil {
+		t.Errorf("a row with empty values does not render: %v", err)
 	}
 }

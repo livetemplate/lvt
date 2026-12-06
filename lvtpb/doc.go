@@ -28,7 +28,8 @@
 // rule and the link does not expire.
 //
 // lvt gen page <collection> writes pages/<collection>.tmpl with a widget
-// for each field; it runs the app's hidden "page" command.
+// for each field; it runs the app's hidden "page" command, which Register
+// adds when the app is a *pocketbase.PocketBase.
 //
 // A checkbox needs a hidden input of the same name with the value false in
 // front of it, so a plain form post (JavaScript off) can save false; over

@@ -105,8 +105,12 @@ func isBuiltin(name string) bool {
 // before app.Start.
 func Register(app core.App, cfg Config) {
 	cfg = cfg.withDefaults()
+	// The page command needs the app's command line, which only a
+	// *pocketbase.PocketBase has; lvt gen page needs that type in main.go.
 	if pb, ok := app.(*pocketbase.PocketBase); ok {
-		pb.RootCmd.AddCommand(pageCommand(app, cfg))
+		if cmd, _, err := pb.RootCmd.Find([]string{"page"}); err != nil || cmd == pb.RootCmd {
+			pb.RootCmd.AddCommand(pageCommand(app, cfg))
+		}
 	}
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		s, err := newServer(se.App, cfg)

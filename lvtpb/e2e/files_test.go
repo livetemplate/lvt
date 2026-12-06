@@ -72,6 +72,17 @@ func TestFiles_UploadIntoFileField(t *testing.T) {
 	if got != "200 500" {
 		t.Errorf("alice fetching her file: %q, want 200 and 500 bytes", got)
 	}
+	// PocketBase's safety headers survive the hop through /files: an
+	// uploaded file must not run script in the app's origin.
+	var headers string
+	if err := chromedp.Run(ab.ctx, chromedp.Evaluate(fmt.Sprintf(
+		`fetch(%q).then(r => r.headers.get("content-security-policy") + " | " + r.headers.get("content-disposition"))`, href),
+		&headers, func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithAwaitPromise(true) })); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(headers, "sandbox") || !strings.Contains(headers, "attachment") {
+		t.Errorf("file headers = %q, want a sandboxing CSP and an attachment disposition", headers)
+	}
 
 	if err := signIn(bb.ctx, s, bob, bobPw); err != nil {
 		t.Fatal(err)

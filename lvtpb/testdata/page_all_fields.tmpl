@@ -20,16 +20,16 @@
   {{.lvt.ErrorTag "contact"}}
   <label>link <input type="url" name="link" {{.lvt.AriaInvalid "link"}}></label>
   {{.lvt.ErrorTag "link"}}
-  <label>due <input type="datetime-local" name="due" {{.lvt.AriaInvalid "due"}}></label>
+  <label>due <input type="datetime-local" name="due" {{.lvt.AriaInvalid "due"}}></label> {{/* lvtpb saves this time as UTC */}}
   {{.lvt.ErrorTag "due"}}
   <label>status <select name="status" {{.lvt.AriaInvalid "status"}}>
-    <option>open</option>
-    <option>closed</option>
+    <option>{{"open"}}</option>
+    <option>{{"a \"b\" <c> {{d}}"}}</option>
   </select></label>
   {{.lvt.ErrorTag "status"}}
   <label>tags <select name="tags" multiple {{.lvt.AriaInvalid "tags"}}>
-    <option>a</option>
-    <option>b</option>
+    <option>{{"a"}}</option>
+    <option>{{"b"}}</option>
   </select></label>
   {{.lvt.ErrorTag "tags"}}
   {{/* owner: the create action fills in the signed-in user */}}
@@ -70,12 +70,12 @@
       <time>{{$row.due}}</time>
       <small>{{$row.created}}</small>
       <select name="status">
-        {{$v := "open"}}<option {{if eq $row.status $v}}selected{{end}}>open</option>
-        {{$v := "closed"}}<option {{if eq $row.status $v}}selected{{end}}>closed</option>
+        {{$v := "open"}}<option {{if eq $row.status $v}}selected{{end}}>{{$v}}</option>
+        {{$v := "a \"b\" <c> {{d}}"}}<option {{if eq $row.status $v}}selected{{end}}>{{$v}}</option>
       </select>
       <select name="tags" multiple>
-        {{$v := "a"}}<option {{range $row.tags}}{{if eq . $v}}selected{{end}}{{end}}>a</option>
-        {{$v := "b"}}<option {{range $row.tags}}{{if eq . $v}}selected{{end}}{{end}}>b</option>
+        {{$v := "a"}}<option {{range $row.tags}}{{if eq . $v}}selected{{end}}{{end}}>{{$v}}</option>
+        {{$v := "b"}}<option {{range $row.tags}}{{if eq . $v}}selected{{end}}{{end}}>{{$v}}</option>
       </select>
       <select name="task">
         <option value=""></option>

@@ -18,7 +18,7 @@ func pageCommand(app core.App, cfg Config) *cobra.Command {
 	var force bool
 	cmd := &cobra.Command{
 		Use:    "page <collection>",
-		Short:  "Write a page template for a collection",
+		Short:  "Write a page template for a collection (runs the app's migrations first, as serve does)",
 		Hidden: true,
 		Args:   cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -109,7 +109,7 @@ func pageTemplate(col *core.Collection, auth *core.Collection, related func(id s
 		case *core.URLField:
 			typedInput(&add, &row, label, "url", name, aria, errTag, cell)
 		case *core.DateField:
-			fmt.Fprintf(&add, "%s<input type=\"datetime-local\" name=%q%s></label>\n%s", label, name, aria, errTag)
+			fmt.Fprintf(&add, "%s<input type=\"datetime-local\" name=%q%s></label> {{/* lvtpb saves this time as UTC */}}\n%s", label, name, aria, errTag)
 			fmt.Fprintf(&row, "      <time>{{%s}}</time>\n", cell)
 		case *core.AutodateField:
 			fmt.Fprintf(&row, "      <small>{{%s}}</small>\n", cell)
@@ -121,9 +121,11 @@ func pageTemplate(col *core.Collection, auth *core.Collection, related func(id s
 			}
 			fmt.Fprintf(&add, "%s<select name=%q%s%s>\n", label, name, multiple, aria)
 			fmt.Fprintf(&row, "      <select name=%q%s>\n", name, multiple)
+			// Values go in as template string literals, so html/template
+			// escapes them and a value cannot break the template.
 			for _, v := range ff.Values {
-				fmt.Fprintf(&add, "    <option>%s</option>\n", v)
-				fmt.Fprintf(&row, "        {{$v := %q}}<option %s>%s</option>\n", v, selected, v)
+				fmt.Fprintf(&add, "    <option>{{%q}}</option>\n", v)
+				fmt.Fprintf(&row, "        {{$v := %q}}<option %s>{{$v}}</option>\n", v, selected)
 			}
 			add.WriteString("  </select></label>\n" + errTag)
 			row.WriteString("      </select>\n")
