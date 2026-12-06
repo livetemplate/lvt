@@ -5,6 +5,18 @@ All notable changes to the LVT CLI will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.5.0] - 2026-12-06
+
+### Changes
+
+- fix(lvtpb): require livetemplate v0.29.2, so field errors show with JavaScript off (#373) (bfd6502)
+- fix(testing): WaitForWebSocketReady waits inside its own timeout (#372) (c93c93d)
+- feat(lvtpb): starter AGENTS.md that an agent can build the app from (M2 Phase 3) (#371) (4c91c90)
+- feat(lvtpb): file fields and lvt gen page (M2 Phase 2b) (#370) (6e1b8d3)
+- feat(lvtpb): page writes under the collection rules, Go actions, named queries (M2 Phase 2a) (#369) (858a16b)
+
+
+
 ## [v0.4.0] - 2026-12-05
 
 ### Changes
