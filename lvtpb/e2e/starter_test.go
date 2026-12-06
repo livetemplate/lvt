@@ -201,8 +201,11 @@ func TestStarter_AgentsFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode < 300 {
-		t.Errorf("ann gave her task to ben: status %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusNotFound {
+		t.Errorf("ann's PATCH of owner: status %d, want a refusal (400 or 404)", resp.StatusCode)
+	}
+	if got := s.api(t, http.MethodGet, "/api/collections/tasks/records/"+annTask, annTok, nil)["owner"]; got == benID {
+		t.Errorf("ann gave her task to ben")
 	}
 
 	// "Check your work", step 3: a REST edit reaches the open page.
