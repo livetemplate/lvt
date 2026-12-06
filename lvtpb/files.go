@@ -66,6 +66,9 @@ func (s *server) fileToken(r *http.Request) (protected bool, token string) {
 	if err != nil || user.Collection().Name != s.cfg.AuthCollection {
 		return true, ""
 	}
-	token, _ = user.NewFileToken()
+	token, err = user.NewFileToken()
+	if err != nil {
+		s.app.Logger().Error("lvtpb: make a file token", "user", user.Id, "error", err)
+	}
 	return true, token
 }

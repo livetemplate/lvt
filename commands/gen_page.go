@@ -54,5 +54,8 @@ func printGenPageHelp() {
 Writes pages/<collection>.tmpl for a PocketBase app: a form that adds a
 record and a live list whose rows can be edited and deleted. Each field gets
 a widget for its type. Run it in the app's directory, after the collection
-exists (create it in the dashboard at /_/). --force replaces an existing file.`)
+exists (create it in the dashboard at /_/). --force replaces an existing file.
+
+It runs the app (go run . page <collection>), which applies the app's
+migrations to pb_data first, as serve does.`)
 }
