@@ -307,8 +307,8 @@ func TestGeneratedAppFullFlow(t *testing.T) {
 
 	// Step 3: Add replace directives BEFORE generating auth
 	// GenerateAuth runs `go get github.com/livetemplate/lvt@latest` which
-	// transitively requires lvt/components — a local-only module not published
-	// to any module proxy. The replace directives must be in place first.
+	// the published one. The replace directives must be in place first, so the
+	// app is built against this checkout.
 	t.Log("Step 3: Adding replace directives for local packages...")
 	goModPath := filepath.Join(appDir, "go.mod")
 	goModContent, err := os.ReadFile(goModPath)
