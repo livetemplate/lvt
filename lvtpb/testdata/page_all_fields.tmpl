@@ -64,11 +64,11 @@
       <input type="number" step="1" name="count" value="{{$row.count}}">
       <input type="number" step="any" name="price" value="{{$row.price}}">
       <input type="hidden" name="done" value="false">
-      <input type="checkbox" name="done" {{if $row.done}}checked{{end}}>
+      <label><input type="checkbox" name="done" {{if $row.done}}checked{{end}}> done</label>
       <input type="email" name="contact" value="{{$row.contact}}">
       <input type="url" name="link" value="{{$row.link}}">
       <time>{{$row.due}}</time>
-      <small>{{$row.created}}</small>
+      <time>{{$row.created}}</time>
       <select name="status">
         {{$v := "open"}}<option {{if eq $row.status $v}}selected{{end}}>{{$v}}</option>
         {{$v := "a \"b\" <c> {{d}}"}}<option {{if eq $row.status $v}}selected{{end}}>{{$v}}</option>

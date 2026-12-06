@@ -105,7 +105,10 @@ func pageTemplate(col *core.Collection, auth *core.Collection, related func(id s
 		case *core.BoolField:
 			// The hidden false lets a plain form post save an unticked box.
 			fmt.Fprintf(&add, "  <input type=\"hidden\" name=%q value=\"false\">\n%s<input type=\"checkbox\" name=%q></label>\n%s", name, label, name, errTag)
-			fmt.Fprintf(&row, "      <input type=\"hidden\" name=%q value=\"false\">\n      <input type=\"checkbox\" name=%q {{if %s}}checked{{end}}>\n", name, name, cell)
+			// A label around the box, as in the add form: a bare box is
+			// followed by the next widget, which CSS such as Pico's
+			// helper-text rule (input + small) can lay over it.
+			fmt.Fprintf(&row, "      <input type=\"hidden\" name=%q value=\"false\">\n      <label><input type=\"checkbox\" name=%q {{if %s}}checked{{end}}> %s</label>\n", name, name, cell, name)
 		case *core.EmailField:
 			typedInput(&add, &row, label, "email", name, aria, errTag, cell)
 		case *core.URLField:
@@ -114,7 +117,7 @@ func pageTemplate(col *core.Collection, auth *core.Collection, related func(id s
 			fmt.Fprintf(&add, "%s<input type=\"datetime-local\" name=%q%s></label> {{/* lvtpb saves this time as UTC */}}\n%s", label, name, aria, errTag)
 			fmt.Fprintf(&row, "      <time>{{%s}}</time>\n", cell)
 		case *core.AutodateField:
-			fmt.Fprintf(&row, "      <small>{{%s}}</small>\n", cell)
+			fmt.Fprintf(&row, "      <time>{{%s}}</time>\n", cell)
 		case *core.SelectField:
 			multiple, selected := "", fmt.Sprintf("{{if eq %s $v}}selected{{end}}", cell)
 			if ff.IsMultiple() {

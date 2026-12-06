@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
@@ -118,5 +119,36 @@ func TestPageCmd_WritesTemplate(t *testing.T) {
 	again.Env = cmd.Env
 	if out, err := again.CombinedOutput(); err == nil {
 		t.Errorf("a second run replaced the file without --force:\n%s", out)
+	}
+
+	// The generated page works in a browser: no row control is covered by
+	// another element, and ticking a row's box saves it.
+	s := startServer(t, "PAGES="+filepath.Join(dir, "pages"))
+	tok, id := s.signInAPI(t, "users", alice, alicePw)
+	s.addTask(t, tok, id, "generated-row")
+	b := newBrowser(t, startChrome(t))
+	openTasks(t, b, s, alice, alicePw)
+	var covered []string
+	if err := chromedp.Run(b.ctx, chromedp.Evaluate(`[...document.querySelectorAll('#tasks li input:not([type=hidden]), #tasks li button')].filter(el => {
+		el.scrollIntoView({block: 'center'});
+		const r = el.getBoundingClientRect();
+		const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+		return !top || !(top === el || el.contains(top) || top.contains(el) && top.tagName === 'LABEL');
+	}).map(el => el.outerHTML)`, &covered)); err != nil {
+		t.Fatal(err)
+	}
+	if len(covered) > 0 {
+		t.Errorf("row controls covered by another element: %v\n%s", covered, text)
+	}
+	if err := chromedp.Run(b.ctx, chromedp.Click(`#tasks li input[type="checkbox"]`, chromedp.ByQuery)); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		if got := s.tasksOf(t, "title='generated-row'"); len(got) == 1 && got[0]["done"] == true {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("ticking the generated row's box did not save it\n%s", bodyHTML(t, b.ctx))
+		}
 	}
 }
