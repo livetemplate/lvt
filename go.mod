@@ -15,8 +15,6 @@ go 1.26.0
 // e2e/template-go.mod on this version.
 require github.com/livetemplate/livetemplate v0.28.0
 
-replace github.com/livetemplate/lvt/components => ./components
-
 require (
 	github.com/aws/aws-sdk-go-v2 v1.41.1
 	github.com/aws/aws-sdk-go-v2/config v1.32.7
@@ -30,7 +28,7 @@ require (
 	github.com/chromedp/chromedp v0.14.2
 	github.com/disintegration/imaging v1.6.2
 	github.com/gorilla/websocket v1.5.3
-	github.com/livetemplate/lvt/components v0.0.0-00010101000000-000000000000
+	github.com/livetemplate/lvt/components v0.5.1
 	github.com/mattn/go-sqlite3 v1.14.32
 	github.com/pressly/goose/v3 v3.26.0
 	github.com/stretchr/testify v1.11.0

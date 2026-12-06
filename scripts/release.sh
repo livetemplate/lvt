@@ -131,7 +131,7 @@ restore_release_files() {
     [ "$release_files_written" = true ] || return 0
     [ "$release_committed" = false ] || return 0
 
-    log_warn "Release aborted before committing — restoring VERSION and CHANGELOG.md"
+    log_warn "Release aborted before committing — restoring the release files"
 
     # Restore from HEAD, not from the index: commit_and_tag stages both files
     # before committing, so if the commit itself fails they are already staged
@@ -146,7 +146,7 @@ restore_release_files() {
     # visible; a generic "couldn't restore" would send the next person down the
     # wrong trail.
     local f
-    for f in VERSION CHANGELOG.md; do
+    for f in VERSION CHANGELOG.md go.mod go.sum; do
         if git cat-file -e "HEAD:$f" 2>/dev/null; then
             git checkout HEAD -- "$f" || \
                 log_warn "Could not restore $f; revert it by hand before retrying"
@@ -164,6 +164,20 @@ restore_release_files() {
     done
 }
 trap restore_release_files EXIT
+
+# The CLI requires the published lvt/components module. It cannot use a
+# replace line, because `go install github.com/livetemplate/lvt@vX` refuses a
+# go.mod that has one. Each release moves the requirement to the previous
+# release's components tag, the newest one that is published at this point.
+pin_components() {
+    local version=$1
+    log_step "Requiring lvt/components v$version"
+    release_files_written=true
+    GOWORK=off go get "github.com/livetemplate/lvt/components@v$version" || {
+        log_error "Could not require components v$version, aborting release"
+        exit 1
+    }
+}
 
 # Update version files
 update_versions() {
@@ -236,7 +250,7 @@ commit_and_tag() {
     local new_version=$1
 
     log_step "Committing version bump"
-    git add VERSION
+    git add VERSION go.mod go.sum
     [ -f CHANGELOG.md ] && git add CHANGELOG.md
     git commit -m "chore(release): v$new_version
 
@@ -402,6 +416,7 @@ dry_run() {
     echo "========================================"
     echo ""
 
+    log_info "Would require lvt/components v$(get_current_version)"
     log_info "Would update VERSION to: $new_version"
     log_info "Would generate CHANGELOG.md"
     log_info "Would run tests and build"
@@ -577,12 +592,13 @@ main() {
     log_info "Starting release process..."
     echo ""
 
-    # Execute release steps. Tests run FIRST, before anything is written: the
+    # Execute release steps. Tests run before VERSION is written: the
     # only Go code reading the VERSION file is getCurrentVersion(), which no
     # test exercises (and which resolves to "unknown" under `go test` anyway,
     # since it reads a relative path from the package directory). So the bump
     # cannot change the result, and a failure — a flaky test especially — leaves
     # the tree untouched instead of half-bumped.
+    pin_components "$current_version"
     build_and_test
     update_versions "$new_version"
     generate_changelog "$new_version"
