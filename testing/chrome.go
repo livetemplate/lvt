@@ -776,35 +776,21 @@ func WaitForCount(selector string, expectedCount int, timeout time.Duration) chr
 	return WaitFor(condition, timeout)
 }
 
-// WaitForWebSocketReady waits for the first WebSocket update to be applied
-// by polling for the removal of data-lvt-loading attribute (condition-based waiting).
-// This ensures E2E tests run after the WebSocket connection is established and
-// initial state is synchronized.
+// WaitForWebSocketReady waits until the wrapper element exists and the client
+// reports ready, which it does once the first WebSocket update is applied.
+// It polls with JavaScript inside timeout and reports the page's state when
+// it gives up. It does not use chromedp.WaitVisible: that waits on chromedp's
+// own DOM tracking with no timeout, and a page whose tracking stalled after a
+// navigation hung until the test's deadline with no clue why.
 func WaitForWebSocketReady(timeout time.Duration) chromedp.Action {
-	return chromedp.ActionFunc(func(ctx context.Context) error {
-		// Wait for wrapper element to exist
-		err := chromedp.WaitVisible(`[data-lvt-id]`, chromedp.ByQuery).Do(ctx)
-		if err != nil {
-			return fmt.Errorf("wrapper element not found: %w", err)
-		}
-
-		// Give the page more time to initialize in Docker environments
-		// where container networking adds 200-500ms+ latency
-		time.Sleep(150 * time.Millisecond)
-
-		// Use improved WaitFor with slower polling (100ms instead of 10ms)
-		// This reduces CPU thrashing and makes the check more stable
-		return WaitFor(`
-			(() => {
-				const wrapper = document.querySelector('[data-lvt-id]');
-				// Also verify that the client is actually initialized
-				const client = window.liveTemplateClient;
-				const clientInitialized = client !== undefined;
-				const clientReady = typeof client?.isReady === 'function' ? client.isReady() : false;
-				return wrapper && clientInitialized && clientReady;
-			})()
-		`, timeout).Do(ctx)
-	})
+	return WaitFor(`
+		(() => {
+			const wrapper = document.querySelector('[data-lvt-id]');
+			const client = window.liveTemplateClient;
+			const clientReady = typeof client?.isReady === 'function' ? client.isReady() : false;
+			return !!wrapper && clientReady;
+		})()
+	`, timeout)
 }
 
 // ValidateNoTemplateExpressions checks that the specified element does not contain

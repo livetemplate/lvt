@@ -140,8 +140,7 @@ func TestTutorialE2E(t *testing.T) {
 		var liveUrl string
 		err = chromedp.Run(testCtx,
 			chromedp.Navigate(testURL+"/posts"),
-			waitForWebSocketReady(30*time.Second), // Wait for WebSocket init and first update
-			chromedp.WaitVisible(`[data-lvt-id]`, chromedp.ByQuery),
+			waitForWebSocketReady(30*time.Second),          // Wait for WebSocket init and first update
 			validateNoTemplateExpressions("[data-lvt-id]"), // Validate no raw template expressions
 			chromedp.Evaluate(`window.location.pathname`, &pathname),
 			chromedp.Evaluate(`window.liveTemplateClient ? window.liveTemplateClient.options.liveUrl : null`, &liveUrl),
@@ -215,8 +214,7 @@ func TestTutorialE2E(t *testing.T) {
 		err := chromedp.Run(testCtx,
 			// Navigate to /posts and wait for it to load
 			chromedp.Navigate(testURL+"/posts"),
-			waitForWebSocketReady(30*time.Second), // Wait for WebSocket init and first update
-			chromedp.WaitVisible(`[data-lvt-id]`, chromedp.ByQuery),
+			waitForWebSocketReady(30*time.Second),          // Wait for WebSocket init and first update
 			validateNoTemplateExpressions("[data-lvt-id]"), // Validate no raw template expressions
 
 			// Click the "+ Add Posts" button in toolbar to open modal
@@ -334,8 +332,7 @@ func TestTutorialE2E(t *testing.T) {
 		var postExists bool
 		err := chromedp.Run(testCtx,
 			chromedp.Navigate(testURL+"/posts"),
-			waitForWebSocketReady(30*time.Second), // Wait for WebSocket init and first update
-			chromedp.WaitVisible(`[data-lvt-id]`, chromedp.ByQuery),
+			waitForWebSocketReady(30*time.Second),          // Wait for WebSocket init and first update
 			validateNoTemplateExpressions("[data-lvt-id]"), // Validate no raw template expressions
 			chromedp.Evaluate(`
 				(() => {
@@ -472,8 +469,7 @@ func TestTutorialE2E(t *testing.T) {
 		var targetTitle string
 		err := chromedp.Run(testCtx,
 			chromedp.Navigate(testURL+"/posts"),
-			waitForWebSocketReady(30*time.Second), // Wait for WebSocket init and first update
-			chromedp.WaitVisible(`[data-lvt-id]`, chromedp.ByQuery),
+			waitForWebSocketReady(30*time.Second),          // Wait for WebSocket init and first update
 			validateNoTemplateExpressions("[data-lvt-id]"), // Validate no raw template expressions
 			chromedp.Evaluate(findExistingPostJS, &targetTitle),
 		)
@@ -618,7 +614,6 @@ func TestTutorialE2E(t *testing.T) {
 			`, targetDataKey), 30*time.Second),
 
 			waitForWebSocketReady(30*time.Second),
-			chromedp.WaitVisible(`[data-lvt-id]`, chromedp.ByQuery),
 			waitFor(`document.readyState === 'complete'`, 10*time.Second),
 		)
 		if err != nil {
@@ -669,8 +664,7 @@ func TestTutorialE2E(t *testing.T) {
 		err := chromedp.Run(testCtx,
 			// Navigate to /posts
 			chromedp.Navigate(testURL+"/posts"),
-			waitForWebSocketReady(30*time.Second), // Wait for WebSocket init and first update
-			chromedp.WaitVisible(`[data-lvt-id]`, chromedp.ByQuery),
+			waitForWebSocketReady(30*time.Second),          // Wait for WebSocket init and first update
 			validateNoTemplateExpressions("[data-lvt-id]"), // Validate no raw template expressions
 
 			// Open add modal via DOM manipulation (more reliable than click event delegation)
@@ -862,7 +856,6 @@ func ensureTutorialPostExists(ctx context.Context, baseURL string) error {
 	return chromedp.Run(ctx,
 		chromedp.Navigate(baseURL+"/posts"),
 		waitForWebSocketReady(30*time.Second),
-		chromedp.WaitVisible(`[data-lvt-id]`, chromedp.ByQuery),
 		chromedp.WaitVisible(`[command="show-modal"][commandfor="add-modal"]`, chromedp.ByQuery),
 		// Retry modal click until event handlers are attached
 		clickUntilModalOpens(`[command="show-modal"][commandfor="add-modal"]`, `input[name="title"]`, 15*time.Second),
