@@ -226,6 +226,7 @@ Copy only the binary. It makes `pb_data/` beside itself and runs the migrations 
 
 - A page called `tasks.tmpl` gets the create, update and delete actions for the `tasks` collection. A page with another name can show `.Live.tasks` but has no built-in actions.
 - An `app.Save` in your own Go code skips the collection rules. Use `c.As(ctx)` in an action instead.
+- A view collection does not update live. A page shows its rows as they were when the page loaded.
 - A live list holds at most 500 rows, the oldest first. Change it with `Config.MaxRows`.
 - PocketBase's module path is `ganigeorgiev.com/pocketbase/pocketbase`, not a GitHub path.
 

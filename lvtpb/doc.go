@@ -84,6 +84,11 @@
 // its create, update or delete rule reads @request.headers or
 // @request.query; @request.body works.
 //
+// A view collection has no live updates, because PocketBase sends no event
+// when the rows under a view change. A page can show one as .Live.<name>; it
+// holds the rows as they were when the page connected. A view has no table
+// at /<name> and lvt gen page writes no page for it.
+//
 // A live list holds at most Config.MaxRows rows (500 by default), the
 // oldest first. Once a list is full, a new row is saved but does not show
 // on the page, and the server log warns. There is no paging yet.
