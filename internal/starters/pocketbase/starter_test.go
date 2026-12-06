@@ -31,8 +31,14 @@ func TestWrite(t *testing.T) {
 		}
 	}
 	// AGENTS.md names the Go version that go.mod asks for.
-	mod, _ := os.ReadFile(filepath.Join("todos", "go.mod"))
-	guide, _ := os.ReadFile(filepath.Join("todos", "AGENTS.md"))
+	mod, err := os.ReadFile(filepath.Join("todos", "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	guide, err := os.ReadFile(filepath.Join("todos", "AGENTS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if m := regexp.MustCompile(`(?m)^go (\S+)$`).FindSubmatch(mod); m == nil || !strings.Contains(string(guide), "needs Go "+string(m[1])) {
 		t.Errorf("AGENTS.md does not say the app needs the Go version of go.mod:\n%s", mod)
 	}

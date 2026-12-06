@@ -17,7 +17,7 @@ import (
 )
 
 // lvtBinary builds the lvt CLI of this checkout once, for the tests that
-// need it.
+// need it, next to appBinary (set in TestMain).
 var lvtBinary = sync.OnceValues(func() (string, error) {
 	bin := filepath.Join(filepath.Dir(appBinary), "lvt")
 	cmd := exec.Command("go", "build", "-o", bin, ".")
@@ -137,14 +137,18 @@ func TestStarter_AgentsFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile("(?s)```go\n// (pb_migrations/[^\n]+\\.go)\n(.*?)```").FindSubmatch(guide)
-	if m == nil {
-		t.Fatal("AGENTS.md has no ```go block that starts with // pb_migrations/<file>.go")
+	blocks := regexp.MustCompile("(?s)```go\n// (pb_migrations/[^\n]+\\.go)\n(.*?)```").FindAllSubmatch(guide, -1)
+	if len(blocks) != 1 {
+		t.Fatalf("AGENTS.md has %d ```go blocks that start with // pb_migrations/<file>.go, want 1", len(blocks))
 	}
+	m := blocks[0]
 	if err := os.WriteFile(filepath.Join(app, string(m[1])), m[2], 0o644); err != nil {
 		t.Fatal(err)
 	}
-	lvt, _ := lvtBinary()
+	lvt, err := lvtBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
 	gen := exec.Command(lvt, "gen", "page", "tasks")
 	gen.Dir = app
 	gen.Env = append(os.Environ(), "GOTOOLCHAIN=auto")
