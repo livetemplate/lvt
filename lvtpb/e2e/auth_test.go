@@ -64,10 +64,11 @@ func TestAuth_AuthRuleRefusesSignIn(t *testing.T) {
 	}
 }
 
-// TestAuth_MFACollectionRefused: lvtpb cannot ask for a second factor, so
-// it refuses sign-in to a collection with MFA on (R4).
-func TestAuth_MFACollectionRefused(t *testing.T) {
-	s := startServer(t, "PB_MFA=true")
+// TestAuth_MFAWithoutCodesRefused: with MFA on and sign-in codes off, the
+// second step can only be OAuth2, which these pages lack, so they say so
+// and hand out no cookie. (PocketBase needs two methods on for MFA.)
+func TestAuth_MFAWithoutCodesRefused(t *testing.T) {
+	s := startServer(t, "PB_MFA=true", "PB_OAUTH2=true")
 	b := newBrowser(t, startChrome(t))
 	err := chromedp.Run(b.ctx, fillSignIn(s, alice, alicePw),
 		e2etest.WaitForText(`body`, "second sign-in step", 10*time.Second))
@@ -75,8 +76,114 @@ func TestAuth_MFACollectionRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	if html := bodyHTML(t, b.ctx); strings.Contains(html, `data-testid="auth-email"`) {
-		t.Fatalf("signed in to an MFA collection:\n%s", html)
+		t.Fatalf("signed in with one step of two:\n%s", html)
 	}
+}
+
+// otpCode is the code in the last code email to email, from the server log.
+func otpCode(t *testing.T, s *server, email string, after int) string {
+	t.Helper()
+	re := regexp.MustCompile(`(?s)MAIL to=` + regexp.QuoteMeta(email) + ` subject="OTP[^"]*" html=.*?<strong>(\d+)</strong>`)
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		if m := re.FindAllStringSubmatch(s.log.String(), -1); len(m) > after {
+			return m[len(m)-1][1]
+		}
+	}
+	t.Fatalf("no code email to %s:\n%s", email, s.log.String())
+	return ""
+}
+
+// askCode asks for a sign-in code on the sign-in page.
+func askCode(s *server, email string) chromedp.Tasks {
+	return chromedp.Tasks{
+		chromedp.Navigate(chromeURL(s, "/signin")),
+		chromedp.WaitVisible(`button[name="email-code"]`, chromedp.ByQuery),
+		chromedp.SendKeys(`form:has(button[name="email-code"]) input[name="email"]`, email, chromedp.ByQuery),
+		chromedp.Click(`button[name="email-code"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(`input[name="code"]`, chromedp.ByQuery),
+	}
+}
+
+// enterCode submits a code on the code page.
+func enterCode(code string) chromedp.Tasks {
+	return chromedp.Tasks{
+		chromedp.SendKeys(`input[name="code"]`, code, chromedp.ByQuery),
+		chromedp.Click(`button[name="sign-in-code"]`, chromedp.ByQuery),
+	}
+}
+
+// TestAuth_EmailCode: with sign-in codes on, a user signs in with the code
+// from the email. A wrong code is refused, and an email with no account
+// gets the same answer and no email.
+func TestAuth_EmailCode(t *testing.T) {
+	s := startServer(t, "PB_OTP=true", "PB_MAIL_LOG=true")
+	b := newBrowser(t, startChrome(t))
+
+	if err := chromedp.Run(b.ctx, askCode(s, "nobody@example.com"),
+		e2etest.WaitForText(`body`, "If that email has an account", 10*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	if strings.Contains(s.log.String(), "MAIL to=nobody@example.com") {
+		t.Error("an email with no account got a code")
+	}
+
+	if err := chromedp.Run(b.ctx, askCode(s, alice), enterCode("000000"),
+		e2etest.WaitForText(`body`, "That code is wrong or has expired.", 10*time.Second)); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+	}
+	code := otpCode(t, s, alice, 0)
+	if err := chromedp.Run(b.ctx, enterCode(code),
+		e2etest.WaitForText(`[data-testid="auth-email"]`, alice, 10*time.Second)); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+	}
+	if html := bodyHTML(t, b.ctx); strings.Contains(html, code) {
+		t.Errorf("the page shows the code:\n%s", html)
+	}
+}
+
+// TestAuth_MFA: with MFA and codes on, a sign-in needs both the password
+// and an emailed code, in either order.
+func TestAuth_MFA(t *testing.T) {
+	s := startServer(t, "PB_MFA=true", "PB_OTP=true", "PB_MAIL_LOG=true")
+	alloc := startChrome(t)
+
+	t.Run("password first", func(t *testing.T) {
+		b := newBrowser(t, alloc)
+		if err := chromedp.Run(b.ctx, fillSignIn(s, alice, alicePw),
+			e2etest.WaitForText(`body`, "Enter the code we emailed you", 10*time.Second)); err != nil {
+			t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+		}
+		if html := bodyHTML(t, b.ctx); strings.Contains(html, `data-testid="auth-email"`) {
+			t.Fatalf("signed in after one step:\n%s", html)
+		}
+		if err := chromedp.Run(b.ctx, enterCode(otpCode(t, s, alice, 0)),
+			e2etest.WaitForText(`[data-testid="auth-email"]`, alice, 10*time.Second)); err != nil {
+			t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+		}
+	})
+
+	t.Run("code first", func(t *testing.T) {
+		b := newBrowser(t, alloc)
+		before := len(regexp.MustCompile(`MAIL to=`+regexp.QuoteMeta(bob)+` subject="OTP`).FindAllString(s.log.String(), -1))
+		if err := chromedp.Run(b.ctx, askCode(s, bob)); err != nil {
+			t.Fatal(err)
+		}
+		if err := chromedp.Run(b.ctx, enterCode(otpCode(t, s, bob, before)),
+			e2etest.WaitForText(`body`, "Now enter your password", 10*time.Second)); err != nil {
+			t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+		}
+		if html := bodyHTML(t, b.ctx); strings.Contains(html, `data-testid="auth-email"`) {
+			t.Fatalf("signed in after one step:\n%s", html)
+		}
+		if err := chromedp.Run(b.ctx,
+			chromedp.SendKeys(`input[name="email"]`, bob, chromedp.ByQuery),
+			chromedp.SendKeys(`input[name="password"]`, bobPw, chromedp.ByQuery),
+			chromedp.Click(`button[name="sign-in"]`, chromedp.ByQuery),
+			e2etest.WaitForText(`[data-testid="auth-email"]`, bob, 10*time.Second)); err != nil {
+			t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+		}
+	})
 }
 
 func signUp(s *server, email, password string) chromedp.Tasks {

@@ -1,0 +1,12 @@
+{{define "title"}}Enter your code{{end}}
+{{define "page"}}
+<article>
+  <h1>Enter your code</h1>
+  <p>Check your email for a sign-in code. It works for a few minutes.</p>
+  <form method="post" lvt-form:no-intercept>
+    <label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
+    <button name="sign-in-code">Sign in</button>
+  </form>
+  <p><a href="/signin">Start again</a></p>
+</article>
+{{end}}

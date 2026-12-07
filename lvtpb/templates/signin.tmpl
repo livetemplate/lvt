@@ -7,6 +7,12 @@
     <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
     <button name="sign-in">Sign in</button>
   </form>
+  {{if .CodeSignIn}}
+  <form method="post" lvt-form:no-intercept>
+    <label>Email <input type="email" name="email" autocomplete="email" required></label>
+    <button name="email-code" class="secondary">Email me a sign-in code</button>
+  </form>
+  {{end}}
   <p><a href="/signup">Create an account</a> · <a href="/forgot-password">Forgot your password?</a></p>
 </article>
 {{end}}

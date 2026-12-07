@@ -10,6 +10,8 @@
 //	PB_USERS_LIST_RULE the list rule of the users collection
 //	PB_USERS_CREATE_RULE the create rule of the users collection
 //	PB_MFA          "true" turns MFA on for users
+//	PB_OTP          "true" lets users sign in with an emailed code
+//	PB_OAUTH2       "true" turns on OAuth2 with a dummy Google provider
 //	PB_MAIL_LOG     "true" prints each email instead of sending it
 //	PB_AUTH_HOOK    "true" prints each sign-in that OnRecordAuthRequest sees
 //	PB_TEST_ROUTES  "true" adds POST /test/mark-done/{id}, which saves a task
@@ -98,9 +100,11 @@ func seed(app core.App) error {
 	if rule, ok := os.LookupEnv("PB_USERS_CREATE_RULE"); ok {
 		users.CreateRule = types.Pointer(rule)
 	}
-	if os.Getenv("PB_MFA") == "true" {
-		users.MFA.Enabled = true
-		users.OTP.Enabled = true
+	users.MFA.Enabled = os.Getenv("PB_MFA") == "true"
+	users.OTP.Enabled = os.Getenv("PB_OTP") == "true"
+	if os.Getenv("PB_OAUTH2") == "true" {
+		users.OAuth2.Enabled = true
+		users.OAuth2.Providers = []core.OAuth2ProviderConfig{{Name: "google", ClientId: "test-client", ClientSecret: "test-secret"}}
 	}
 	if err := app.Save(users); err != nil {
 		return err

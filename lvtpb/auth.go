@@ -112,6 +112,9 @@ type authController struct{ s *server }
 
 func (c *authController) Mount(st State, ctx *livetemplate.Context) (State, error) {
 	st.Auth = c.s.authRow(c.s.authRecord(ctx.UserID()))
+	if col, err := c.s.authCollection(); err == nil {
+		st.CodeSignIn = col.OTP.Enabled
+	}
 	return st, joinUserTopic(ctx)
 }
 
@@ -132,26 +135,112 @@ func collectionRefusal(col *core.Collection) string {
 // SignIn signs in through PocketBase's auth-with-password route, as the
 // visitor, so its rate limits, MFA, auth rule, alerts and request hooks
 // apply. PocketBase answers a wrong password and an unknown email alike,
-// with the same timing.
+// with the same timing. When the code step of MFA came first, the sign-in
+// cookie holds its mfaId, and the password finishes the sign-in.
 func (c *authController) SignIn(st State, ctx *livetemplate.Context) (State, error) {
 	col, err := c.s.authCollection()
 	if err != nil {
 		return st, err
 	}
-	ans, err := c.s.authRoute(ctx.Request(), "auth-with-password", nil, map[string]any{
-		"identity": strings.TrimSpace(ctx.GetString("email")),
-		"password": ctx.GetString("password"),
-	})
+	email := strings.TrimSpace(ctx.GetString("email"))
+	body := map[string]any{"identity": email, "password": ctx.GetString("password")}
+	if mfa := c.s.signInStep(ctx).Get("mfa"); mfa != "" {
+		body["mfaId"] = mfa
+	}
+	ans, err := c.s.authRoute(ctx.Request(), "auth-with-password", nil, body)
 	if err != nil {
 		return st, err
 	}
-	return st, c.signedIn(ctx, col, ans, errSignIn)
+	return st, c.signedIn(ctx, col, ans, errSignIn, func(mfaID string) error {
+		return c.sendCode(ctx, col, email, mfaID)
+	})
+}
+
+// EmailCode emails a sign-in code through PocketBase's request-otp route.
+// PocketBase answers alike for an email with no account, and sends that
+// one nothing.
+func (c *authController) EmailCode(st State, ctx *livetemplate.Context) (State, error) {
+	col, err := c.s.authCollection()
+	if err != nil {
+		return st, err
+	}
+	return st, c.sendCode(ctx, col, strings.TrimSpace(ctx.GetString("email")), "")
+}
+
+// sendCode asks PocketBase to email a code, keeps its otpId (and the mfaId
+// of a password that came first) in the sign-in cookie, and opens the code
+// page.
+func (c *authController) sendCode(ctx *livetemplate.Context, col *core.Collection, email, mfaID string) error {
+	if !col.OTP.Enabled {
+		if mfaID != "" {
+			ctx.SetFlash("error", "This app needs a second sign-in step, which these pages cannot do: it needs sign-in codes turned on.")
+		} else {
+			ctx.SetFlash("error", "Signing in with a code is turned off.")
+		}
+		return nil
+	}
+	ans, err := c.s.authRoute(ctx.Request(), "request-otp", nil, map[string]any{"email": email})
+	if err != nil {
+		return err
+	}
+	switch {
+	case ans.Status == http.StatusTooManyRequests:
+		ctx.SetFlash("error", errTooMany)
+		return nil
+	case ans.Status != http.StatusOK || ans.str("otpId") == "":
+		if err := ans.fieldErrors(); err != nil {
+			return err
+		}
+		return fmt.Errorf("lvtpb: request-otp answered %d", ans.Status)
+	}
+	step := url.Values{"otp": {ans.str("otpId")}}
+	if mfaID != "" {
+		step.Set("mfa", mfaID)
+		ctx.SetFlash("success", "Enter the code we emailed you to finish signing in.")
+	} else {
+		ctx.SetFlash("success", "If that email has an account, a sign-in code is on its way.")
+	}
+	if err := ctx.SetCookie(c.s.signInStepCookie(step, signInStepAge)); err != nil {
+		return err
+	}
+	return ctx.Redirect("/signin/code", http.StatusSeeOther)
+}
+
+// SignInCode signs in with the emailed code, through PocketBase's
+// auth-with-otp route. When the code is the first of two MFA steps, it
+// keeps the mfaId and asks for the password.
+func (c *authController) SignInCode(st State, ctx *livetemplate.Context) (State, error) {
+	col, err := c.s.authCollection()
+	if err != nil {
+		return st, err
+	}
+	step := c.s.signInStep(ctx)
+	if step.Get("otp") == "" {
+		ctx.SetFlash("error", "The code has expired. Ask for a new one.")
+		return st, ctx.Redirect("/signin", http.StatusSeeOther)
+	}
+	body := map[string]any{"otpId": step.Get("otp"), "password": strings.TrimSpace(ctx.GetString("code"))}
+	if mfa := step.Get("mfa"); mfa != "" {
+		body["mfaId"] = mfa
+	}
+	ans, err := c.s.authRoute(ctx.Request(), "auth-with-otp", nil, body)
+	if err != nil {
+		return st, err
+	}
+	return st, c.signedIn(ctx, col, ans, "That code is wrong or has expired.", func(mfaID string) error {
+		if err := ctx.SetCookie(c.s.signInStepCookie(url.Values{"mfa": {mfaID}}, signInStepAge)); err != nil {
+			return err
+		}
+		ctx.SetFlash("success", "Now enter your password to finish signing in.")
+		return ctx.Redirect("/signin", http.StatusSeeOther)
+	})
 }
 
 // signedIn finishes a sign-in step from PocketBase's answer: the cookie and
 // a redirect on success, a message on the page for a refusal. wrong is the
-// message for wrong details.
-func (c *authController) signedIn(ctx *livetemplate.Context, col *core.Collection, ans routeAnswer, wrong string) error {
+// message for wrong details. secondStep runs when MFA asks for another
+// method, with PocketBase's mfaId.
+func (c *authController) signedIn(ctx *livetemplate.Context, col *core.Collection, ans routeAnswer, wrong string, secondStep func(mfaID string) error) error {
 	switch ans.Status {
 	case http.StatusOK:
 		token := ans.str("token")
@@ -161,11 +250,13 @@ func (c *authController) signedIn(ctx *livetemplate.Context, col *core.Collectio
 		if err := ctx.SetCookie(c.s.authCookie(token, 0)); err != nil {
 			return err
 		}
+		if err := ctx.SetCookie(c.s.signInStepCookie(nil, -1)); err != nil {
+			return err
+		}
 		return ctx.Redirect("/", http.StatusSeeOther)
 	case http.StatusUnauthorized:
-		if ans.str("mfaId") != "" {
-			ctx.SetFlash("error", "This app needs a second sign-in step, which these pages cannot do yet.")
-			return nil
+		if id := ans.str("mfaId"); id != "" {
+			return secondStep(id)
 		}
 	case http.StatusBadRequest:
 		ctx.SetFlash("error", wrong)
@@ -178,6 +269,32 @@ func (c *authController) signedIn(ctx *livetemplate.Context, col *core.Collectio
 		return nil
 	}
 	return fmt.Errorf("lvtpb: sign-in answered %d", ans.Status)
+}
+
+// signInStepCookie holds the ids of a sign-in that is between steps: the
+// otpId of an emailed code and the mfaId of a finished first step. The ids
+// are useless without the code or the password. It lives for 10 minutes
+// on the sign-in pages only, or is deleted when maxAge is negative.
+func (s *server) signInStepCookie(step url.Values, maxAge int) *http.Cookie {
+	return &http.Cookie{
+		Name: signInStepCookieName, Value: step.Encode(), Path: "/signin", MaxAge: maxAge,
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secureCookies(),
+	}
+}
+
+const (
+	signInStepCookieName = "lvtpb_signin"
+	signInStepAge        = 10 * 60
+)
+
+// signInStep reads the sign-in cookie, or returns empty values.
+func (s *server) signInStep(ctx *livetemplate.Context) url.Values {
+	cookie, err := ctx.GetCookie(signInStepCookieName)
+	if err != nil {
+		return url.Values{}
+	}
+	step, _ := url.ParseQuery(cookie.Value)
+	return step
 }
 
 // SignUp creates the account through PocketBase's own create route, so
@@ -228,5 +345,7 @@ func (c *authController) SignUp(st State, ctx *livetemplate.Context) (State, err
 		ctx.SetFlash("success", "Your account is ready. "+collectionRefusal(col))
 		return st, nil
 	}
-	return st, c.signedIn(ctx, col, ans, "Your account is ready. Sign in with it.")
+	return st, c.signedIn(ctx, col, ans, "Your account is ready. Sign in with it.", func(mfaID string) error {
+		return c.sendCode(ctx, col, email, mfaID)
+	})
 }

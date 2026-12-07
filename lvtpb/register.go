@@ -25,7 +25,7 @@ type Config struct {
 	// Pages holds the app's page templates. A file "tasks.tmpl" serves /tasks.
 	// A page that has the name of a collection lists it as .Live.<name>. A
 	// file with the name of a default template (index.tmpl, layout.tmpl,
-	// signin.tmpl, signup.tmpl, collection.tmpl, forgot-password.tmpl,
+	// signin.tmpl, signin-code.tmpl, signup.tmpl, collection.tmpl, forgot-password.tmpl,
 	// reset-password.tmpl) replaces the default; index.tmpl serves /.
 	Pages fs.FS
 
@@ -84,6 +84,7 @@ var builtinPages = []struct {
 }{
 	{"index", "/{$}", false},
 	{"signin", "/signin", true},
+	{"signin-code", "/signin/code", true},
 	{"signup", "/signup", true},
 	{"forgot-password", "/forgot-password", true},
 	{"reset-password", "/reset-password", true},
