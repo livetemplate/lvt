@@ -1,0 +1,12 @@
+{{define "title"}}Confirm your new email{{end}}
+{{define "page"}}
+<article>
+  <h1>Confirm your new email</h1>
+  <p>Enter your password to change your account's email to the address this link was sent to.</p>
+  <form method="post" lvt-form:no-intercept>
+    <label>Password <input type="password" name="password" autocomplete="current-password" required {{.lvt.AriaInvalid "password"}}></label>
+    {{.lvt.ErrorTag "password"}}
+    <button name="confirm-email-change">Change my email</button>
+  </form>
+</article>
+{{end}}

@@ -15,7 +15,7 @@
       <ul><li><a href="/"><strong>{{template "title" .}}</strong></a></li></ul>
       <ul>
         {{with .Auth}}
-        <li><span data-testid="auth-email">{{.email}}</span></li>
+        <li><a href="/account" data-testid="auth-email">{{.email}}</a></li>
         <li><form method="post" action="/signout" lvt-form:no-intercept style="margin:0"><button class="secondary outline">Sign out</button></form></li>
         {{else}}
         <li><a href="/signin">Sign in</a></li>

@@ -1,8 +1,13 @@
 // Package lvtpb serves live LiveTemplate pages from a PocketBase app.
 //
 // Register serves every pages/*.tmpl at /<name>, a live table for each
-// collection at /<collection>, and the sign-in, sign-up, sign-out and
-// password reset pages. A page shows what PocketBase's REST API would show
+// collection at /<collection>, and the account pages: sign-in (with a
+// password, or with a code sent by email when the collection allows it,
+// and both when MFA is on), sign-up, sign-out, password reset, and
+// /account, where a user verifies their email or changes it. The links in
+// PocketBase's reset, verification and email change emails open these
+// pages, and opening a link changes nothing until the user presses its
+// button. A page shows what PocketBase's REST API would show
 // the signed-in user: the collection's list rule applies on the first read
 // and on every change.
 //
@@ -69,8 +74,9 @@
 // ends every token of that account and closes its open pages.
 //
 // A page reads the signed-in user once, when it connects. A change to that
-// user that affects a list rule, such as a new role, shows after the page
-// reconnects or reloads.
+// user, such as a new role or a verified email, shows after the page
+// reconnects or reloads. A new email or password signs the user's pages
+// out.
 //
 // The sign-up page shows PocketBase's own validation errors, so it tells
 // whether an email already has an account, as PocketBase's REST API does.
