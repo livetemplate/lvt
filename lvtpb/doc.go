@@ -52,14 +52,17 @@
 // Config.SecureCookies. The auth and reset cookies get the Secure flag only
 // then, also behind a proxy that ends TLS.
 //
-// PocketBase's rate limiter covers these pages only when its rules name
-// their paths, for example "POST /signin", "POST /signup" and
-// "POST /forgot-password". Every form posts to its own page's path.
+// The account pages sign in, sign up and reset a password through
+// PocketBase's own routes, as the visitor: with the visitor's address and
+// headers. So a rate-limit rule on those routes, such as
+// "*:authWithPassword", counts each visitor apart, and PocketBase's auth
+// request hooks (OnRecordAuthRequest) and login alerts run for page
+// sign-ins. A rule can also name a page's own path, such as "POST /signin".
 //
-// Page writes reach PocketBase's record routes as a request with no client
-// IP or headers. A collection rate-limit rule such as "tasks:create" then
-// counts all page users as one client, and request hooks see an empty
-// request.
+// A page write that arrives as an HTTP post carries the visitor's address
+// and headers too. Over the WebSocket it carries none, so a collection
+// rate-limit rule such as "tasks:create" counts all those writes as one
+// client, and request hooks see an empty request.
 //
 // Signing out deletes the cookie. A PocketBase token stays valid until it
 // expires, so a copied cookie keeps working until then. A password change
@@ -68,11 +71,6 @@
 // A page reads the signed-in user once, when it connects. A change to that
 // user that affects a list rule, such as a new role, shows after the page
 // reconnects or reloads.
-//
-// The sign-in page signs in with an email and a password only, whatever
-// identity fields the collection allows. It does not fire PocketBase's
-// auth request hooks (OnRecordAuthRequest), so an app that audits sign-ins
-// there does not see these.
 //
 // The sign-up page shows PocketBase's own validation errors, so it tells
 // whether an email already has an account, as PocketBase's REST API does.

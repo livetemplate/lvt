@@ -11,6 +11,7 @@
 //	PB_USERS_CREATE_RULE the create rule of the users collection
 //	PB_MFA          "true" turns MFA on for users
 //	PB_MAIL_LOG     "true" prints each email instead of sending it
+//	PB_AUTH_HOOK    "true" prints each sign-in that OnRecordAuthRequest sees
 //	PB_TEST_ROUTES  "true" adds POST /test/mark-done/{id}, which saves a task
 //	                with app.Save as a cron job would
 package main
@@ -62,6 +63,12 @@ func main() {
 		}
 		return se.Next()
 	})
+	if os.Getenv("PB_AUTH_HOOK") == "true" {
+		app.OnRecordAuthRequest().BindFunc(func(e *core.RecordAuthRequestEvent) error {
+			fmt.Printf("AUTH_HOOK email=%s method=%s ip=%s\n", e.Record.Email(), e.AuthMethod, e.RealIP())
+			return e.Next()
+		})
+	}
 	if os.Getenv("PB_MAIL_LOG") == "true" {
 		app.OnMailerSend().BindFunc(func(e *core.MailerEvent) error {
 			fmt.Printf("MAIL to=%s subject=%q html=%s\n", e.Message.To[0].Address, e.Message.Subject, e.Message.HTML)

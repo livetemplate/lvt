@@ -3,6 +3,7 @@ package lvtpb
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -57,16 +58,6 @@ func (s *server) authCookie(token string, maxAge int) *http.Cookie {
 		Name: s.cfg.CookieName, Value: token, Path: "/", MaxAge: maxAge,
 		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secureCookies(),
 	}
-}
-
-// decoyRecord is an account of col with a random password that nobody
-// knows, hashed once as PocketBase hashes real ones.
-func (s *server) decoyRecord(col *core.Collection) *core.Record {
-	s.decoyOnce.Do(func() {
-		s.decoy = core.NewRecord(col)
-		s.decoy.SetRandomPassword()
-	})
-	return s.decoy
 }
 
 // signOut deletes the cookie and goes to the sign-in page. It is a plain
@@ -124,52 +115,75 @@ func (c *authController) Mount(st State, ctx *livetemplate.Context) (State, erro
 	return st, joinUserTopic(ctx)
 }
 
-// signInRefusal returns why rec cannot sign in, or "" when it can. Every
-// path that hands out a token checks it: the collection must allow
-// password sign-in, have MFA off (these pages cannot ask for a second
-// factor yet), and its auth rule must pass for rec.
-func (s *server) signInRefusal(col *core.Collection, rec *core.Record) string {
-	switch {
-	case col.MFA.Enabled:
-		return "This app needs a second sign-in step, which these pages cannot do yet."
-	case !col.PasswordAuth.Enabled:
+// errTooMany is the message for a sign-in step that PocketBase's rate
+// limit refused.
+const errTooMany = "Too many attempts. Wait a minute, then try again."
+
+// collectionRefusal is the message for a sign-in step that PocketBase refused with
+// 403. It is chosen from the collection's settings, not from PocketBase's
+// message: password sign-in is off, or the auth rule refused the account.
+func collectionRefusal(col *core.Collection) string {
+	if !col.PasswordAuth.Enabled {
 		return "Signing in with a password is turned off."
 	}
-	if ok, _ := s.app.CanAccessRecord(rec, &core.RequestInfo{Method: http.MethodPost}, col.AuthRule); !ok {
-		return "This account cannot sign in."
-	}
-	return ""
+	return "This account cannot sign in."
 }
 
-// SignIn checks the email and password, then signInRefusal.
+// SignIn signs in through PocketBase's auth-with-password route, as the
+// visitor, so its rate limits, MFA, auth rule, alerts and request hooks
+// apply. PocketBase answers a wrong password and an unknown email alike,
+// with the same timing.
 func (c *authController) SignIn(st State, ctx *livetemplate.Context) (State, error) {
 	col, err := c.s.authCollection()
 	if err != nil {
 		return st, err
 	}
-	email := strings.TrimSpace(ctx.GetString("email"))
-	rec, err := c.s.app.FindAuthRecordByEmail(col, email)
+	ans, err := c.s.authRoute(ctx.Request(), "auth-with-password", nil, map[string]any{
+		"identity": strings.TrimSpace(ctx.GetString("email")),
+		"password": ctx.GetString("password"),
+	})
 	if err != nil {
-		// Compare against a throwaway hash, so an unknown email takes as
-		// long as a wrong password and the timing does not tell them apart.
-		rec = c.s.decoyRecord(col)
+		return st, err
 	}
-	passwordOK := rec.ValidatePassword(ctx.GetString("password")) // always runs, see above
-	if err != nil || !passwordOK {
-		ctx.SetFlash("error", errSignIn)
-		return st, nil
+	return st, c.signedIn(ctx, col, ans, errSignIn)
+}
+
+// signedIn finishes a sign-in step from PocketBase's answer: the cookie and
+// a redirect on success, a message on the page for a refusal. wrong is the
+// message for wrong details.
+func (c *authController) signedIn(ctx *livetemplate.Context, col *core.Collection, ans routeAnswer, wrong string) error {
+	switch ans.Status {
+	case http.StatusOK:
+		token := ans.str("token")
+		if token == "" {
+			return errors.New("lvtpb: the sign-in answer has no token")
+		}
+		if err := ctx.SetCookie(c.s.authCookie(token, 0)); err != nil {
+			return err
+		}
+		return ctx.Redirect("/", http.StatusSeeOther)
+	case http.StatusUnauthorized:
+		if ans.str("mfaId") != "" {
+			ctx.SetFlash("error", "This app needs a second sign-in step, which these pages cannot do yet.")
+			return nil
+		}
+	case http.StatusBadRequest:
+		ctx.SetFlash("error", wrong)
+		return nil
+	case http.StatusForbidden:
+		ctx.SetFlash("error", collectionRefusal(col))
+		return nil
+	case http.StatusTooManyRequests:
+		ctx.SetFlash("error", errTooMany)
+		return nil
 	}
-	if why := c.s.signInRefusal(col, rec); why != "" {
-		ctx.SetFlash("error", why)
-		return st, nil
-	}
-	return st, c.signInAs(ctx, rec)
+	return fmt.Errorf("lvtpb: sign-in answered %d", ans.Status)
 }
 
 // SignUp creates the account through PocketBase's own create route, so
 // the create rule, field validation and request hooks of the auth
-// collection apply as for the REST API. It then signs in when
-// signInRefusal allows it. A taken email shows PocketBase's own "must be
+// collection apply as for the REST API, then signs in through the
+// auth-with-password route. A taken email shows PocketBase's own "must be
 // unique" error, as its REST API does; sign-in and reset do not tell which
 // emails have accounts.
 func (c *authController) SignUp(st State, ctx *livetemplate.Context) (State, error) {
@@ -181,8 +195,9 @@ func (c *authController) SignUp(st State, ctx *livetemplate.Context) (State, err
 	if err != nil {
 		return st, err
 	}
-	row, err := c.s.writeRecord(nil, http.MethodPost, col.Name, "", map[string]any{
-		"email":           strings.TrimSpace(ctx.GetString("email")),
+	email := strings.TrimSpace(ctx.GetString("email"))
+	_, err = c.s.writeRecord(ctx.Request(), nil, http.MethodPost, col.Name, "", map[string]any{
+		"email":           email,
 		"password":        password,
 		"passwordConfirm": password,
 	})
@@ -202,28 +217,16 @@ func (c *authController) SignUp(st State, ctx *livetemplate.Context) (State, err
 	if err != nil {
 		return st, err
 	}
-	id, _ := row["id"].(string)
-	if id == "" {
-		return st, errors.New("The account was created, but signing in failed. Try signing in.")
-	}
-	rec, err := c.s.app.FindRecordById(col, id)
+	ans, err := c.s.authRoute(ctx.Request(), "auth-with-password", nil, map[string]any{
+		"identity": email,
+		"password": password,
+	})
 	if err != nil {
 		return st, err
 	}
-	if why := c.s.signInRefusal(col, rec); why != "" {
-		ctx.SetFlash("success", "Your account is ready. "+why)
+	if ans.Status == http.StatusForbidden {
+		ctx.SetFlash("success", "Your account is ready. "+collectionRefusal(col))
 		return st, nil
 	}
-	return st, c.signInAs(ctx, rec)
-}
-
-func (c *authController) signInAs(ctx *livetemplate.Context, rec *core.Record) error {
-	token, err := rec.NewAuthToken()
-	if err != nil {
-		return err
-	}
-	if err := ctx.SetCookie(c.s.authCookie(token, 0)); err != nil {
-		return err
-	}
-	return ctx.Redirect("/", http.StatusSeeOther)
+	return st, c.signedIn(ctx, col, ans, "Your account is ready. Sign in with it.")
 }

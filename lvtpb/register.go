@@ -141,8 +141,6 @@ type server struct {
 	mu       sync.Mutex
 	handlers map[string]livetemplate.LiveHandler
 
-	decoyOnce sync.Once
-	decoy     *core.Record
 
 	// srv serves the app; page writes go through its handler.
 	srv *http.Server

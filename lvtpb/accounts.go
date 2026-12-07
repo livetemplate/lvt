@@ -1,16 +1,12 @@
 package lvtpb
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
-	"ganigeorgiev.com/pocketbase/pocketbase/mails"
-	"ganigeorgiev.com/pocketbase/pocketbase/tools/routine"
-	"ganigeorgiev.com/pocketbase/pocketbase/tools/security"
 	"github.com/livetemplate/livetemplate"
-	"github.com/spf13/cast"
 )
 
 const resetCookie = "lvtpb_reset"
@@ -54,53 +50,32 @@ func (s *server) resetTokenCookie(token string, maxAge int) *http.Cookie {
 	}
 }
 
-// resetResendKey is PocketBase's own throttle key for reset emails, so
-// this page and the REST API share one limit of one email per 2 minutes.
-func resetResendKey(rec *core.Record) string {
-	return "@limitPasswordResetEmail_" + rec.Collection().Id + rec.Id
-}
-
-// RequestReset emails a reset link in the background, at most once per 2
-// minutes for each account. It shows the same message whether or not the
-// email has an account, and the email goes out after the reply, so the
-// reply time barely differs.
+// RequestReset asks PocketBase's request-password-reset route to email a
+// reset link. PocketBase sends it in the background and at most once per 2
+// minutes for each account. The page shows the same message whether or not
+// the email has an account.
 func (c *authController) RequestReset(st State, ctx *livetemplate.Context) (State, error) {
-	ctx.SetFlash("success", "If that email has an account, a link to reset the password is on its way.")
-	col, err := c.s.authCollection()
-	if err != nil || !col.PasswordAuth.Enabled {
+	ans, err := c.s.authRoute(ctx.Request(), "request-password-reset", nil, map[string]any{
+		"email": strings.TrimSpace(ctx.GetString("email")),
+	})
+	if err != nil {
 		return st, err
 	}
-	rec, err := c.s.app.FindAuthRecordByEmail(col, strings.TrimSpace(ctx.GetString("email")))
-	if err != nil {
+	if ans.Status == http.StatusTooManyRequests {
+		ctx.SetFlash("error", errTooMany)
 		return st, nil
 	}
-	app, key := c.s.app, resetResendKey(rec)
-	first := false // GetOrSet runs the func under the store's write lock, at most once per key
-	app.Store().GetOrSet(key, func() any { first = true; return struct{}{} })
-	if !first {
-		return st, nil
+	if err := ans.fieldErrors(); err != nil {
+		return st, err
 	}
-	time.AfterFunc(2*time.Minute, func() { app.Store().Remove(key) })
-	routine.FireAndForget(func() {
-		if err := mails.SendRecordPasswordReset(app, rec); err != nil {
-			app.Logger().Error("lvtpb: send reset email", "error", err)
-		}
-	})
+	ctx.SetFlash("success", "If that email has an account, a link to reset the password is on its way.")
 	return st, nil
 }
 
-// resetProvesEmail reports whether a reset token was sent to the record's
-// current email, which proves the address. PocketBase's own confirm-reset
-// makes the same check before it marks the account verified: after an
-// email change, the old link no longer proves the new address.
-func resetProvesEmail(rec *core.Record, token string) bool {
-	claims, err := security.ParseUnverifiedJWT(token)
-	return err == nil && rec.Email() == cast.ToString(claims[core.TokenClaimEmail])
-}
-
-// ResetPassword sets the new password, then asks the user to sign in with
-// it. It never signs in by itself: the reset link could be for an account
-// that someone else owns, sent to trick this browser into using it. The new
+// ResetPassword sets the new password through PocketBase's
+// confirm-password-reset route, then asks the user to sign in with it. It
+// never signs in by itself: the reset link could be for an account that
+// someone else owns, sent to trick this browser into using it. The new
 // password changes the tokenKey, so the account's open pages sign out.
 func (c *authController) ResetPassword(st State, ctx *livetemplate.Context) (State, error) {
 	cookie, err := ctx.GetCookie(resetCookie)
@@ -108,24 +83,39 @@ func (c *authController) ResetPassword(st State, ctx *livetemplate.Context) (Sta
 		ctx.SetFlash("error", "Open the link in the email again.")
 		return st, nil
 	}
-	rec, err := c.s.app.FindAuthRecordByToken(cookie.Value, core.TokenTypePasswordReset)
-	if err != nil || rec.Collection().Name != c.s.cfg.AuthCollection {
-		ctx.SetFlash("error", "The link has expired. Ask for a new one.")
-		return st, nil
-	}
 	password, err := confirmedPassword(ctx)
 	if err != nil {
 		return st, err
 	}
-	rec.SetPassword(password)
-	if !rec.Verified() && resetProvesEmail(rec, cookie.Value) {
-		rec.SetVerified(true)
-	}
-	if err := c.s.app.Save(rec); err != nil {
+	ans, err := c.s.authRoute(ctx.Request(), "confirm-password-reset", nil, map[string]any{
+		"token":           cookie.Value,
+		"password":        password,
+		"passwordConfirm": password,
+	})
+	if err != nil {
 		return st, err
 	}
-	c.s.app.Store().Remove(resetResendKey(rec))
-	_ = ctx.SetCookie(c.s.resetTokenCookie("", -1))
-	ctx.SetFlash("success", "Your password is saved. Sign in with it.")
-	return st, nil
+	switch {
+	case ans.Status == http.StatusNoContent:
+		_ = ctx.SetCookie(c.s.resetTokenCookie("", -1))
+		ctx.SetFlash("success", "Your password is saved. Sign in with it.")
+		return st, ctx.Redirect("/signin", http.StatusSeeOther)
+	case ans.Status == http.StatusTooManyRequests:
+		ctx.SetFlash("error", errTooMany)
+		return st, nil
+	case badField(ans, "token"):
+		ctx.SetFlash("error", "The link has expired. Ask for a new one.")
+		return st, nil
+	}
+	if err := ans.fieldErrors(); err != nil {
+		return st, err
+	}
+	return st, fmt.Errorf("lvtpb: password reset answered %d", ans.Status)
+}
+
+// badField reports whether a 400 answer has an error for field.
+func badField(ans routeAnswer, field string) bool {
+	data, _ := ans.Body["data"].(map[string]any)
+	_, bad := data[field]
+	return ans.Status == http.StatusBadRequest && bad
 }

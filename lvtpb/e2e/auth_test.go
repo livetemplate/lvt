@@ -2,12 +2,16 @@ package e2e_test
 
 import (
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/chromedp"
 	e2etest "github.com/livetemplate/lvt/testing"
 )
@@ -179,5 +183,100 @@ func TestAuth_RateLimitCoversSignIn(t *testing.T) {
 	}
 	if codes[len(codes)-1] != http.StatusTooManyRequests {
 		t.Errorf("sign-in statuses = %v, want the last to be 429", codes)
+	}
+}
+
+// TestAuth_RequestHooksFire: a page sign-in goes through PocketBase's own
+// route, so the app's OnRecordAuthRequest hook runs and sees the visitor's
+// address, not 127.0.0.1.
+func TestAuth_RequestHooksFire(t *testing.T) {
+	s := startServer(t, "PB_AUTH_HOOK=true")
+	b := newBrowser(t, startChrome(t))
+	if err := signIn(b.ctx, s, alice, alicePw); err != nil {
+		t.Fatal(err)
+	}
+	log := s.log.String()
+	line := regexp.MustCompile(`AUTH_HOOK email=` + regexp.QuoteMeta(alice) + ` method=password ip=(\S+)`).FindStringSubmatch(log)
+	if line == nil {
+		t.Fatalf("the auth hook did not run for the page sign-in:\n%s", log)
+	}
+	if line[1] == "127.0.0.1" {
+		t.Errorf("the hook saw 127.0.0.1, not the visitor's address")
+	}
+}
+
+// TestAuth_RateLimitPerClient: PocketBase's rate limit on its password
+// route counts each visitor apart, so one visitor's wrong passwords do not
+// lock another visitor out.
+func TestAuth_RateLimitPerClient(t *testing.T) {
+	s := startServer(t)
+	adminTok, _ := s.signInAPI(t, "_superusers", admin, adminPw)
+	s.api(t, http.MethodPatch, "/api/settings", adminTok, map[string]any{
+		"trustedProxy": map[string]any{"headers": []string{"X-Forwarded-For"}},
+		"rateLimits": map[string]any{"enabled": true, "rules": []map[string]any{
+			{"label": "*:authWithPassword", "maxRequests": 3, "duration": 60},
+		}},
+	})
+	// signInFrom posts the sign-in form as the visitor at ip and returns the
+	// page that the post redirects to.
+	signInFrom := func(ip, password string) string {
+		t.Helper()
+		jar, _ := cookiejar.New(nil)
+		client := &http.Client{Jar: jar, Transport: forwardedFor(ip)}
+		resp, err := client.PostForm(s.url("/signin"), url.Values{"email": {alice}, "password": {password}, "sign-in": {""}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return string(body)
+	}
+	for range 4 {
+		signInFrom("203.0.113.1", "wrong")
+	}
+	if page := signInFrom("203.0.113.1", "wrong"); !strings.Contains(page, "Too many attempts") {
+		t.Errorf("the guessing visitor is not rate limited:\n%s", page)
+	}
+	if page := signInFrom("203.0.113.2", "wrong"); !strings.Contains(page, "Wrong email or password.") {
+		t.Errorf("another visitor is limited too:\n%s", page)
+	}
+	if page := signInFrom("203.0.113.2", alicePw); !strings.Contains(page, `data-testid="auth-email"`) {
+		t.Errorf("another visitor cannot sign in:\n%s", page)
+	}
+}
+
+// forwardedFor is a transport that sends every request as if a trusted
+// proxy forwarded it from ip.
+type forwardedFor string
+
+func (ip forwardedFor) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("X-Forwarded-For", string(ip))
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// TestAuth_JavaScriptOff: sign-up, sign-out, sign-in and a reset request
+// work with scripts disabled.
+func TestAuth_JavaScriptOff(t *testing.T) {
+	s := startServer(t)
+	b := newBrowser(t, startChrome(t))
+	const gus, gusPw = "gus@example.com", "gus-password-1"
+	if err := chromedp.Run(b.ctx,
+		emulation.SetScriptExecutionDisabled(true),
+		signUp(s, gus, gusPw),
+		e2etest.WaitForText(`[data-testid="auth-email"]`, gus, 10*time.Second),
+		chromedp.Click(`form[action="/signout"] button`, chromedp.ByQuery),
+		chromedp.WaitVisible(`button[name="sign-in"]`, chromedp.ByQuery),
+		fillSignIn(s, gus, "wrong-password"),
+		e2etest.WaitForText(`body`, "Wrong email or password.", 10*time.Second),
+		fillSignIn(s, gus, gusPw),
+		e2etest.WaitForText(`[data-testid="auth-email"]`, gus, 10*time.Second),
+		chromedp.Navigate(chromeURL(s, "/forgot-password")),
+		chromedp.WaitVisible(`input[name="email"]`, chromedp.ByQuery),
+		chromedp.SendKeys(`input[name="email"]`, gus, chromedp.ByQuery),
+		chromedp.Click(`button[name="request-reset"]`, chromedp.ByQuery),
+		e2etest.WaitForText(`body`, "a link to reset the password is on its way", 10*time.Second),
+	); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
 	}
 }
