@@ -74,19 +74,12 @@ func (s *server) openLink(l emailLink, page func(*core.RequestEvent) error) func
 // linkCookie holds the token of l for its page only, or deletes it when
 // maxAge is negative.
 func (s *server) linkCookie(l emailLink, token string, maxAge int) *http.Cookie {
-	return &http.Cookie{
-		Name: l.cookie, Value: token, Path: "/" + l.page, MaxAge: maxAge,
-		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secureCookies(),
-	}
+	return s.cookie(l.cookie, token, "/"+l.page, maxAge)
 }
 
 // linkToken returns the token of l that openLink kept, or "".
 func linkToken(ctx *livetemplate.Context, l emailLink) string {
-	cookie, err := ctx.GetCookie(l.cookie)
-	if err != nil {
-		return ""
-	}
-	return cookie.Value
+	return cookieValue(ctx, l.cookie)
 }
 
 // RequestReset asks PocketBase's request-password-reset route to email a
@@ -100,8 +93,7 @@ func (c *authController) RequestReset(st State, ctx *livetemplate.Context) (Stat
 	if err != nil {
 		return st, err
 	}
-	if ans.Status == http.StatusTooManyRequests {
-		ctx.SetFlash("error", errTooMany)
+	if limited(ctx, ans) {
 		return st, nil
 	}
 	if err := ans.fieldErrors(); err != nil {
@@ -134,14 +126,14 @@ func (c *authController) ResetPassword(st State, ctx *livetemplate.Context) (Sta
 	if err != nil {
 		return st, err
 	}
+	if limited(ctx, ans) {
+		return st, nil
+	}
 	switch {
 	case ans.Status == http.StatusNoContent:
 		_ = ctx.SetCookie(c.s.linkCookie(resetLink, "", -1))
 		ctx.SetFlash("success", "Your password is saved. Sign in with it.")
 		return st, ctx.Redirect("/signin", http.StatusSeeOther)
-	case ans.Status == http.StatusTooManyRequests:
-		ctx.SetFlash("error", errTooMany)
-		return st, nil
 	case badField(ans, "token"):
 		ctx.SetFlash("error", "The link has expired. Ask for a new one.")
 		return st, nil
@@ -171,8 +163,7 @@ func (c *authController) SendVerification(st State, ctx *livetemplate.Context) (
 	if err != nil {
 		return st, err
 	}
-	if ans.Status == http.StatusTooManyRequests {
-		ctx.SetFlash("error", errTooMany)
+	if limited(ctx, ans) {
 		return st, nil
 	}
 	if ans.Status != http.StatusNoContent {
@@ -194,15 +185,15 @@ func (c *authController) ConfirmVerification(st State, ctx *livetemplate.Context
 	if err != nil {
 		return st, err
 	}
+	if limited(ctx, ans) {
+		return st, nil
+	}
 	switch {
 	case ans.Status == http.StatusNoContent:
 		_ = ctx.SetCookie(c.s.linkCookie(verifyLink, "", -1))
 		ctx.SetFlash("success", "Your email is verified.")
 		return st, ctx.Redirect("/account", http.StatusSeeOther)
-	case ans.Status == http.StatusTooManyRequests:
-		ctx.SetFlash("error", errTooMany)
-		return st, nil
-	case ans.Status == http.StatusBadRequest:
+	case badField(ans, "token"):
 		ctx.SetFlash("error", "The link has expired. Ask for a new one on your account page.")
 		return st, nil
 	}
@@ -223,12 +214,12 @@ func (c *authController) ChangeEmail(st State, ctx *livetemplate.Context) (State
 	if err != nil {
 		return st, err
 	}
+	if limited(ctx, ans) {
+		return st, nil
+	}
 	switch ans.Status {
 	case http.StatusNoContent:
 		ctx.SetFlash("success", "A link to confirm the change is on its way to "+newEmail+".")
-		return st, nil
-	case http.StatusTooManyRequests:
-		ctx.SetFlash("error", errTooMany)
 		return st, nil
 	}
 	if err := ans.fieldErrors(); err != nil {
@@ -254,15 +245,15 @@ func (c *authController) ConfirmEmailChange(st State, ctx *livetemplate.Context)
 	if err != nil {
 		return st, err
 	}
+	if limited(ctx, ans) {
+		return st, nil
+	}
 	switch {
 	case ans.Status == http.StatusNoContent:
 		_ = ctx.SetCookie(c.s.linkCookie(emailChangeLink, "", -1))
 		_ = ctx.SetCookie(c.s.authCookie("", -1))
 		ctx.SetFlash("success", "Your email is changed. Sign in with the new one.")
 		return st, ctx.Redirect("/signin", http.StatusSeeOther)
-	case ans.Status == http.StatusTooManyRequests:
-		ctx.SetFlash("error", errTooMany)
-		return st, nil
 	case badField(ans, "token"):
 		ctx.SetFlash("error", "The link has expired. Ask for a new one on your account page.")
 		return st, nil

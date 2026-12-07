@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"slices"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"github.com/livetemplate/livetemplate"
 )
 
 // routeHeaderSkip lists the visitor's headers that a call into PocketBase's
@@ -22,6 +24,7 @@ var routeHeaderSkip = []string{"Authorization", "Cookie", "Content-Type", "Conte
 type routeAnswer struct {
 	Status int
 	Body   map[string]any
+	raw    []byte
 }
 
 // errNoRequest refuses an account step that did not arrive as an HTTP post.
@@ -38,36 +41,41 @@ func (s *server) authRoute(from *http.Request, path string, auth *core.Record, b
 	if from == nil {
 		return routeAnswer{}, errNoRequest
 	}
-	return s.callRoute(from, http.MethodPost, "/api/collections/"+url.PathEscape(s.cfg.AuthCollection)+"/"+path, auth, body)
-}
-
-// callRoute sends a JSON request to the app's own router. from gives the
-// visitor's address and headers; with no from, the request comes from
-// 127.0.0.1.
-func (s *server) callRoute(from *http.Request, method, path string, auth *core.Record, body map[string]any) (routeAnswer, error) {
-	h := s.recordRoutes()
-	if h == nil {
-		return routeAnswer{}, errors.New("lvtpb: the app is not serving yet")
-	}
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return routeAnswer{}, err
 	}
-	req := httptest.NewRequest(method, path, bytes.NewReader(raw))
+	status, out, err := s.serveRoute(from, auth, http.MethodPost,
+		"/api/collections/"+url.PathEscape(s.cfg.AuthCollection)+"/"+path, bytes.NewReader(raw), "application/json")
+	if err != nil {
+		return routeAnswer{}, err
+	}
+	ans := routeAnswer{Status: status, raw: out}
+	_ = json.Unmarshal(out, &ans.Body) // a 204 has no body
+	return ans, nil
+}
+
+// serveRoute sends a request to the app's own router, as the visitor who
+// sent from (127.0.0.1 when from is nil, as over a WebSocket), signed in
+// as auth when auth is not nil. It returns the status and the body.
+func (s *server) serveRoute(from *http.Request, auth *core.Record, method, path string, body io.Reader, contentType string) (int, []byte, error) {
+	h := s.recordRoutes()
+	if h == nil {
+		return 0, nil, errors.New("lvtpb: the app is not serving yet")
+	}
+	req := httptest.NewRequest(method, path, body)
 	setVisitor(req, from)
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	if auth != nil {
 		token, err := auth.NewAuthToken()
 		if err != nil {
-			return routeAnswer{}, err
+			return 0, nil, err
 		}
 		req.Header.Set("Authorization", token)
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	ans := routeAnswer{Status: rec.Code}
-	_ = json.Unmarshal(rec.Body.Bytes(), &ans.Body) // a 204 has no body
-	return ans, nil
+	return rec.Code, rec.Body.Bytes(), nil
 }
 
 // setVisitor gives req the address and headers of from, or 127.0.0.1 when
@@ -96,11 +104,20 @@ func (a routeAnswer) fieldErrors() error {
 	if a.Status != http.StatusBadRequest {
 		return nil
 	}
-	raw, _ := json.Marshal(a.Body)
-	_, err := writeResult(http.MethodPatch, a.Status, raw)
+	_, err := writeResult(http.MethodPatch, a.Status, a.raw)
 	var we *WriteError
 	if errors.As(err, &we) {
 		return nil
 	}
 	return err
+}
+
+// limited reports whether PocketBase's rate limit refused the step, and if
+// so says so on the page.
+func limited(ctx *livetemplate.Context, ans routeAnswer) bool {
+	if ans.Status != http.StatusTooManyRequests {
+		return false
+	}
+	ctx.SetFlash("error", errTooMany)
+	return true
 }

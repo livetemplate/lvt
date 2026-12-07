@@ -2,7 +2,6 @@ package e2e_test
 
 import (
 	"net/http"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -225,7 +224,6 @@ func TestLive_PasswordChangeEndsOtherSessions(t *testing.T) {
 	}
 }
 
-var resetLink = regexp.MustCompile(`href="[^"]*(/reset-password\?token=[^"]+)"`)
 
 // TestAccounts_PasswordReset: the email link opens lvtpb's reset page, and
 // the new password works.
@@ -248,16 +246,7 @@ func TestAccounts_PasswordReset(t *testing.T) {
 	emails := func() int { return strings.Count(s.log.String(), "MAIL to="+alice) }
 
 	requestReset()
-	var link string
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
-		if m := resetLink.FindStringSubmatch(s.log.String()); m != nil {
-			link = strings.ReplaceAll(m[1], "&amp;", "&")
-			break
-		}
-	}
-	if link == "" {
-		t.Fatal("no reset link in the email")
-	}
+	link := emailedLink(t, s, alice, "reset-password")
 
 	// A second request within 2 minutes sends no second email.
 	requestReset()

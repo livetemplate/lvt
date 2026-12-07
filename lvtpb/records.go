@@ -8,7 +8,6 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
@@ -282,10 +281,6 @@ func formBool(v any) any {
 // for the REST API. A write that arrived as an HTTP post carries the
 // visitor's address and headers; over a WebSocket it comes from 127.0.0.1.
 func (s *server) writeRecord(from *http.Request, auth *core.Record, method, collection, id string, data map[string]any) (Row, error) {
-	h := s.recordRoutes()
-	if h == nil {
-		return nil, errors.New("lvtpb: the app is not serving yet")
-	}
 	if err := s.checkWriteRule(method, collection); err != nil {
 		return nil, err
 	}
@@ -303,19 +298,11 @@ func (s *server) writeRecord(from *http.Request, auth *core.Record, method, coll
 	if c, ok := body.(io.Closer); ok {
 		defer c.Close() // stops the multipart writer if the route did not read it all
 	}
-	req := httptest.NewRequest(method, path, body)
-	setVisitor(req, from) // over a WebSocket there is no request, so 127.0.0.1
-	req.Header.Set("Content-Type", contentType)
-	if auth != nil {
-		token, err := auth.NewAuthToken()
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("Authorization", token)
+	status, raw, err := s.serveRoute(from, auth, method, path, body, contentType)
+	if err != nil {
+		return nil, err
 	}
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	return writeResult(method, rec.Code, rec.Body.Bytes())
+	return writeResult(method, status, raw)
 }
 
 // requestBody encodes data as JSON, or as multipart when it holds files:

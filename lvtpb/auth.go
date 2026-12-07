@@ -54,10 +54,26 @@ func (s *server) secureCookies() bool {
 // TODO(https://github.com/livetemplate/livetemplate/issues/584): replace
 // with CookieAuthenticator.SignIn/SignOut.
 func (s *server) authCookie(token string, maxAge int) *http.Cookie {
+	return s.cookie(s.cfg.CookieName, token, "/", maxAge)
+}
+
+// cookie is an HttpOnly, SameSite=Lax cookie with the Secure flag when
+// secureCookies says so, or a deletion when maxAge is negative. Every
+// cookie lvtpb sets is one.
+func (s *server) cookie(name, value, path string, maxAge int) *http.Cookie {
 	return &http.Cookie{
-		Name: s.cfg.CookieName, Value: token, Path: "/", MaxAge: maxAge,
+		Name: name, Value: value, Path: path, MaxAge: maxAge,
 		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secureCookies(),
 	}
+}
+
+// cookieValue returns the value of the request's cookie name, or "".
+func cookieValue(ctx *livetemplate.Context, name string) string {
+	c, err := ctx.GetCookie(name)
+	if err != nil {
+		return ""
+	}
+	return c.Value
 }
 
 // signOut deletes the cookie and goes to the sign-in page. It is a plain
@@ -183,10 +199,10 @@ func (c *authController) sendCode(ctx *livetemplate.Context, col *core.Collectio
 	if err != nil {
 		return err
 	}
-	switch {
-	case ans.Status == http.StatusTooManyRequests:
-		ctx.SetFlash("error", errTooMany)
+	if limited(ctx, ans) {
 		return nil
+	}
+	switch {
 	case ans.Status != http.StatusOK || ans.str("otpId") == "":
 		if err := ans.fieldErrors(); err != nil {
 			return err
@@ -241,6 +257,9 @@ func (c *authController) SignInCode(st State, ctx *livetemplate.Context) (State,
 // message for wrong details. secondStep runs when MFA asks for another
 // method, with PocketBase's mfaId.
 func (c *authController) signedIn(ctx *livetemplate.Context, col *core.Collection, ans routeAnswer, wrong string, secondStep func(mfaID string) error) error {
+	if limited(ctx, ans) {
+		return nil
+	}
 	switch ans.Status {
 	case http.StatusOK:
 		token := ans.str("token")
@@ -264,9 +283,6 @@ func (c *authController) signedIn(ctx *livetemplate.Context, col *core.Collectio
 	case http.StatusForbidden:
 		ctx.SetFlash("error", collectionRefusal(col))
 		return nil
-	case http.StatusTooManyRequests:
-		ctx.SetFlash("error", errTooMany)
-		return nil
 	}
 	return fmt.Errorf("lvtpb: sign-in answered %d", ans.Status)
 }
@@ -276,10 +292,7 @@ func (c *authController) signedIn(ctx *livetemplate.Context, col *core.Collectio
 // are useless without the code or the password. It lives for 10 minutes
 // on the sign-in pages only, or is deleted when maxAge is negative.
 func (s *server) signInStepCookie(step url.Values, maxAge int) *http.Cookie {
-	return &http.Cookie{
-		Name: signInStepCookieName, Value: step.Encode(), Path: "/signin", MaxAge: maxAge,
-		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secureCookies(),
-	}
+	return s.cookie(signInStepCookieName, step.Encode(), "/signin", maxAge)
 }
 
 const (
@@ -289,11 +302,7 @@ const (
 
 // signInStep reads the sign-in cookie, or returns empty values.
 func (s *server) signInStep(ctx *livetemplate.Context) url.Values {
-	cookie, err := ctx.GetCookie(signInStepCookieName)
-	if err != nil {
-		return url.Values{}
-	}
-	step, _ := url.ParseQuery(cookie.Value)
+	step, _ := url.ParseQuery(cookieValue(ctx, signInStepCookieName))
 	return step
 }
 
