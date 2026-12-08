@@ -60,8 +60,9 @@ func TestE2E_DuplicateKeyWarning(t *testing.T) {
 	warnings := func() []string {
 		var out []string
 		for _, line := range consoleLines() {
-			// The console logger quotes each argument, so the key's own
-			// quotes arrive escaped.
+			// The message is the client's own wording (dom/duplicate-keys.ts
+			// in livetemplate/client). The console logger quotes each
+			// argument, so the key's own quotes arrive escaped.
 			if strings.Contains(line, `Duplicate key \"same\" on 2 elements (<li>, <li>)`) {
 				out = append(out, line)
 			}
