@@ -111,7 +111,6 @@ func TestExpand_ViewRuleHides(t *testing.T) {
 // rechecks the row when any of them changes. A parent task is both a row
 // and a related record of its child.
 func TestExpand_NestedSelfRelation(t *testing.T) {
-	var parent *core.Record
 	a := newAuditApp(t, "")
 	a.tasks.Fields.Add(&core.RelationField{Name: "parent", CollectionId: a.tasks.Id, MaxSelect: 1})
 	a.tasks.ViewRule = types.Pointer("") // a nil view rule lets only superusers expand
@@ -133,7 +132,7 @@ func TestExpand_NestedSelfRelation(t *testing.T) {
 		t.Fatal(err)
 	}
 	save(t, a, a.alice, "name", "Alice")
-	parent = a.addTask(t, a.alice, "parent", "")
+	parent := a.addTask(t, a.alice, "parent", "")
 	child := a.addTask(t, a.bob, "child", "")
 	save(t, a, child, "parent", parent.Id)
 
@@ -167,10 +166,12 @@ func TestExpand_RefusedPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, want := range map[string]string{
-		"title":       `"title" is not a relation field`,
-		"ownr":        `"ownr" is not a relation field`,
-		"owner.title": `"title" is not a relation field of "users"`,
-		"owner":       "",
+		"title":             `"title" is not a relation field`,
+		"ownr":              `"ownr" is not a relation field`,
+		"owner.title":       `"title" is not a relation field of "users"`,
+		"tasks_via_owner":   "back-relations",
+		"owner.a.b.c.d.e.f": "at most 6",
+		"owner":             "",
 	} {
 		_, err := s.expandCollections(a.tasks, []string{path})
 		switch {

@@ -154,6 +154,8 @@ func (s *server) find(src source, auth *core.Record, limit int, ids ...string) (
 	if err := checkLiveRule(src.col, "list", src.col.ListRule); err != nil {
 		return nil, err
 	}
+	// checkQueries checked the paths at startup; this catches a view rule
+	// changed in the dashboard since.
 	if _, err := s.expandCollections(src.col, src.expand); err != nil {
 		return nil, err
 	}

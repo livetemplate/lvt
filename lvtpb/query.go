@@ -146,6 +146,10 @@ func (s *server) applyFilter(q *dbx.SelectQuery, col *core.Collection, info *cor
 	return resolver.UpdateQuery(q)
 }
 
+// maxExpandDepth is PocketBase's limit on relations in one expand path.
+// It ignores the rest of a deeper path without a word, so lvtpb refuses it.
+const maxExpandDepth = 6
+
 // expandCollections returns the collections that the expand paths of a
 // list reach, one for each relation field on each path. Their view rules
 // decide which related records a user sees, so like a list rule they must
@@ -153,8 +157,14 @@ func (s *server) applyFilter(q *dbx.SelectQuery, col *core.Collection, info *cor
 func (s *server) expandCollections(col *core.Collection, paths []string) ([]*core.Collection, error) {
 	var out []*core.Collection
 	for _, path := range paths {
+		if strings.Count(path, ".") >= maxExpandDepth {
+			return nil, fmt.Errorf("expand %q: PocketBase expands at most %d relations deep", path, maxExpandDepth)
+		}
 		at := col
 		for name := range strings.SplitSeq(path, ".") {
+			if strings.Contains(name, "_via_") {
+				return nil, fmt.Errorf("expand %q: back-relations such as %q are not supported", path, name)
+			}
 			rel, ok := at.Fields.GetByName(name).(*core.RelationField)
 			if !ok {
 				return nil, fmt.Errorf("expand %q: %q is not a relation field of %q", path, name, at.Name)

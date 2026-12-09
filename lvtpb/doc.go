@@ -100,7 +100,8 @@
 // A page rechecks a related record when that record changes. When a change
 // to some other record decides whether a user may view it, such as a new
 // team member, the row shows the change after the row or the related
-// record changes, or after a reload.
+// record changes, or after a reload. On a path such as "owner.team", a
+// team is watched only while the user may view the owner.
 //
 // A view collection has no live updates, because PocketBase sends no event
 // when the rows under a view change. A page can show one as .Live.<name>; it
