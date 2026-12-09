@@ -93,14 +93,14 @@
 // A live page refuses a collection whose list rule reads @request.headers,
 // @request.query or @request.body: a page has no request, so the rule
 // would see empty values. The view rule of each collection that a query
-// expands must not read them either.
+// expands must not read them either. For the same reason a page write is
+// refused when its create, update or delete rule reads @request.headers or
+// @request.query; @request.body works.
 //
 // A page rechecks a related record when that record changes. When a change
 // to some other record decides whether a user may view it, such as a new
 // team member, the row shows the change after the row or the related
-// record changes, or after a reload. For the same reason a page write is refused when
-// its create, update or delete rule reads @request.headers or
-// @request.query; @request.body works.
+// record changes, or after a reload.
 //
 // A view collection has no live updates, because PocketBase sends no event
 // when the rows under a view change. A page can show one as .Live.<name>; it

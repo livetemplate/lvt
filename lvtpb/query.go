@@ -44,6 +44,10 @@ func (q QueryDef) Sort(sort string) *QueryDef { q.sort = sort; return &q }
 // fields joined by dots, such as "owner" or "owner.team". A related record
 // shows only to users that its collection's view rule lets see it. A row
 // updates when one of its related records changes.
+//
+// Back-relations, such as "tasks_via_owner", are not supported. Each page
+// reads its related records under its own view rule, so one change costs
+// one more query for each open page that expands.
 func (q QueryDef) Expand(paths ...string) *QueryDef {
 	q.expand = append(slices.Clip(q.expand), paths...)
 	return &q

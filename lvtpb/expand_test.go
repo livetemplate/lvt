@@ -106,6 +106,58 @@ func TestExpand_ViewRuleHides(t *testing.T) {
 	}
 }
 
+// TestExpand_NestedSelfRelation: a path two relations deep, through a
+// relation of the collection to itself, reads the records it reaches and
+// rechecks the row when any of them changes. A parent task is both a row
+// and a related record of its child.
+func TestExpand_NestedSelfRelation(t *testing.T) {
+	var parent *core.Record
+	a := newAuditApp(t, "")
+	a.tasks.Fields.Add(&core.RelationField{Name: "parent", CollectionId: a.tasks.Id, MaxSelect: 1})
+	a.tasks.ViewRule = types.Pointer("") // a nil view rule lets only superusers expand
+	if err := a.Save(a.tasks); err != nil {
+		t.Fatal(err)
+	}
+	users, err := a.FindCollectionByNameOrId("users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if users.Fields.GetByName("name") == nil {
+		users.Fields.Add(&core.TextField{Name: "name"})
+	}
+	users.ViewRule = types.Pointer("")
+	if err := a.Save(users); err != nil {
+		t.Fatal(err)
+	}
+	if a.alice, err = a.FindRecordById(users, a.alice.Id); err != nil {
+		t.Fatal(err)
+	}
+	save(t, a, a.alice, "name", "Alice")
+	parent = a.addTask(t, a.alice, "parent", "")
+	child := a.addTask(t, a.bob, "child", "")
+	save(t, a, child, "parent", parent.Id)
+
+	_, page := serveLive(t, a, source{name: "tasks", col: a.tasks, expand: []string{"parent.owner"}}, a.bob)
+	show := func() string {
+		page.mu.Lock()
+		defer page.mu.Unlock()
+		var out []string
+		for _, r := range page.rows {
+			exp, _ := r["expand"].(map[string]any)
+			p, _ := exp["parent"].(map[string]any)
+			pexp, _ := p["expand"].(map[string]any)
+			owner, _ := pexp["owner"].(map[string]any)
+			out = append(out, fmt.Sprintf("%s<%v/%v>", r["title"], p["title"], owner["name"]))
+		}
+		return strings.Join(out, " ")
+	}
+	page.waitFor(t, show, "parent<<nil>/<nil>> child<parent/Alice>")
+	save(t, a, parent, "title", "parent2")
+	page.waitFor(t, show, "parent2<<nil>/<nil>> child<parent2/Alice>")
+	save(t, a, a.alice, "name", "Alice B")
+	page.waitFor(t, show, "parent2<<nil>/<nil>> child<parent2/Alice B>")
+}
+
 // TestExpand_RefusedPaths: an expand path must be relation fields, and the
 // view rules it reaches must not read the request, which live pages lack.
 func TestExpand_RefusedPaths(t *testing.T) {
@@ -121,7 +173,10 @@ func TestExpand_RefusedPaths(t *testing.T) {
 		"owner":       "",
 	} {
 		_, err := s.expandCollections(a.tasks, []string{path})
-		if got := fmt.Sprint(err); want == "" && err != nil || want != "" && !strings.Contains(got, want) {
+		switch {
+		case want == "" && err != nil:
+			t.Errorf("expand %q: unexpected error %v", path, err)
+		case want != "" && (err == nil || !strings.Contains(err.Error(), want)):
 			t.Errorf("expand %q: err = %v, want %q", path, err, want)
 		}
 	}
