@@ -385,3 +385,27 @@ func TestAuth_JavaScriptOff(t *testing.T) {
 		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
 	}
 }
+
+// TestAuth_FieldErrorsStayWithJavaScript: a form post that fails
+// validation shows its field error, and the error is still there after
+// the page's client connects (livetemplate#594).
+func TestAuth_FieldErrorsStayWithJavaScript(t *testing.T) {
+	s := startServer(t)
+	b := newBrowser(t, startChrome(t))
+	if err := chromedp.Run(b.ctx,
+		chromedp.Navigate(chromeURL(s, "/signup")),
+		chromedp.WaitVisible(`input[name="email"]`, chromedp.ByQuery),
+		chromedp.SendKeys(`input[name="email"]`, "mia@example.com", chromedp.ByQuery),
+		chromedp.SendKeys(`input[name="password"]`, "mia-password-1", chromedp.ByQuery),
+		chromedp.SendKeys(`input[name="passwordConfirm"]`, "mia-password-2", chromedp.ByQuery),
+		chromedp.Click(`button[name="sign-up"]`, chromedp.ByQuery),
+		e2etest.WaitForText(`body`, "Passwords do not match.", 10*time.Second),
+		waitReady(),
+		chromedp.Sleep(500*time.Millisecond),
+	); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+	}
+	if html := bodyHTML(t, b.ctx); !strings.Contains(html, "Passwords do not match.") {
+		t.Errorf("the field error went away when the client connected:\n%s", html)
+	}
+}

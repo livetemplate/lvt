@@ -7,8 +7,7 @@ require (
 	ganigeorgiev.com/pocketbase/ozzo-validation/v4 v4.4.1
 	ganigeorgiev.com/pocketbase/pocketbase v0.42.3
 	github.com/gorilla/websocket v1.5.3
-	github.com/livetemplate/livetemplate v0.30.0
-	github.com/spf13/cast v1.10.0
+	github.com/livetemplate/livetemplate v0.30.1
 	github.com/spf13/cobra v1.10.2
 )
 
@@ -38,6 +37,7 @@ require (
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/redis/go-redis/v9 v9.17.2 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
+	github.com/spf13/cast v1.10.0 // indirect
 	github.com/spf13/pflag v1.1.0 // indirect
 	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/image v0.48.0 // indirect
