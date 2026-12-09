@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -71,7 +73,7 @@ func (p *Page) sources() []source {
 	for _, name := range slices.Sorted(maps.Keys(p.queries)) {
 		q := p.queries[name]
 		if col, err := p.s.app.FindCachedCollectionByNameOrId(q.collection); err == nil {
-			out = append(out, source{name: name, col: col, filter: q.filter, sort: q.sort})
+			out = append(out, source{name: name, col: col, filter: q.filter, sort: q.sort, expand: q.expand})
 		}
 	}
 	return out
@@ -99,7 +101,7 @@ func (p *Page) Mount(st State, ctx *livetemplate.Context) (State, error) {
 			st.Collection = src.col.Name
 			st.Fields = fieldNames(src.col)
 		}
-		c := newLiveClient(src, auth, rowIDs(rows))
+		c := newLiveClient(src, auth, rows)
 		livetemplate.Stream(ctx, "live:"+src.name, p.s.subscribe(c),
 			func(st State, _ wakeup) (State, error) {
 				if st.Live == nil {
@@ -112,16 +114,17 @@ func (p *Page) Mount(st State, ctx *livetemplate.Context) (State, error) {
 	return st, nil
 }
 
-// checkLiveRule refuses a list rule that reads the request's headers,
-// query or body. A live page has no request (livetemplate#587), so such a
-// rule would see empty values and could show rows the REST API hides.
-func checkLiveRule(col *core.Collection) error {
-	if col.ListRule == nil {
+// checkLiveRule refuses a rule that reads the request's headers, query or
+// body. A live page has no request (livetemplate#587), so such a rule would
+// see empty values and could show records the REST API hides. kind names
+// the rule in the error: "list" or "view".
+func checkLiveRule(col *core.Collection, kind string, rule *string) error {
+	if rule == nil {
 		return nil
 	}
 	for _, field := range []string{"@request.headers", "@request.query", "@request.body"} {
-		if strings.Contains(*col.ListRule, field) {
-			return fmt.Errorf("lvtpb: the list rule of %q uses %s, which live pages cannot see", col.Name, field)
+		if strings.Contains(*rule, field) {
+			return fmt.Errorf("lvtpb: the %s rule of %q uses %s, which live pages cannot see", kind, col.Name, field)
 		}
 	}
 	return nil
@@ -148,7 +151,10 @@ func (s *server) find(src source, auth *core.Record, limit int, ids ...string) (
 	if err != nil {
 		return nil, err
 	}
-	if err := checkLiveRule(src.col); err != nil {
+	if err := checkLiveRule(src.col, "list", src.col.ListRule); err != nil {
+		return nil, err
+	}
+	if _, err := s.expandCollections(src.col, src.expand); err != nil {
 		return nil, err
 	}
 	info := requestInfo(auth)
@@ -177,9 +183,24 @@ func (s *server) find(src source, auth *core.Record, limit int, ids ...string) (
 	if err := q.All(&recs); err != nil {
 		return nil, err
 	}
+	return s.enrich(recs, auth, src.expand)
+}
+
+// enrich returns recs as PocketBase's API sends them to auth, through the
+// API's own apis.EnrichRecords: the enrich hooks, hidden fields, the email
+// of an auth record, and each expand path under the view rule of the
+// related collection. A live page has no request, so the event is built
+// here, with the realtime context that the first read also uses.
+func (s *server) enrich(recs []*core.Record, auth *core.Record, expand []string) ([]Row, error) {
+	e := &core.RequestEvent{App: s.app, Auth: auth}
+	e.Request = &http.Request{Method: http.MethodGet, URL: &url.URL{}, Header: http.Header{}}
+	e.Set(core.RequestEventKeyInfoContext, core.RequestInfoContextRealtime)
+	if err := apis.EnrichRecords(e, recs, expand...); err != nil {
+		return nil, err
+	}
 	rows := make([]Row, 0, len(recs))
 	for _, rec := range recs {
-		row, err := s.exportRow(rec, info)
+		row, err := toRow(rec)
 		if err != nil {
 			return nil, err
 		}
@@ -188,42 +209,17 @@ func (s *server) find(src source, auth *core.Record, limit int, ids ...string) (
 	return rows, nil
 }
 
-// exportRow gives rec the same treatment that the broker gives a record
-// before it sends it: the enrich hooks, hidden fields shown only to
-// superusers, and the email of an auth record shown to its owner and to
-// users that its collection's manage rule allows.
-func (s *server) exportRow(rec *core.Record, info *core.RequestInfo) (Row, error) {
-	rec = rec.Fresh()
-	if info.HasSuperuserAuth() {
-		rec.Unhide(rec.Collection().Fields.FieldNames()...)
-	}
-	if col := rec.Collection(); col.IsAuth() {
-		isOwner := info.Auth != nil && info.Auth.Id == rec.Id && info.Auth.Collection().Id == col.Id
-		if isOwner {
-			rec.IgnoreEmailVisibility(true)
-		} else if ok, _ := s.app.CanAccessRecord(rec, info, col.ManageRule); ok {
-			rec.IgnoreEmailVisibility(true)
-		}
-	}
-	ev := &core.RecordEnrichEvent{App: s.app, RequestInfo: info}
-	ev.Record = rec
-	if err := s.app.OnRecordEnrich().Trigger(ev, func(e *core.RecordEnrichEvent) error { return e.Next() }); err != nil {
-		return nil, err
-	}
-	return toRow(rec)
-}
-
 // authRow is the signed-in user as .Auth: their own record, email included.
 func (s *server) authRow(auth *core.Record) Row {
 	if auth == nil {
 		return nil
 	}
-	row, err := s.exportRow(auth, requestInfo(auth))
+	rows, err := s.enrich([]*core.Record{auth.Fresh()}, auth, nil)
 	if err != nil {
 		s.app.Logger().Error("lvtpb: export auth record", "error", err)
 		return nil
 	}
-	return row
+	return rows[0]
 }
 
 // toRow turns a record into plain JSON data, which is what page state must be.
@@ -247,16 +243,32 @@ func (s *server) subscribe(c *liveClient) func(context.Context) (<-chan wakeup, 
 			c.Set(apis.RealtimeClientAuthKey, c.auth)
 		}
 		c.Subscribe(c.src.topic())
+		related, err := s.expandCollections(c.src.col, c.src.expand)
+		if err != nil {
+			return nil, err
+		}
+		// The hooks read relatedCols without a lock, so it is set before the
+		// client is registered and never changes.
+		c.relatedCols = map[string]bool{}
+		for _, col := range related {
+			c.relatedCols[col.Id] = true
+		}
+		count := func(d int) {
+			s.liveCols.add(c.src.col.Id, d)
+			for id := range c.relatedCols {
+				s.liveCols.add(id, d)
+			}
+		}
 		broker := s.app.SubscriptionsBroker()
 		broker.Register(c)
-		s.liveCols.add(c.src.col.Id, 1)
+		count(1)
 		// Changes between Mount's read and now reached no page: read the
 		// whole list once more, now that changes do reach this one.
 		c.resyncAll()
 		go func() {
 			<-ctx.Done()
 			broker.Unregister(c.Id())
-			s.liveCols.add(c.src.col.Id, -1)
+			count(-1)
 		}()
 		return c.kick, nil
 	}
@@ -278,7 +290,7 @@ func (s *server) recheck(c *liveClient, rows []Row) []Row {
 			s.app.Logger().Error("lvtpb: read live rows", "list", c.src.name, "error", err)
 			fresh = []Row{}
 		}
-		c.setHeld(rowIDs(fresh))
+		c.hold(fresh)
 		return fresh
 	}
 	if len(ids)+len(gone) == 0 {
@@ -293,7 +305,7 @@ func (s *server) recheck(c *liveClient, rows []Row) []Row {
 		}
 	}
 	rows = applyRecheck(rows, slices.Concat(ids, gone), found, s.cfg.MaxRows)
-	c.setHeld(rowIDs(rows))
+	c.hold(rows)
 	return rows
 }
 
@@ -328,23 +340,28 @@ func applyRecheck(rows []Row, ids []string, found []Row, max int) []Row {
 // goroutine, so they can arrive late or out of order. Each message only
 // queues its record id for a recheck. The broker sends nothing to a page
 // that lost a row, so the update and delete hooks queue the ids of rows the
-// page holds; Send skips those to avoid a second read.
+// page holds; Send skips those to avoid a second read. The broker sends
+// nothing about related records either, so the hooks also queue the rows
+// that point at a related record that changed.
 type liveClient struct {
 	*subscriptions.DefaultClient // made by subscribe
 	src                          source
-	auth                         *core.Record // the user at Mount; the broker keeps it current
+	auth                         *core.Record    // the user at Mount; the broker keeps it current
+	relatedCols                  map[string]bool // collections the expand paths reach; set by subscribe
 
-	kick    chan wakeup // holds at most one wake-up; the ids wait in pending
-	mu      sync.Mutex
-	pending map[string]bool // id -> deleted, so a deleted row needs no read
-	all     bool            // read the whole list, not just pending
-	held    map[string]bool // ids of the rows the page shows, or is reading
-	reading bool            // a read of the whole list is running
+	kick     chan wakeup // holds at most one wake-up; the ids wait in pending
+	mu       sync.Mutex
+	pending  map[string]bool     // id -> deleted, so a deleted row needs no read
+	all      bool                // read the whole list, not just pending
+	held     map[string]bool     // ids of the rows the page shows, or is reading
+	related  map[string][]string // related record id -> ids of the rows that point at it
+	inflight []string            // ids of the rows being read now
+	reading  bool                // a read of the whole list is running
 }
 
-func newLiveClient(src source, auth *core.Record, held []string) *liveClient {
+func newLiveClient(src source, auth *core.Record, rows []Row) *liveClient {
 	c := &liveClient{src: src, auth: auth, kick: make(chan wakeup, 1), pending: map[string]bool{}}
-	c.setHeld(held)
+	c.hold(rows)
 	return c
 }
 
@@ -377,6 +394,24 @@ func (c *liveClient) signal(id string, deleted bool) {
 func (c *liveClient) queue(id string, deleted bool) {
 	c.pending[id] = c.pending[id] || deleted
 	c.wake()
+}
+
+// signalRelated queues a recheck of the rows that point at the related
+// record id. A deleted related record is a recheck too: the row stays and
+// loses its expand. The rows being read now may point at id with values
+// the map does not have yet, so they are read again; during a read of the
+// whole list, the whole list is.
+func (c *liveClient) signalRelated(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.reading {
+		c.all = true
+		c.wake()
+		return
+	}
+	for _, row := range slices.Concat(c.related[id], c.inflight) {
+		c.queue(row, false)
+	}
 }
 
 // resyncAll queues a read of the whole list.
@@ -416,6 +451,7 @@ func (c *liveClient) take() (ids, gone []string, full bool) {
 	clear(c.pending)
 	c.all = false
 	c.reading = full
+	c.inflight = ids
 	return ids, gone, full
 }
 
@@ -425,15 +461,56 @@ func (c *liveClient) holds(id string) bool {
 	return c.reading || c.held[id]
 }
 
-func (c *liveClient) setHeld(ids []string) {
-	held := make(map[string]bool, len(ids))
-	for _, id := range ids {
+// hold records the rows the page shows after a read, and the related
+// records they point at.
+func (c *liveClient) hold(rows []Row) {
+	held := make(map[string]bool, len(rows))
+	related := map[string][]string{}
+	for _, r := range rows {
+		id, ok := r["id"].(string)
+		if !ok {
+			continue
+		}
 		held[id] = true
+		for _, rel := range relatedIDs(r, c.src.expand) {
+			related[rel] = append(related[rel], id)
+		}
 	}
 	c.mu.Lock()
 	c.held = held
+	c.related = related
+	c.inflight = nil
 	c.reading = false
 	c.mu.Unlock()
+}
+
+// relatedIDs returns the ids that the expand paths of row point at. They
+// come from the relation fields, not from what was expanded, so a related
+// record that the user may not see yet is watched too.
+func relatedIDs(row Row, paths []string) []string {
+	var ids []string
+	for _, path := range paths {
+		level := []Row{row}
+		for name := range strings.SplitSeq(path, ".") {
+			var next []Row
+			for _, r := range level {
+				ids = append(ids, list.ToUniqueStringSlice(r[name])...)
+				expanded, _ := r["expand"].(map[string]any)
+				switch v := expanded[name].(type) {
+				case map[string]any:
+					next = append(next, v)
+				case []any:
+					for _, rec := range v {
+						if rec, ok := rec.(map[string]any); ok {
+							next = append(next, rec)
+						}
+					}
+				}
+			}
+			level = next
+		}
+	}
+	return ids
 }
 
 // user is the client's user as the broker holds it now. PocketBase
@@ -465,17 +542,6 @@ func (l *liveCounts) has(colID string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.n[colID] > 0
-}
-
-// rowIDs returns the ids of rows, so a long-lived client keeps only those.
-func rowIDs(rows []Row) []string {
-	ids := make([]string, 0, len(rows))
-	for _, r := range rows {
-		if id, ok := r["id"].(string); ok {
-			ids = append(ids, id)
-		}
-	}
-	return ids
 }
 
 func fieldNames(col *core.Collection) []string {
