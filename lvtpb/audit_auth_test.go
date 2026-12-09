@@ -68,8 +68,9 @@ func TestAudit_M3_A1_AuthRouteCountsTheCopiedClient(t *testing.T) {
 	}
 }
 
-// TestAudit_M3_Routes lists what PocketBase's auth routes answer, so the
-// account pages can map each answer to a message (Phase 1 audit).
+// TestAudit_M3_Routes pins what PocketBase's auth routes answer, which the
+// account pages map to messages (Phase 1 audit). A PocketBase upgrade that
+// changes an answer fails here.
 func TestAudit_M3_Routes(t *testing.T) {
 	a := newAuditApp(t, "")
 	users, _ := a.FindCollectionByNameOrId("users")
@@ -92,72 +93,95 @@ func TestAudit_M3_Routes(t *testing.T) {
 		}
 		return rec.Code, b
 	}
-	log := func(what string, code int, body string) { t.Logf("%-46s %d %s", what, code, body) }
+	expect := func(what string, want, code int, body string) {
+		t.Helper()
+		t.Logf("%-46s %d %s", what, code, body)
+		if code != want {
+			t.Errorf("%s: status %d, want %d", what, code, want)
+		}
+	}
 	pw := func(email, password string) (int, string) {
 		return call("auth-with-password", "", `{"identity":"`+email+`","password":"`+password+`"}`)
 	}
 
 	c, b := pw(a.alice.Email(), "1234567890")
-	log("password ok", c, b)
+	expect("password ok", 200, c, b)
 	c, b = pw(a.alice.Email(), "wrong")
-	log("password wrong", c, b)
+	expect("password wrong", 400, c, b)
+	wrongBody := b
 	c, b = pw("nobody@audit.test", "wrong")
-	log("password unknown email", c, b)
+	expect("password unknown email", 400, c, b)
+	if b != wrongBody {
+		t.Errorf("an unknown email answers differently from a wrong password: %s vs %s", b, wrongBody)
+	}
 
 	users.AuthRule = types.Pointer("verified = true")
 	_ = a.Save(users)
 	c, b = pw(a.alice.Email(), "1234567890")
-	log("password, auth rule refuses", c, b)
+	expect("password, auth rule refuses", 403, c, b)
 	users.AuthRule = types.Pointer("")
 	users.PasswordAuth.Enabled = false
 	_ = a.Save(users)
 	c, b = pw(a.alice.Email(), "1234567890")
-	log("password auth turned off", c, b)
+	expect("password auth turned off", 403, c, b)
 	users.PasswordAuth.Enabled = true
 	users.OTP.Enabled = true
 	_ = a.Save(users)
 
 	// A3: a code request for an unknown email looks like one for a real one.
 	c, b = call("request-otp", "", `{"email":"`+a.alice.Email()+`"}`)
-	log("request-otp known email", c, b)
-	time.Sleep(300 * time.Millisecond)
+	expect("request-otp known email", 200, c, b)
+	for deadline := time.Now().Add(5 * time.Second); len(a.TestMailer.Messages()) == 0 && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	}
 	known := len(a.TestMailer.Messages())
+	if known != 1 {
+		t.Errorf("a code request for a known email sent %d emails, want 1", known)
+	}
 	c, b = call("request-otp", "", `{"email":"nobody@audit.test"}`)
-	log("request-otp unknown email", c, b)
-	time.Sleep(300 * time.Millisecond)
-	t.Logf("emails: %d after the known request, %d after the unknown one", known, len(a.TestMailer.Messages()))
+	expect("request-otp unknown email", 200, c, b)
+	time.Sleep(300 * time.Millisecond) // the email would go out in the background
+	if n := len(a.TestMailer.Messages()); n != known {
+		t.Errorf("a code request for an unknown email sent an email (%d, was %d)", n, known)
+	}
 	c, b = call("auth-with-otp", "", `{"otpId":"nope","password":"123456"}`)
-	log("auth-with-otp bad id", c, b)
+	expect("auth-with-otp bad id", 400, c, b)
 
 	users.MFA.Enabled = true
 	_ = a.Save(users)
 	c, b = pw(a.alice.Email(), "1234567890")
-	log("password with MFA on (first factor)", c, b)
+	expect("password with MFA on (first factor)", 401, c, b)
+	if !strings.Contains(b, `"mfaId"`) {
+		t.Errorf("the first MFA step has no mfaId: %s", b)
+	}
 	users.MFA.Enabled = false
 	_ = a.Save(users)
 
 	// Verification and R1: does confirming change the tokenKey (and so end sessions)?
 	c, b = call("request-verification", "", `{"email":"`+a.alice.Email()+`"}`)
-	log("request-verification", c, b)
+	expect("request-verification", 204, c, b)
 	c, b = call("request-verification", "", `{"email":"nobody@audit.test"}`)
-	log("request-verification unknown", c, b)
+	expect("request-verification unknown", 204, c, b)
 	before := a.alice.TokenKey()
 	vtok, _ := a.alice.NewVerificationToken()
 	c, b = call("confirm-verification", "", `{"token":"`+vtok+`"}`)
-	log("confirm-verification", c, b)
+	expect("confirm-verification", 204, c, b)
 	fresh, _ := a.FindRecordById("users", a.alice.Id)
-	t.Logf("verified=%v tokenKey changed by verification=%v", fresh.Verified(), fresh.TokenKey() != before)
+	if !fresh.Verified() || fresh.TokenKey() != before {
+		t.Errorf("after verification: verified=%v, tokenKey changed=%v; want true, false", fresh.Verified(), fresh.TokenKey() != before)
+	}
 
 	atok, _ := fresh.NewAuthToken()
 	c, b = call("request-email-change", atok, `{"newEmail":"alice2@audit.test"}`)
-	log("request-email-change", c, b)
+	expect("request-email-change", 204, c, b)
 	c, b = call("request-email-change", "", `{"newEmail":"alice2@audit.test"}`)
-	log("request-email-change signed out", c, b)
+	expect("request-email-change signed out", 401, c, b)
 	etok, _ := fresh.NewEmailChangeToken("alice2@audit.test")
 	c, b = call("confirm-email-change", "", `{"token":"`+etok+`","password":"wrong"}`)
-	log("confirm-email-change wrong password", c, b)
+	expect("confirm-email-change wrong password", 400, c, b)
 	c, b = call("confirm-email-change", "", `{"token":"`+etok+`","password":"1234567890"}`)
-	log("confirm-email-change", c, b)
+	expect("confirm-email-change", 204, c, b)
 	after, _ := a.FindRecordById("users", a.alice.Id)
-	t.Logf("email=%s tokenKey changed by email change=%v", after.Email(), after.TokenKey() != fresh.TokenKey())
+	if after.Email() != "alice2@audit.test" || after.TokenKey() == fresh.TokenKey() {
+		t.Errorf("after the email change: email=%s, tokenKey changed=%v; want alice2@audit.test, true", after.Email(), after.TokenKey() != fresh.TokenKey())
+	}
 }
