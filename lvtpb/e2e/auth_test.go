@@ -2,12 +2,17 @@ package e2e_test
 
 import (
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/emulation"
+	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 	e2etest "github.com/livetemplate/lvt/testing"
 )
@@ -60,10 +65,31 @@ func TestAuth_AuthRuleRefusesSignIn(t *testing.T) {
 	}
 }
 
-// TestAuth_MFACollectionRefused: lvtpb cannot ask for a second factor, so
-// it refuses sign-in to a collection with MFA on (R4).
-func TestAuth_MFACollectionRefused(t *testing.T) {
-	s := startServer(t, "PB_MFA=true")
+// TestAuth_StaleMFAStepStartsOver: an MFA step cookie that PocketBase no
+// longer knows does not refuse every later password: the first try says to
+// start again, and the next one starts the steps afresh.
+func TestAuth_StaleMFAStepStartsOver(t *testing.T) {
+	s := startServer(t, "PB_MFA=true", "PB_OTP=true", "PB_MAIL_LOG=true")
+	b := newBrowser(t, startChrome(t))
+	host := strings.TrimPrefix(strings.TrimSuffix(chromeURL(s, ""), "/"), "http://")
+	host = strings.Split(host, ":")[0]
+	if err := chromedp.Run(b.ctx,
+		chromedp.Navigate(chromeURL(s, "/signin")),
+		network.SetCookie("lvtpb_signin", "mfa=stale-mfa-id").WithDomain(host).WithPath("/signin"),
+		fillSignIn(s, alice, alicePw),
+		e2etest.WaitForText(`body`, "Sign in again from the start", 10*time.Second),
+		fillSignIn(s, alice, alicePw),
+		e2etest.WaitForText(`body`, "Enter the code we emailed you", 10*time.Second),
+	); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+	}
+}
+
+// TestAuth_MFAWithoutCodesRefused: with MFA on and sign-in codes off, the
+// second step can only be OAuth2, which these pages lack, so they say so
+// and hand out no cookie. (PocketBase needs two methods on for MFA.)
+func TestAuth_MFAWithoutCodesRefused(t *testing.T) {
+	s := startServer(t, "PB_MFA=true", "PB_OAUTH2=true")
 	b := newBrowser(t, startChrome(t))
 	err := chromedp.Run(b.ctx, fillSignIn(s, alice, alicePw),
 		e2etest.WaitForText(`body`, "second sign-in step", 10*time.Second))
@@ -71,8 +97,114 @@ func TestAuth_MFACollectionRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	if html := bodyHTML(t, b.ctx); strings.Contains(html, `data-testid="auth-email"`) {
-		t.Fatalf("signed in to an MFA collection:\n%s", html)
+		t.Fatalf("signed in with one step of two:\n%s", html)
 	}
+}
+
+// otpCode is the code in the last code email to email, from the server log.
+func otpCode(t *testing.T, s *server, email string, after int) string {
+	t.Helper()
+	re := regexp.MustCompile(`(?s)MAIL to=` + regexp.QuoteMeta(email) + ` subject="OTP[^"]*" html=.*?<strong>(\d+)</strong>`)
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		if m := re.FindAllStringSubmatch(s.log.String(), -1); len(m) > after {
+			return m[len(m)-1][1]
+		}
+	}
+	t.Fatalf("no code email to %s:\n%s", email, s.log.String())
+	return ""
+}
+
+// askCode asks for a sign-in code on the sign-in page.
+func askCode(s *server, email string) chromedp.Tasks {
+	return chromedp.Tasks{
+		chromedp.Navigate(chromeURL(s, "/signin")),
+		chromedp.WaitVisible(`button[name="email-code"]`, chromedp.ByQuery),
+		chromedp.SendKeys(`form:has(button[name="email-code"]) input[name="email"]`, email, chromedp.ByQuery),
+		chromedp.Click(`button[name="email-code"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(`input[name="code"]`, chromedp.ByQuery),
+	}
+}
+
+// enterCode submits a code on the code page.
+func enterCode(code string) chromedp.Tasks {
+	return chromedp.Tasks{
+		chromedp.SendKeys(`input[name="code"]`, code, chromedp.ByQuery),
+		chromedp.Click(`button[name="sign-in-code"]`, chromedp.ByQuery),
+	}
+}
+
+// TestAuth_EmailCode: with sign-in codes on, a user signs in with the code
+// from the email. A wrong code is refused, and an email with no account
+// gets the same answer and no email.
+func TestAuth_EmailCode(t *testing.T) {
+	s := startServer(t, "PB_OTP=true", "PB_MAIL_LOG=true")
+	b := newBrowser(t, startChrome(t))
+
+	if err := chromedp.Run(b.ctx, askCode(s, "nobody@example.com"),
+		e2etest.WaitForText(`body`, "If that email has an account", 10*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	if strings.Contains(s.log.String(), "MAIL to=nobody@example.com") {
+		t.Error("an email with no account got a code")
+	}
+
+	if err := chromedp.Run(b.ctx, askCode(s, alice), enterCode("000000"),
+		e2etest.WaitForText(`body`, "That code is wrong or has expired.", 10*time.Second)); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+	}
+	code := otpCode(t, s, alice, 0)
+	if err := chromedp.Run(b.ctx, enterCode(code),
+		e2etest.WaitForText(`[data-testid="auth-email"]`, alice, 10*time.Second)); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+	}
+	if html := bodyHTML(t, b.ctx); strings.Contains(html, code) {
+		t.Errorf("the page shows the code:\n%s", html)
+	}
+}
+
+// TestAuth_MFA: with MFA and codes on, a sign-in needs both the password
+// and an emailed code, in either order.
+func TestAuth_MFA(t *testing.T) {
+	s := startServer(t, "PB_MFA=true", "PB_OTP=true", "PB_MAIL_LOG=true")
+	alloc := startChrome(t)
+
+	t.Run("password first", func(t *testing.T) {
+		b := newBrowser(t, alloc)
+		if err := chromedp.Run(b.ctx, fillSignIn(s, alice, alicePw),
+			e2etest.WaitForText(`body`, "Enter the code we emailed you", 10*time.Second)); err != nil {
+			t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+		}
+		if html := bodyHTML(t, b.ctx); strings.Contains(html, `data-testid="auth-email"`) {
+			t.Fatalf("signed in after one step:\n%s", html)
+		}
+		if err := chromedp.Run(b.ctx, enterCode(otpCode(t, s, alice, 0)),
+			e2etest.WaitForText(`[data-testid="auth-email"]`, alice, 10*time.Second)); err != nil {
+			t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+		}
+	})
+
+	t.Run("code first", func(t *testing.T) {
+		b := newBrowser(t, alloc)
+		before := len(regexp.MustCompile(`MAIL to=`+regexp.QuoteMeta(bob)+` subject="OTP`).FindAllString(s.log.String(), -1))
+		if err := chromedp.Run(b.ctx, askCode(s, bob)); err != nil {
+			t.Fatal(err)
+		}
+		if err := chromedp.Run(b.ctx, enterCode(otpCode(t, s, bob, before)),
+			e2etest.WaitForText(`body`, "Now enter your password", 10*time.Second)); err != nil {
+			t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+		}
+		if html := bodyHTML(t, b.ctx); strings.Contains(html, `data-testid="auth-email"`) {
+			t.Fatalf("signed in after one step:\n%s", html)
+		}
+		if err := chromedp.Run(b.ctx,
+			chromedp.SendKeys(`input[name="email"]`, bob, chromedp.ByQuery),
+			chromedp.SendKeys(`input[name="password"]`, bobPw, chromedp.ByQuery),
+			chromedp.Click(`button[name="sign-in"]`, chromedp.ByQuery),
+			e2etest.WaitForText(`[data-testid="auth-email"]`, bob, 10*time.Second)); err != nil {
+			t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+		}
+	})
 }
 
 func signUp(s *server, email, password string) chromedp.Tasks {
@@ -109,10 +241,8 @@ func TestAuth_SignUpChecksRules(t *testing.T) {
 		); err != nil {
 			t.Fatal(err)
 		}
-		adminTok, _ := s.signInAPI(t, "_superusers", admin, adminPw)
-		res := s.api(t, http.MethodGet, "/api/collections/users/records?filter="+url.QueryEscape("email='erin@example.com'"), adminTok, nil)
-		if n, _ := res["totalItems"].(float64); n != 0 {
-			t.Fatalf("sign-up created an account that the create rule refuses: %v", res)
+		if u := s.user(t, "erin@example.com"); u != nil {
+			t.Fatalf("sign-up created an account that the create rule refuses: %v", u)
 		}
 		// The rule is evaluated, not refused outright: a matching email signs up.
 		if err := chromedp.Run(b.ctx, signUp(s, "frank@example.org", "frank-password"),
@@ -179,5 +309,124 @@ func TestAuth_RateLimitCoversSignIn(t *testing.T) {
 	}
 	if codes[len(codes)-1] != http.StatusTooManyRequests {
 		t.Errorf("sign-in statuses = %v, want the last to be 429", codes)
+	}
+}
+
+// TestAuth_RequestHooksFire: a page sign-in goes through PocketBase's own
+// route, so the app's OnRecordAuthRequest hook runs and sees the visitor's
+// address, not 127.0.0.1.
+func TestAuth_RequestHooksFire(t *testing.T) {
+	s := startServer(t, "PB_AUTH_HOOK=true")
+	b := newBrowser(t, startChrome(t))
+	if err := signIn(b.ctx, s, alice, alicePw); err != nil {
+		t.Fatal(err)
+	}
+	log := s.log.String()
+	line := regexp.MustCompile(`AUTH_HOOK email=` + regexp.QuoteMeta(alice) + ` method=password ip=(\S+)`).FindStringSubmatch(log)
+	if line == nil {
+		t.Fatalf("the auth hook did not run for the page sign-in:\n%s", log)
+	}
+	if line[1] == "127.0.0.1" {
+		t.Errorf("the hook saw 127.0.0.1, not the visitor's address")
+	}
+}
+
+// TestAuth_RateLimitPerClient: PocketBase's rate limit on its password
+// route counts each visitor apart, so one visitor's wrong passwords do not
+// lock another visitor out.
+func TestAuth_RateLimitPerClient(t *testing.T) {
+	s := startServer(t)
+	adminTok, _ := s.signInAPI(t, "_superusers", admin, adminPw)
+	s.api(t, http.MethodPatch, "/api/settings", adminTok, map[string]any{
+		"trustedProxy": map[string]any{"headers": []string{"X-Forwarded-For"}},
+		"rateLimits": map[string]any{"enabled": true, "rules": []map[string]any{
+			{"label": "*:authWithPassword", "maxRequests": 3, "duration": 60},
+		}},
+	})
+	// signInFrom posts the sign-in form as the visitor at ip and returns the
+	// page that the post redirects to.
+	signInFrom := func(ip, password string) string {
+		t.Helper()
+		jar, _ := cookiejar.New(nil)
+		client := &http.Client{Jar: jar, Transport: forwardedFor(ip)}
+		resp, err := client.PostForm(s.url("/signin"), url.Values{"email": {alice}, "password": {password}, "sign-in": {""}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return string(body)
+	}
+	for range 4 {
+		signInFrom("203.0.113.1", "wrong")
+	}
+	if page := signInFrom("203.0.113.1", "wrong"); !strings.Contains(page, "Too many attempts") {
+		t.Errorf("the guessing visitor is not rate limited:\n%s", page)
+	}
+	if page := signInFrom("203.0.113.2", "wrong"); !strings.Contains(page, "Wrong email or password.") {
+		t.Errorf("another visitor is limited too:\n%s", page)
+	}
+	if page := signInFrom("203.0.113.2", alicePw); !strings.Contains(page, `data-testid="auth-email"`) {
+		t.Errorf("another visitor cannot sign in:\n%s", page)
+	}
+}
+
+// forwardedFor is a transport that sends every request as if a trusted
+// proxy forwarded it from ip.
+type forwardedFor string
+
+func (ip forwardedFor) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("X-Forwarded-For", string(ip))
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// TestAuth_JavaScriptOff: sign-up, sign-out, sign-in and a reset request
+// work with scripts disabled.
+func TestAuth_JavaScriptOff(t *testing.T) {
+	s := startServer(t)
+	b := newBrowser(t, startChrome(t))
+	const gus, gusPw = "gus@example.com", "gus-password-1"
+	if err := chromedp.Run(b.ctx,
+		emulation.SetScriptExecutionDisabled(true),
+		signUp(s, gus, gusPw),
+		e2etest.WaitForText(`[data-testid="auth-email"]`, gus, 10*time.Second),
+		chromedp.Click(`form[action="/signout"] button`, chromedp.ByQuery),
+		chromedp.WaitVisible(`button[name="sign-in"]`, chromedp.ByQuery),
+		fillSignIn(s, gus, "wrong-password"),
+		e2etest.WaitForText(`body`, "Wrong email or password.", 10*time.Second),
+		fillSignIn(s, gus, gusPw),
+		e2etest.WaitForText(`[data-testid="auth-email"]`, gus, 10*time.Second),
+		chromedp.Navigate(chromeURL(s, "/forgot-password")),
+		chromedp.WaitVisible(`input[name="email"]`, chromedp.ByQuery),
+		chromedp.SendKeys(`input[name="email"]`, gus, chromedp.ByQuery),
+		chromedp.Click(`button[name="request-reset"]`, chromedp.ByQuery),
+		e2etest.WaitForText(`body`, "a link to reset the password is on its way", 10*time.Second),
+	); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+	}
+}
+
+// TestAuth_FieldErrorsStayWithJavaScript: a form post that fails
+// validation shows its field error, and the error is still there after
+// the page's client connects (livetemplate#594).
+func TestAuth_FieldErrorsStayWithJavaScript(t *testing.T) {
+	s := startServer(t)
+	b := newBrowser(t, startChrome(t))
+	if err := chromedp.Run(b.ctx,
+		chromedp.Navigate(chromeURL(s, "/signup")),
+		chromedp.WaitVisible(`input[name="email"]`, chromedp.ByQuery),
+		chromedp.SendKeys(`input[name="email"]`, "mia@example.com", chromedp.ByQuery),
+		chromedp.SendKeys(`input[name="password"]`, "mia-password-1", chromedp.ByQuery),
+		chromedp.SendKeys(`input[name="passwordConfirm"]`, "mia-password-2", chromedp.ByQuery),
+		chromedp.Click(`button[name="sign-up"]`, chromedp.ByQuery),
+		e2etest.WaitForText(`body`, "Passwords do not match.", 10*time.Second),
+		waitReady(),
+		chromedp.Sleep(500*time.Millisecond),
+	); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+	}
+	if html := bodyHTML(t, b.ctx); !strings.Contains(html, "Passwords do not match.") {
+		t.Errorf("the field error went away when the client connected:\n%s", html)
 	}
 }

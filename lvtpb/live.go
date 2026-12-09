@@ -28,6 +28,9 @@ type State struct {
 	Auth Row
 	// Live holds the rows of each live list, by collection or query name.
 	Live map[string][]Row
+	// CodeSignIn is true on the account pages when the auth collection lets
+	// users sign in with a code sent by email.
+	CodeSignIn bool
 	// Collection and Fields describe the collection of the generic page.
 	Collection string
 	Fields     []string

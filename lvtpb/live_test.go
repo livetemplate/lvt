@@ -258,26 +258,6 @@ func TestApplyRecheck(t *testing.T) {
 	}
 }
 
-// TestResetProvesEmail: a reset link proves the email it was sent to, and
-// only while the account still has that email.
-func TestResetProvesEmail(t *testing.T) {
-	a := newAuditApp(t, "")
-	token, err := a.alice.NewPasswordResetToken()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !resetProvesEmail(a.alice, token) {
-		t.Error("a fresh reset token does not prove the email")
-	}
-	a.alice.SetEmail("alice-new@audit.test")
-	if resetProvesEmail(a.alice, token) {
-		t.Error("a reset token for the old email proves the new one")
-	}
-	if resetProvesEmail(a.alice, "not-a-jwt") {
-		t.Error("a malformed token proves the email")
-	}
-}
-
 // TestLiveClient_ReadingCountsAsHeld: while a page reads ids, or its whole
 // list, a change to those rows queues another recheck. Otherwise a row that
 // a change hid during the read would stay on the page.

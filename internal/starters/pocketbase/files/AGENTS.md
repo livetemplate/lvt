@@ -138,7 +138,9 @@ A page has no HTTP request of its own. So lvtpb refuses to list a collection who
 
 ## Sign-up and sign-in
 
-These pages come built in, for the `users` collection: `/signup`, `/signin`, `/signout` (a POST from the sign-out button) and `/forgot-password`. To change one, add a file with the same name to `pages/`, for example `pages/signin.tmpl`. The same works for `layout.tmpl` and `index.tmpl`.
+These pages come built in, for the `users` collection: `/signup`, `/signin`, `/signout` (a POST from the sign-out button), `/forgot-password` and `/account`, where a user verifies their email or changes it. To change one, add a file with the same name to `pages/`, for example `pages/signin.tmpl`. The same works for `layout.tmpl` and `index.tmpl`.
+
+The links in PocketBase's emails open these pages. In the dashboard settings, set the mail server so that the emails go out, and the app URL so that their links point at your site. To let users sign in with a code sent by email, turn on OTP for `users` in the dashboard, or set `users.OTP.Enabled = true` in a migration. With MFA on as well, a sign-in needs the password and a code.
 
 ## Add a Go action
 

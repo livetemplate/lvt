@@ -8,7 +8,6 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
@@ -36,11 +35,12 @@ func (e *WriteError) Error() string { return e.Message }
 type Records struct {
 	s    *server
 	auth *core.Record
+	from *http.Request // the visitor's request, or nil over a WebSocket
 }
 
 // As returns Records that act as the user of ctx.
 func (p *Page) As(ctx *livetemplate.Context) Records {
-	return Records{s: p.s, auth: p.s.authRecord(ctx.UserID())}
+	return Records{s: p.s, auth: p.s.authRecord(ctx.UserID()), from: ctx.Request()}
 }
 
 // Find returns the rows of collection that the list rule lets the user see
@@ -68,18 +68,18 @@ type File struct {
 // Create adds a record through the create rule and returns it. The row is
 // nil if PocketBase's answer could not be read; the record was still saved.
 func (r Records) Create(collection string, data map[string]any) (Row, error) {
-	return r.s.writeRecord(r.auth, http.MethodPost, collection, "", data)
+	return r.s.writeRecord(r.from, r.auth, http.MethodPost, collection, "", data)
 }
 
 // Update changes the given fields of a record through the update rule and
 // returns it. As with Create, the row is nil if the answer could not be read.
 func (r Records) Update(collection, id string, data map[string]any) (Row, error) {
-	return r.s.writeRecord(r.auth, http.MethodPatch, collection, id, data)
+	return r.s.writeRecord(r.from, r.auth, http.MethodPatch, collection, id, data)
 }
 
 // Delete removes a record through the delete rule.
 func (r Records) Delete(collection, id string) error {
-	_, err := r.s.writeRecord(r.auth, http.MethodDelete, collection, id, nil)
+	_, err := r.s.writeRecord(r.from, r.auth, http.MethodDelete, collection, id, nil)
 	return err
 }
 
@@ -278,13 +278,9 @@ func formBool(v any) any {
 // writeRecord sends one write through PocketBase's own record route, in
 // process, signed in as auth. The route applies the collection rules,
 // field validation, manage access and the app's request hooks, exactly as
-// for the REST API. The request carries no client IP or headers
-// (livetemplate#587).
-func (s *server) writeRecord(auth *core.Record, method, collection, id string, data map[string]any) (Row, error) {
-	h := s.recordRoutes()
-	if h == nil {
-		return nil, errors.New("lvtpb: the app is not serving yet")
-	}
+// for the REST API. A write that arrived as an HTTP post carries the
+// visitor's address and headers; over a WebSocket it comes from 127.0.0.1.
+func (s *server) writeRecord(from *http.Request, auth *core.Record, method, collection, id string, data map[string]any) (Row, error) {
 	if err := s.checkWriteRule(method, collection); err != nil {
 		return nil, err
 	}
@@ -302,19 +298,11 @@ func (s *server) writeRecord(auth *core.Record, method, collection, id string, d
 	if c, ok := body.(io.Closer); ok {
 		defer c.Close() // stops the multipart writer if the route did not read it all
 	}
-	req := httptest.NewRequest(method, path, body)
-	req.RemoteAddr = "127.0.0.1:0"
-	req.Header.Set("Content-Type", contentType)
-	if auth != nil {
-		token, err := auth.NewAuthToken()
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("Authorization", token)
+	status, raw, err := s.serveRoute(from, auth, method, path, body, contentType)
+	if err != nil {
+		return nil, err
 	}
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	return writeResult(method, rec.Code, rec.Body.Bytes())
+	return writeResult(method, status, raw)
 }
 
 // requestBody encodes data as JSON, or as multipart when it holds files:

@@ -25,8 +25,9 @@ type Config struct {
 	// Pages holds the app's page templates. A file "tasks.tmpl" serves /tasks.
 	// A page that has the name of a collection lists it as .Live.<name>. A
 	// file with the name of a default template (index.tmpl, layout.tmpl,
-	// signin.tmpl, signup.tmpl, collection.tmpl, forgot-password.tmpl,
-	// reset-password.tmpl) replaces the default; index.tmpl serves /.
+	// signin.tmpl, signin-code.tmpl, signup.tmpl, collection.tmpl, forgot-password.tmpl,
+	// reset-password.tmpl, account.tmpl, confirm-verification.tmpl,
+	// confirm-email-change.tmpl) replaces the default; index.tmpl serves /.
 	Pages fs.FS
 
 	// AuthCollection is the auth collection that users sign in to.
@@ -84,9 +85,13 @@ var builtinPages = []struct {
 }{
 	{"index", "/{$}", false},
 	{"signin", "/signin", true},
+	{"signin-code", "/signin/code", true},
 	{"signup", "/signup", true},
 	{"forgot-password", "/forgot-password", true},
 	{"reset-password", "/reset-password", true},
+	{"account", "/account", true},
+	{"confirm-verification", "/confirm-verification", true},
+	{"confirm-email-change", "/confirm-email-change", true},
 }
 
 func isBuiltin(name string) bool {
@@ -140,9 +145,6 @@ type server struct {
 
 	mu       sync.Mutex
 	handlers map[string]livetemplate.LiveHandler
-
-	decoyOnce sync.Once
-	decoy     *core.Record
 
 	// srv serves the app; page writes go through its handler.
 	srv *http.Server
@@ -280,8 +282,8 @@ func (s *server) bindRoutes(se *core.ServeEvent) error {
 			return err
 		}
 		h := s.serve(p.name, p.name, ctrl)
-		if p.name == "reset-password" {
-			h = s.openResetLink(h)
+		if l, ok := emailLinkFor(p.name); ok {
+			h = s.openLink(l, h)
 		}
 		se.Router.Any(p.route, h)
 	}

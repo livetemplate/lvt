@@ -1,8 +1,13 @@
 // Package lvtpb serves live LiveTemplate pages from a PocketBase app.
 //
 // Register serves every pages/*.tmpl at /<name>, a live table for each
-// collection at /<collection>, and the sign-in, sign-up, sign-out and
-// password reset pages. A page shows what PocketBase's REST API would show
+// collection at /<collection>, and the account pages: sign-in (with a
+// password, or with a code sent by email when the collection allows it,
+// and both when MFA is on), sign-up, sign-out, password reset, and
+// /account, where a user verifies their email or changes it. The links in
+// PocketBase's reset, verification and email change emails open these
+// pages, and opening a link changes nothing until the user presses its
+// button. A page shows what PocketBase's REST API would show
 // the signed-in user: the collection's list rule applies on the first read
 // and on every change.
 //
@@ -52,27 +57,26 @@
 // Config.SecureCookies. The auth and reset cookies get the Secure flag only
 // then, also behind a proxy that ends TLS.
 //
-// PocketBase's rate limiter covers these pages only when its rules name
-// their paths, for example "POST /signin", "POST /signup" and
-// "POST /forgot-password". Every form posts to its own page's path.
+// The account pages sign in, sign up and reset a password through
+// PocketBase's own routes, as the visitor: with the visitor's address and
+// headers. So a rate-limit rule on those routes, such as
+// "*:authWithPassword", counts each visitor apart, and PocketBase's auth
+// request hooks (OnRecordAuthRequest) and login alerts run for page
+// sign-ins. A rule can also name a page's own path, such as "POST /signin".
 //
-// Page writes reach PocketBase's record routes as a request with no client
-// IP or headers. A collection rate-limit rule such as "tasks:create" then
-// counts all page users as one client, and request hooks see an empty
-// request.
+// A page write that arrives as an HTTP post carries the visitor's address
+// and headers too. Over the WebSocket it carries none, so a collection
+// rate-limit rule such as "tasks:create" counts all those writes as one
+// client, and request hooks see an empty request.
 //
 // Signing out deletes the cookie. A PocketBase token stays valid until it
 // expires, so a copied cookie keeps working until then. A password change
 // ends every token of that account and closes its open pages.
 //
 // A page reads the signed-in user once, when it connects. A change to that
-// user that affects a list rule, such as a new role, shows after the page
-// reconnects or reloads.
-//
-// The sign-in page signs in with an email and a password only, whatever
-// identity fields the collection allows. It does not fire PocketBase's
-// auth request hooks (OnRecordAuthRequest), so an app that audits sign-ins
-// there does not see these.
+// user, such as a new role or a verified email, shows after the page
+// reconnects or reloads. A new email or password signs the user's pages
+// out.
 //
 // The sign-up page shows PocketBase's own validation errors, so it tells
 // whether an email already has an account, as PocketBase's REST API does.
