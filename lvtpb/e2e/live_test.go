@@ -224,7 +224,6 @@ func TestLive_PasswordChangeEndsOtherSessions(t *testing.T) {
 	}
 }
 
-
 // TestAccounts_PasswordReset: the email link opens lvtpb's reset page, and
 // the new password works.
 func TestAccounts_PasswordReset(t *testing.T) {

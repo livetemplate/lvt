@@ -160,12 +160,23 @@ func (c *authController) SignIn(st State, ctx *livetemplate.Context) (State, err
 	}
 	email := strings.TrimSpace(ctx.GetString("email"))
 	body := map[string]any{"identity": email, "password": ctx.GetString("password")}
-	if mfa := c.s.signInStep(ctx).Get("mfa"); mfa != "" {
+	mfa := c.s.signInStep(ctx).Get("mfa")
+	if mfa != "" {
 		body["mfaId"] = mfa
 	}
 	ans, err := c.s.authRoute(ctx.Request(), "auth-with-password", nil, body)
 	if err != nil {
 		return st, err
+	}
+	// PocketBase refuses an expired MFA step and a wrong password alike with
+	// 400. Either way the steps start over, or a stale step would refuse
+	// every later password.
+	if mfa != "" && ans.Status == http.StatusBadRequest {
+		if err := ctx.SetCookie(c.s.signInStepCookie(nil, -1)); err != nil {
+			return st, err
+		}
+		ctx.SetFlash("error", "That did not work. Sign in again from the start.")
+		return st, nil
 	}
 	return st, c.signedIn(ctx, col, ans, errSignIn, func(mfaID string) error {
 		return c.sendCode(ctx, col, email, mfaID)
@@ -277,6 +288,7 @@ func (c *authController) signedIn(ctx *livetemplate.Context, col *core.Collectio
 		if id := ans.str("mfaId"); id != "" {
 			return secondStep(id)
 		}
+		// A 401 without an mfaId is not a sign-in answer: report it.
 	case http.StatusBadRequest:
 		ctx.SetFlash("error", wrong)
 		return nil

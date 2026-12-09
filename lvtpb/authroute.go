@@ -99,7 +99,10 @@ func (a routeAnswer) str(key string) string {
 	return v
 }
 
-// fieldErrors returns the field errors of a 400 answer, or nil.
+// fieldErrors returns the field errors of a 400 answer, or nil. It reuses
+// writeResult's parse of PocketBase's error body, which returns field
+// errors as validation.Errors and anything else as a *WriteError; the
+// method only picks writeResult's message for that other case.
 func (a routeAnswer) fieldErrors() error {
 	if a.Status != http.StatusBadRequest {
 		return nil

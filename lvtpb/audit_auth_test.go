@@ -18,7 +18,8 @@ func TestAudit_M3_A1_AuthRouteCountsTheCopiedClient(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		proxied bool
-	}{{"direct", false}, {"trusted proxy", true}} {
+		spoofed bool // a forwarded-for header that changes per request, with no trusted proxy
+	}{{"direct", false, false}, {"trusted proxy", true, false}, {"untrusted forwarded-for", false, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newAuditApp(t, "")
 			st := a.Settings()
@@ -38,6 +39,10 @@ func TestAudit_M3_A1_AuthRouteCountsTheCopiedClient(t *testing.T) {
 				if tc.proxied {
 					req.RemoteAddr = "127.0.0.1:0"
 					req.Header.Set("X-Forwarded-For", ip)
+				} else if tc.spoofed {
+					// Same client each time; a forged header must not change the key.
+					req.RemoteAddr = "198.51.100.7:4000"
+					req.Header.Set("X-Forwarded-For", ip)
 				} else {
 					req.RemoteAddr = ip + ":4000"
 				}
@@ -52,7 +57,11 @@ func TestAudit_M3_A1_AuthRouteCountsTheCopiedClient(t *testing.T) {
 			if got[0] != http.StatusBadRequest || got[3] != http.StatusTooManyRequests {
 				t.Errorf("one client: %v, want 400 first and 429 last", got)
 			}
-			if code := signIn("203.0.113.2"); code != http.StatusBadRequest {
+			code := signIn("203.0.113.2")
+			if tc.spoofed && code != http.StatusTooManyRequests {
+				t.Errorf("a forged forwarded-for header dodged the limit: %d, want 429", code)
+			}
+			if !tc.spoofed && code != http.StatusBadRequest {
 				t.Errorf("another client: %d, want 400 (not limited)", code)
 			}
 		})

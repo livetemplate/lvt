@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/emulation"
+	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 	e2etest "github.com/livetemplate/lvt/testing"
 )
@@ -61,6 +62,26 @@ func TestAuth_AuthRuleRefusesSignIn(t *testing.T) {
 		e2etest.WaitForText(`body`, "This account cannot sign in.", 10*time.Second))
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestAuth_StaleMFAStepStartsOver: an MFA step cookie that PocketBase no
+// longer knows does not refuse every later password: the first try says to
+// start again, and the next one starts the steps afresh.
+func TestAuth_StaleMFAStepStartsOver(t *testing.T) {
+	s := startServer(t, "PB_MFA=true", "PB_OTP=true", "PB_MAIL_LOG=true")
+	b := newBrowser(t, startChrome(t))
+	host := strings.TrimPrefix(strings.TrimSuffix(chromeURL(s, ""), "/"), "http://")
+	host = strings.Split(host, ":")[0]
+	if err := chromedp.Run(b.ctx,
+		chromedp.Navigate(chromeURL(s, "/signin")),
+		network.SetCookie("lvtpb_signin", "mfa=stale-mfa-id").WithDomain(host).WithPath("/signin"),
+		fillSignIn(s, alice, alicePw),
+		e2etest.WaitForText(`body`, "Sign in again from the start", 10*time.Second),
+		fillSignIn(s, alice, alicePw),
+		e2etest.WaitForText(`body`, "Enter the code we emailed you", 10*time.Second),
+	); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
 	}
 }
 
