@@ -23,6 +23,12 @@
 // shown at .Live.<name> in the same way. The filter is checked apart from
 // the list rule, so it can narrow what a user sees but never widen it.
 //
+// A named query can expand relation fields, as ?expand= does in the REST
+// API: with Query("tasks").Expand("owner"), a row shows its owner's name as
+// {{with .expand}}{{with .owner}}{{.name}}{{end}}{{end}}. A related record
+// shows only to users that its collection's view rule lets see it. When a
+// related record changes, the rows that point at it update.
+//
 // A file field takes uploads from an <input type="file" name="<field>"> in
 // a form with enctype="multipart/form-data". The field's MaxSize, MimeTypes
 // and MaxSelect set the upload limits, read on each page load; a refused
@@ -34,7 +40,9 @@
 //
 // lvt gen page <collection> writes pages/<collection>.tmpl with a widget
 // for each field; it runs the app's hidden "page" command, which Register
-// adds when the app is a *pocketbase.PocketBase.
+// adds when the app is a *pocketbase.PocketBase. A relation field becomes a
+// <select> of the related collection's records. To show a related record
+// on a row instead, list the rows with a named query that expands it.
 //
 // A checkbox needs a hidden input of the same name with the value false in
 // front of it, so a plain form post (JavaScript off) can save false; over
@@ -84,9 +92,16 @@
 //
 // A live page refuses a collection whose list rule reads @request.headers,
 // @request.query or @request.body: a page has no request, so the rule
-// would see empty values. For the same reason a page write is refused when
-// its create, update or delete rule reads @request.headers or
+// would see empty values. The view rule of each collection that a query
+// expands must not read them either. For the same reason a page write is
+// refused when its create, update or delete rule reads @request.headers or
 // @request.query; @request.body works.
+//
+// A page rechecks a related record when that record changes. When a change
+// to some other record decides whether a user may view it, such as a new
+// team member, the row shows the change after the row or the related
+// record changes, or after a reload. On a path such as "owner.team", a
+// team is watched only while the user may view the owner.
 //
 // A view collection has no live updates, because PocketBase sends no event
 // when the rows under a view change. A page can show one as .Live.<name>; it

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"ganigeorgiev.com/pocketbase/dbx"
@@ -24,8 +25,14 @@ import (
 // BenchmarkLive_Fanout100: one record change reaches 100 open pages, each
 // signed in as a different user. It reports the time until every page has
 // its frame, the SQL queries per change, and the goroutines still running
-// after all pages close (R1).
+// after all pages close (R1). "plain" lists the collection's own page;
+// "expand" lists it through a named query that expands each task's owner.
 func BenchmarkLive_Fanout100(b *testing.B) {
+	b.Run("plain", func(b *testing.B) { fanout(b, false) })
+	b.Run("expand", func(b *testing.B) { fanout(b, true) })
+}
+
+func fanout(b *testing.B, expand bool) {
 	const pages = 100
 	app, err := tests.NewTestApp()
 	if err != nil {
@@ -37,23 +44,42 @@ func BenchmarkLive_Fanout100(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
+	users.ViewRule = types.Pointer("@request.auth.id != ''")
+	if err := app.Save(users); err != nil {
+		b.Fatal(err)
+	}
+	owner := core.NewRecord(users)
+	owner.SetEmail("owner@example.com")
+	owner.SetPassword("1234567890")
+	if err := app.Save(owner); err != nil {
+		b.Fatal(err)
+	}
 	tasks := core.NewBaseCollection("bench_tasks")
 	tasks.ListRule = types.Pointer("@request.auth.id != ''")
-	tasks.Fields.Add(&core.TextField{Name: "title"})
+	tasks.Fields.Add(&core.TextField{Name: "title"}, &core.RelationField{Name: "owner", CollectionId: users.Id, MaxSelect: 1})
 	if err := app.Save(tasks); err != nil {
 		b.Fatal(err)
 	}
 	task := core.NewRecord(tasks)
 	task.Set("title", "v0")
+	task.Set("owner", owner.Id)
 	if err := app.Save(task); err != nil {
 		b.Fatal(err)
+	}
+
+	cfg := Config{}
+	key, page, own := "collection:bench_tasks", "collection", "bench_tasks"
+	if expand {
+		cfg.Pages = fstest.MapFS{"board.tmpl": {Data: []byte(`{{define "title"}}Board{{end}}{{define "page"}}<ul>{{range .Live.board}}<li data-key="{{.id}}">{{.title}} {{with .expand}}{{with .owner}}{{.email}}{{end}}{{end}}</li>{{end}}</ul>{{end}}`)}}
+		cfg.Live = Queries{"board": Query("bench_tasks").Expand("owner")}
+		key, page, own = "board", "board", "board" // as bindRoutes builds an app page
 	}
 
 	router, err := apis.NewRouter(app)
 	if err != nil {
 		b.Fatal(err)
 	}
-	s, err := newServer(app, Config{}.withDefaults())
+	s, err := newServer(app, cfg.withDefaults())
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -70,11 +96,15 @@ func BenchmarkLive_Fanout100(b *testing.B) {
 
 	// Build the page's handler first: its own background goroutines live as
 	// long as the app, so they are not counted as leaks.
-	if _, err := s.handler("collection:bench_tasks", "collection", &Page{s: s, collection: "bench_tasks"}); err != nil {
+	ctrl, err := s.page(key, page, own)
+	if err != nil {
+		b.Fatal(err)
+	}
+	if _, err := s.handler(key, page, ctrl); err != nil {
 		b.Fatal(err)
 	}
 	baseline := runtime.NumGoroutine()
-	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/bench_tasks"
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/" + own
 	conns := make([]*websocket.Conn, pages)
 	for i := range conns {
 		u := core.NewRecord(users)

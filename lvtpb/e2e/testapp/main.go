@@ -9,6 +9,8 @@
 //	PB_AUTH_RULE    the auth rule of the users collection
 //	PB_USERS_LIST_RULE the list rule of the users collection
 //	PB_USERS_CREATE_RULE the create rule of the users collection
+//	PB_USERS_VIEW_RULE the view rule of the users collection
+//	PB_TASKS_LIST_RULE the list rule of the tasks collection
 //	PB_MFA          "true" turns MFA on for users
 //	PB_OTP          "true" lets users sign in with an emailed code
 //	PB_OAUTH2       "true" turns on OAuth2 with a dummy Google provider
@@ -40,6 +42,7 @@ func main() {
 	lvtpb.Register(app, lvtpb.Config{
 		Pages:       os.DirFS(envOr("PAGES", "pages")),
 		Controllers: map[string]any{"tasks": &tasksController{}},
+		Live:        lvtpb.Queries{"board": lvtpb.Query("tasks").Expand("owner")},
 	})
 
 	// Seed on bootstrap, so the hidden page command sees the collections too.
@@ -100,6 +103,9 @@ func seed(app core.App) error {
 	if rule, ok := os.LookupEnv("PB_USERS_CREATE_RULE"); ok {
 		users.CreateRule = types.Pointer(rule)
 	}
+	if rule, ok := os.LookupEnv("PB_USERS_VIEW_RULE"); ok {
+		users.ViewRule = types.Pointer(rule)
+	}
 	users.MFA.Enabled = os.Getenv("PB_MFA") == "true"
 	users.OTP.Enabled = os.Getenv("PB_OTP") == "true"
 	if os.Getenv("PB_OAUTH2") == "true" {
@@ -125,6 +131,9 @@ func seed(app core.App) error {
 			&core.AutodateField{Name: "created", OnCreate: true},
 		)
 		tasks.AddIndex("idx_tasks_code", true, "code", "code != ''")
+		if rule, ok := os.LookupEnv("PB_TASKS_LIST_RULE"); ok {
+			tasks.ListRule = types.Pointer(rule)
+		}
 		if err := app.Save(tasks); err != nil {
 			return err
 		}

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
+	"strings"
 
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
@@ -19,6 +21,7 @@ type Queries map[string]*QueryDef
 // QueryDef is one named live query. Build it with Query.
 type QueryDef struct {
 	collection, filter, sort string
+	expand                   []string
 }
 
 // Query starts a live query on a collection. The list rule of the
@@ -36,6 +39,20 @@ func (q QueryDef) Filter(filter string) *QueryDef { q.filter = filter; return &q
 // rows again on each create or update, so new rows land in order.
 func (q QueryDef) Sort(sort string) *QueryDef { q.sort = sort; return &q }
 
+// Expand adds the records that relation fields point at, under "expand" in
+// each row, as PocketBase's API does with ?expand=. A path is relation
+// fields joined by dots, such as "owner" or "owner.team". A related record
+// shows only to users that its collection's view rule lets see it. A row
+// updates when one of its related records changes.
+//
+// Back-relations, such as "tasks_via_owner", are not supported. Each page
+// reads its related records under its own view rule, so one change costs
+// one more query for each open page that expands.
+func (q QueryDef) Expand(paths ...string) *QueryDef {
+	q.expand = append(slices.Clip(q.expand), paths...)
+	return &q
+}
+
 // source is one live list on a page: a collection, or a named query on one.
 type source struct {
 	name   string // the key in State.Live
@@ -43,6 +60,7 @@ type source struct {
 	filter string
 	params []dbx.Params // placeholder values for filter
 	sort   string
+	expand []string
 }
 
 // topic is the broker subscription of src. PocketBase's broker checks the
@@ -126,6 +144,43 @@ func (s *server) applyFilter(q *dbx.SelectQuery, col *core.Collection, info *cor
 		}
 	}
 	return resolver.UpdateQuery(q)
+}
+
+// maxExpandDepth is PocketBase's limit on relations in one expand path.
+// It ignores the rest of a deeper path without a word, so lvtpb refuses it.
+const maxExpandDepth = 6
+
+// expandCollections returns the collections that the expand paths of a
+// list reach, one for each relation field on each path. Their view rules
+// decide which related records a user sees, so like a list rule they must
+// not read the request.
+func (s *server) expandCollections(col *core.Collection, paths []string) ([]*core.Collection, error) {
+	var out []*core.Collection
+	for _, path := range paths {
+		if strings.Count(path, ".") >= maxExpandDepth {
+			return nil, fmt.Errorf("expand %q: PocketBase expands at most %d relations deep", path, maxExpandDepth)
+		}
+		at := col
+		for name := range strings.SplitSeq(path, ".") {
+			if strings.Contains(name, "_via_") {
+				return nil, fmt.Errorf("expand %q: back-relations such as %q are not supported", path, name)
+			}
+			rel, ok := at.Fields.GetByName(name).(*core.RelationField)
+			if !ok {
+				return nil, fmt.Errorf("expand %q: %q is not a relation field of %q", path, name, at.Name)
+			}
+			next, err := s.app.FindCachedCollectionByNameOrId(rel.CollectionId)
+			if err != nil {
+				return nil, fmt.Errorf("expand %q: %w", path, err)
+			}
+			if err := checkLiveRule(next, "view", next.ViewRule); err != nil {
+				return nil, err
+			}
+			out = append(out, next)
+			at = next
+		}
+	}
+	return out, nil
 }
 
 // current returns src with the collection as it is now, so a rule changed

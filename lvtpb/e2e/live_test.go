@@ -13,12 +13,18 @@ import (
 
 func openTasks(t *testing.T, b *browser, s *server, email, password string) {
 	t.Helper()
+	openPage(t, b, s, email, password, "tasks")
+}
+
+// openPage signs in and opens /<name>, whose list has the id name.
+func openPage(t *testing.T, b *browser, s *server, email, password, name string) {
+	t.Helper()
 	if err := signIn(b.ctx, s, email, password); err != nil {
 		t.Fatal(err)
 	}
 	if err := chromedp.Run(b.ctx,
-		chromedp.Navigate(chromeURL(s, "/tasks")),
-		chromedp.WaitVisible(`#tasks`, chromedp.ByQuery),
+		chromedp.Navigate(chromeURL(s, "/"+name)),
+		chromedp.WaitVisible(`#`+name, chromedp.ByQuery),
 		waitReady(),
 	); err != nil {
 		t.Fatal(err)

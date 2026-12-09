@@ -35,7 +35,9 @@ func (s *server) bindHooks() {
 }
 
 // recheckHolders queues a recheck of the record behind m for every live
-// page that holds it. A deleted record is dropped without a read.
+// page that holds it, and of the rows that point at it for every page that
+// expands it. A deleted record is dropped without a read; a row whose
+// related record was deleted is read again.
 func (s *server) recheckHolders(m core.Model, deleted bool) {
 	var rec *core.Record
 	switch v := m.(type) {
@@ -47,11 +49,19 @@ func (s *server) recheckHolders(m core.Model, deleted bool) {
 		return
 	}
 	if !s.liveCols.has(rec.Collection().Id) {
-		return // no page shows this collection; most writes end here
+		return // no page shows or expands this collection; most writes end here
 	}
+	colID := rec.Collection().Id
 	for _, client := range s.app.SubscriptionsBroker().Clients() {
-		if c, ok := client.(*liveClient); ok && c.src.col.Id == rec.Collection().Id && c.holds(rec.Id) {
+		c, ok := client.(*liveClient)
+		if !ok {
+			continue
+		}
+		if c.src.col.Id == colID && c.holds(rec.Id) {
 			c.signal(rec.Id, deleted)
+		}
+		if c.relatedCols[colID] {
+			c.signalRelated(rec.Id)
 		}
 	}
 }

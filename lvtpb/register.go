@@ -194,6 +194,11 @@ func (s *server) checkQueries(pageNames []string) error {
 		if err := s.applyFilter(probe, col, requestInfo(nil), q.filter, q.sort); err != nil {
 			return fmt.Errorf("Config.Live %q: %w", name, err)
 		}
+		// A wrong expand path only logs a warning in PocketBase, and the
+		// page would show no related records without saying why.
+		if _, err := s.expandCollections(col, q.expand); err != nil {
+			return fmt.Errorf("Config.Live %q: %w", name, err)
+		}
 	}
 	return nil
 }

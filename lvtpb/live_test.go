@@ -53,9 +53,26 @@ func openLive(t *testing.T, s *server, src source, auth *core.Record) *testPage 
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &testPage{rows: rows, c: newLiveClient(src, auth, rowIDs(rows))}
+	p := &testPage{rows: rows, c: newLiveClient(src, auth, rows)}
 	p.run(t, s)
+	p.settle(t)
 	return p
+}
+
+// settle waits for the full read that a page queues when it registers, so
+// that read cannot pick up a change the test makes next and hide a missing
+// recheck.
+func (p *testPage) settle(t *testing.T) {
+	t.Helper()
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		p.c.mu.Lock()
+		done := !p.c.all && !p.c.reading
+		p.c.mu.Unlock()
+		if done {
+			return
+		}
+	}
+	t.Fatal("the page's first full read did not finish")
 }
 
 // run subscribes the page and rechecks its rows on each wake-up.
@@ -81,6 +98,17 @@ func (p *testPage) run(t *testing.T, s *server) {
 	}()
 }
 
+// waitFor waits until show prints want.
+func (p *testPage) waitFor(t *testing.T, show func() string, want string) {
+	t.Helper()
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if show() == want {
+			return
+		}
+	}
+	t.Errorf("page = %q, want %q", show(), want)
+}
+
 func (p *testPage) titles() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -90,12 +118,7 @@ func (p *testPage) titles() string {
 // waitTitles waits until the page's titles, sorted, print as want.
 func (p *testPage) waitTitles(t *testing.T, want string) {
 	t.Helper()
-	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		if p.titles() == want {
-			return
-		}
-	}
-	t.Errorf("page titles = %s, want %s", p.titles(), want)
+	p.waitFor(t, p.titles, want)
 }
 
 // livePage is a test app with the hooks and broker bound, and alice's page.
@@ -105,18 +128,25 @@ func livePage(t *testing.T, listRule string, setup func(a *auditApp)) (*auditApp
 	if setup != nil {
 		setup(a)
 	}
+	s, page := serveLive(t, a, source{name: a.tasks.Name, col: a.tasks}, a.alice)
+	return a, s, page
+}
+
+// serveLive binds the hooks and broker of a and opens src for viewer.
+func serveLive(t *testing.T, a *auditApp, src source, viewer *core.Record) (*server, *testPage) {
+	t.Helper()
 	s, err := newServer(a, Config{}.withDefaults())
 	if err != nil {
 		t.Fatal(err)
 	}
 	a.bindBroker(t)
 	s.bindHooks()
-	// A copy, as a real page loads its own: the test changes a.alice later.
-	alice, err := a.FindRecordById("users", a.alice.Id)
+	// A copy, as a real page loads its own: the test changes viewer later.
+	viewer, err = a.FindRecordById(viewer.Collection(), viewer.Id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return a, s, openLive(t, s, source{name: a.tasks.Name, col: a.tasks}, alice)
+	return s, openLive(t, s, src, viewer)
 }
 
 func save(t *testing.T, a *auditApp, rec *core.Record, field string, v any) {
@@ -271,7 +301,7 @@ func TestLiveClient_ReadingCountsAsHeld(t *testing.T) {
 	if _, _, full := c.take(); !full || !c.holds("new") {
 		t.Error("during a full read, a change to a new row is not rechecked")
 	}
-	c.setHeld([]string{"a"})
+	c.hold([]Row{{"id": "a"}})
 	if c.holds("new") {
 		t.Error("after the read, an id the page does not show is still held")
 	}
@@ -296,7 +326,7 @@ func TestLive_ChangeBeforeRegisterIsRead(t *testing.T) {
 	}
 	save(t, a, task, "owner", a.bob.Id)  // before the page registers
 	a.addTask(t, a.alice, "alice-2", "") // likewise
-	page := &testPage{rows: rows, c: newLiveClient(src, a.alice, rowIDs(rows))}
+	page := &testPage{rows: rows, c: newLiveClient(src, a.alice, rows)}
 	page.run(t, s)
 	page.waitTitles(t, "[alice-2]")
 }
@@ -345,7 +375,7 @@ func TestLiveClient_ConcurrentSignals(t *testing.T) {
 				seen[id] = true
 			}
 			mu.Unlock()
-			c.setHeld(nil)
+			c.hold(nil)
 		}
 	}()
 	var wg sync.WaitGroup
