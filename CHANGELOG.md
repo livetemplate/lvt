@@ -5,6 +5,20 @@ All notable changes to the LVT CLI will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.6.0] - 2026-12-10
+
+### Changes
+
+- feat(lvtpb): verify before the first sign-in; starter guide for accounts (#382) (8765134)
+- feat(lvtpb): sign in with another site through OAuth2 (#381) (a8699f4)
+- feat(lvtpb): Expand related records on live queries (#380) (c368fc1)
+- feat(lvtpb): account pages through PocketBase's own routes (M3 Phase 1) (#379) (973f82e)
+- test: browser test for the client's duplicate key warning (5c702b2)
+- test: check the committed go.mod for replace lines, not the working copy (#377) (1c43f8d)
+- fix: lvt version after go install; say that views do not update live (#376) (2118aa7)
+
+
+
 ## [v0.5.2] - 2026-12-06
 
 ### Changes
