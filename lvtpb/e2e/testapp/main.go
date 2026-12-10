@@ -53,7 +53,10 @@ func main() {
 	lvtpb.Register(app, lvtpb.Config{
 		Pages:       os.DirFS(envOr("PAGES", "pages")),
 		Controllers: map[string]any{"tasks": &tasksController{}},
-		Live:        lvtpb.Queries{"board": lvtpb.Query("tasks").Expand("owner")},
+		Live: lvtpb.Queries{
+			"board": lvtpb.Query("tasks").Expand("owner"),
+			"paged": lvtpb.Query("tasks").Sort("title").PageSize(20),
+		},
 	})
 
 	// Seed on bootstrap, so the hidden page command sees the collections too.

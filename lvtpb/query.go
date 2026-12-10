@@ -22,6 +22,7 @@ type Queries map[string]*QueryDef
 type QueryDef struct {
 	collection, filter, sort string
 	expand                   []string
+	pageSize                 int
 }
 
 // Query starts a live query on a collection. The list rule of the
@@ -53,14 +54,26 @@ func (q QueryDef) Expand(paths ...string) *QueryDef {
 	return &q
 }
 
+// PageSize makes the list show n rows at first, and n more each time the
+// page's show-more action runs for it:
+//
+//	<form method="post"><input type="hidden" name="list" value="open">
+//	<button name="show-more">Show more</button></form>
+//
+// .More.<name> is true while rows are left to show. A list never shows
+// more than Config.MaxRows rows. Without PageSize, a list shows up to
+// Config.MaxRows rows at once.
+func (q QueryDef) PageSize(n int) *QueryDef { q.pageSize = max(n, 1); return &q }
+
 // source is one live list on a page: a collection, or a named query on one.
 type source struct {
-	name   string // the key in State.Live
-	col    *core.Collection
-	filter string
-	params []dbx.Params // placeholder values for filter
-	sort   string
-	expand []string
+	name     string // the key in State.Live
+	col      *core.Collection
+	filter   string
+	params   []dbx.Params // placeholder values for filter
+	sort     string
+	expand   []string
+	pageSize int // 0: one window of Config.MaxRows rows
 }
 
 // topic is the broker subscription of src. PocketBase's broker checks the

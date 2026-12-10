@@ -281,7 +281,7 @@ func TestApplyRecheck(t *testing.T) {
 		{[]string{"b", "zz"}, nil, 0, "a=2,c=1"},
 		{[]string{"d"}, []Row{{"id": "d", "v": 1}}, 2, "a=2,c=1"},
 	} {
-		rows = applyRecheck(rows, step.ids, step.found, step.max)
+		rows, _ = applyRecheck(rows, step.ids, step.found, step.max)
 		if got := ids(rows); got != step.want {
 			t.Fatalf("after recheck of %v: %s, want %s", step.ids, got, step.want)
 		}
