@@ -335,6 +335,9 @@ func (s *server) subscribe(c *liveClient) func(context.Context) (<-chan wakeup, 
 			for _, col := range sources {
 				c.sourceCols[col.Id] = true
 			}
+			if len(sources) == 0 {
+				s.app.Logger().Warn("lvtpb: found no collection that a view reads; its page will not update", "view", c.src.col.Name)
+			}
 		}
 		count := func(d int) {
 			s.liveCols.add(c.src.col.Id, d)

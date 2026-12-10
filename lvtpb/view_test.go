@@ -34,6 +34,18 @@ func TestView_SourceChangeUpdates(t *testing.T) {
 	page.waitTitles(t, "[first second]")
 }
 
+// TestView_SourceDeleteUpdates: a record deleted from a collection that a
+// view reads leaves an open page of the view.
+func TestView_SourceDeleteUpdates(t *testing.T) {
+	a, page := viewPage(t)
+	second := a.addTask(t, a.alice, "second", "")
+	page.waitTitles(t, "[first second]")
+	if err := a.Delete(second); err != nil {
+		t.Fatal(err)
+	}
+	page.waitTitles(t, "[first]")
+}
+
 // TestView_UnrelatedChangeReadsNothing: a change in a collection that the
 // view does not read wakes no open page of the view.
 func TestView_UnrelatedChangeReadsNothing(t *testing.T) {
@@ -75,5 +87,21 @@ func TestViewSources(t *testing.T) {
 		if got := fmt.Sprint(names); got != want {
 			t.Errorf("%s: %s, want %s", query, got, want)
 		}
+	}
+
+	// A view of a view reads the base table.
+	inner := core.NewViewCollection("inner_titles")
+	inner.ViewQuery = "SELECT id, title FROM audit_tasks"
+	if err := a.Save(inner); err != nil {
+		t.Fatal(err)
+	}
+	outer := core.NewViewCollection("outer_titles")
+	outer.ViewQuery = "SELECT id, title FROM inner_titles"
+	if err := a.Save(outer); err != nil {
+		t.Fatal(err)
+	}
+	cols, err := s.viewSources(outer)
+	if err != nil || len(cols) != 1 || cols[0].Name != "audit_tasks" {
+		t.Errorf("a view of a view: %v %v, want [audit_tasks]", cols, err)
 	}
 }
