@@ -119,6 +119,11 @@ func TestAudit_M3_Routes(t *testing.T) {
 	_ = a.Save(users)
 	c, b = pw(a.alice.Email(), "1234567890")
 	expect("password, auth rule refuses", 403, c, b)
+	if !strings.Contains(b, pbAuthRuleRefusal) {
+		t.Errorf("the auth rule's refusal no longer says %q, which verifyFirst relies on: %s", pbAuthRuleRefusal, b)
+	}
+	c, b = pw(a.alice.Email(), "wrong")
+	expect("wrong password, auth rule refuses", 400, c, b)
 	users.AuthRule = types.Pointer("")
 	users.PasswordAuth.Enabled = false
 	_ = a.Save(users)

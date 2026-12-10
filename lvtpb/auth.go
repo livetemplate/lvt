@@ -191,29 +191,32 @@ func (c *authController) SignIn(st State, ctx *livetemplate.Context) (State, err
 	if mfa != "" && ans.Status == http.StatusBadRequest {
 		return st, c.s.startOver(ctx)
 	}
-	if ans.Status == http.StatusForbidden {
-		if sent, err := c.verifyFirst(ctx, col, email, ctx.GetString("password"), ""); sent || err != nil {
-			return st, err
-		}
+	if sent, err := c.verifyFirst(ctx, col, ans, email, ""); sent || err != nil {
+		return st, err
 	}
 	return st, signedIn(ctx, c.s, col, core.MFAMethodPassword, ans, errSignIn, func(mfaID string) error {
 		return c.sendCode(ctx, col, email, mfaID)
 	})
 }
 
-// verifyFirst answers a password sign-in that PocketBase refused with 403
-// when the auth rule refuses the account only because its email is not
-// verified yet: it emails a verification link and says so, after prefix.
-// It reports whether it did. It checks the password itself rather than
-// trust the 403, which an app's own auth hook can also send, so only the
-// account's owner gets the link: the page tells nobody else which emails
-// have accounts.
-func (c *authController) verifyFirst(ctx *livetemplate.Context, col *core.Collection, email, password, prefix string) (bool, error) {
-	if !col.PasswordAuth.Enabled {
+// pbAuthRuleRefusal is the message of PocketBase's 403 when the auth rule
+// refuses an account. PocketBase checks the password before the rule, so
+// this answer means the password was right (TestAudit_M3_Routes pins it).
+const pbAuthRuleRefusal = "The request doesn't satisfy the collection requirements to authenticate."
+
+// verifyFirst answers a password sign-in whose answer is PocketBase's
+// auth-rule refusal when the rule refuses the account only because its
+// email is not verified yet: it emails a verification link and says so,
+// after prefix. It reports whether it did. It acts on no other 403, such as
+// one from an app's own auth hook, and never checks the password itself:
+// only the account's owner gets the link, and the page tells nobody else
+// which emails have accounts.
+func (c *authController) verifyFirst(ctx *livetemplate.Context, col *core.Collection, ans routeAnswer, email, prefix string) (bool, error) {
+	if ans.Status != http.StatusForbidden || ans.str("message") != pbAuthRuleRefusal {
 		return false, nil
 	}
 	rec, err := c.s.app.FindAuthRecordByEmail(col, email)
-	if err != nil || !rec.ValidatePassword(password) || rec.Verified() || !c.s.passesOnceVerified(rec) {
+	if err != nil || rec.Verified() || !c.s.passesOnceVerified(rec) {
 		return false, nil
 	}
 	return true, c.s.sendVerification(ctx, rec.Email(), prefix+"Verify your email to sign in: we sent a link to "+rec.Email()+".")
@@ -433,7 +436,7 @@ func (c *authController) SignUp(st State, ctx *livetemplate.Context) (State, err
 		return st, err
 	}
 	if ans.Status == http.StatusForbidden {
-		if sent, err := c.verifyFirst(ctx, col, email, password, accountReady); sent || err != nil {
+		if sent, err := c.verifyFirst(ctx, col, ans, email, accountReady); sent || err != nil {
 			return st, err
 		}
 		ctx.SetFlash("success", accountReady+collectionRefusal(col, core.MFAMethodPassword))
