@@ -87,6 +87,24 @@ func TestAccounts_VerifyBeforeFirstSignIn(t *testing.T) {
 	}
 }
 
+// TestAccounts_NoLinkAfterAHooksRefusal: a 403 from an app's own auth hook,
+// which comes before PocketBase checks the password, sends no verification
+// link, even with the right password of an unverified account.
+func TestAccounts_NoLinkAfterAHooksRefusal(t *testing.T) {
+	s := startServer(t, "PB_AUTH_RULE=verified = true", "PB_REFUSE_HOOK=true", "PB_MAIL_LOG=true")
+	b := newBrowser(t, startChrome(t))
+	for _, pw := range []string{alicePw, "wrong-password"} {
+		if err := chromedp.Run(b.ctx, fillSignIn(s, alice, pw),
+			e2etest.WaitForText(`body`, "This account cannot sign in.", 10*time.Second),
+		); err != nil {
+			t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+		}
+	}
+	if strings.Contains(s.log.String(), "MAIL to="+alice) {
+		t.Errorf("a hook's refusal sent alice an email:\n%s", s.log.String())
+	}
+}
+
 // TestAccounts_Verify: the account page sends a verification link, the link
 // opens lvtpb's page, opening it alone changes nothing, and the button
 // verifies the email.

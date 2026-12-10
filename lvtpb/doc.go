@@ -102,7 +102,8 @@
 //
 // When the auth rule of the auth collection, such as "verified = true",
 // refuses a correct password only because the email is not verified, the
-// sign-up and sign-in pages email a verification link and say so. PocketBase checks the password first, so this tells nobody
+// sign-up and sign-in pages email a verification link and say so.
+// PocketBase checks the password first, so this tells nobody
 // else which emails have accounts. The link's page verifies the email
 // without a sign-in. PocketBase sends at most one such email per account
 // every 2 minutes.

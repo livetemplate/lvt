@@ -232,10 +232,14 @@ func (s *server) passesOnceVerified(rec *core.Record) bool {
 		if _, err := tx.DB().Update(rec.Collection().Name, dbx.Params{"verified": true}, dbx.HashExp{"id": rec.Id}).Execute(); err != nil {
 			return err
 		}
-		ok, _ = tx.CanAccessRecord(rec, &core.RequestInfo{}, rec.Collection().AuthRule)
+		var err error
+		ok, err = tx.CanAccessRecord(rec, &core.RequestInfo{}, rec.Collection().AuthRule)
+		if err != nil {
+			s.app.Logger().Warn("lvtpb: check the auth rule as verified", "record", rec.Id, "error", err)
+		}
 		return errRollback
 	})
-	return ok
+	return ok // rec itself stays unverified
 }
 
 // errRollback ends a transaction whose changes must not stay.
