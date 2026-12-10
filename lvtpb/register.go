@@ -150,6 +150,8 @@ type server struct {
 	srv *http.Server
 
 	liveCols liveCounts
+	// viewCols counts the collections that the views on open pages read.
+	viewCols liveCounts
 }
 
 // recordRoutes is the handler that page writes go through: PocketBase's

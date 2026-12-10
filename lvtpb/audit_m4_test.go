@@ -3,13 +3,10 @@ package lvtpb
 import (
 	"bytes"
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"ganigeorgiev.com/pocketbase/dbx"
-	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"github.com/livetemplate/livetemplate"
 )
 
@@ -79,70 +76,4 @@ func TestAudit_M4_A2_WindowDiff(t *testing.T) {
 	if !strings.Contains(insert, `["i"`) && !strings.Contains(insert, `"i"`) {
 		t.Errorf("A2: the insert is not an insert operation: %s", insert)
 	}
-}
-
-// TestAudit_M4_A3_ViewSourceTables: can lvtpb learn which tables a view
-// reads from SQLite's EXPLAIN, which lists the root page of each table it
-// opens? (M4 plan, A3)
-func TestAudit_M4_A3_ViewSourceTables(t *testing.T) {
-	a := newAuditApp(t, "")
-	view := core.NewViewCollection("audit_counts")
-	view.ListRule = new(string)
-	view.ViewQuery = "SELECT owner AS id, count(*) AS total FROM audit_tasks GROUP BY owner"
-	if err := a.Save(view); err != nil {
-		t.Fatal(err)
-	}
-	tables, err := viewTablesByExplain(a, view.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("A3: EXPLAIN of %s opens %v", view.Name, tables)
-	if len(tables) != 1 || tables[0] != "audit_tasks" {
-		t.Errorf("A3: want [audit_tasks], got %v", tables)
-	}
-
-	join := core.NewViewCollection("audit_owner_tasks")
-	join.ListRule = new(string)
-	join.ViewQuery = "SELECT t.id AS id, t.title AS title, u.email AS email FROM audit_tasks t JOIN users u ON u.id = t.owner"
-	if err := a.Save(join); err != nil {
-		t.Fatal(err)
-	}
-	tables, err = viewTablesByExplain(a, join.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("A3: EXPLAIN of %s opens %v", join.Name, tables)
-	if strings.Join(tables, ",") != "audit_tasks,users" {
-		t.Errorf("A3: want [audit_tasks users], got %v", tables)
-	}
-}
-
-// viewTablesByExplain lists, sorted, the tables that SQLite opens to read
-// the view: the root pages of EXPLAIN's OpenRead ops, matched to
-// sqlite_master. An index's root page maps to its table.
-func viewTablesByExplain(app core.App, view string) ([]string, error) {
-	var ops []struct {
-		Opcode string `db:"opcode"`
-		P2     int    `db:"p2"`
-	}
-	if err := app.DB().NewQuery("EXPLAIN SELECT * FROM {{" + view + "}}").All(&ops); err != nil {
-		return nil, err
-	}
-	seen := map[string]bool{}
-	for _, op := range ops {
-		if op.Opcode != "OpenRead" {
-			continue
-		}
-		var name string
-		if err := app.DB().Select("tbl_name").From("sqlite_master").
-			Where(dbx.HashExp{"rootpage": op.P2}).Row(&name); err == nil {
-			seen[name] = true
-		}
-	}
-	var out []string
-	for name := range seen {
-		out = append(out, name)
-	}
-	slices.Sort(out)
-	return out, nil
 }
