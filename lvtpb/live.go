@@ -114,7 +114,7 @@ func (p *Page) show(ctx *livetemplate.Context, st *State, src source, auth *core
 		p.s.app.Logger().Error("lvtpb: read live rows", "list", src.name, "error", err)
 		return errors.New("This page cannot load its rows. The server log says why.")
 	}
-	if more && src.pageSize == 0 {
+	if more && n >= p.s.cfg.MaxRows {
 		p.s.app.Logger().Warn("lvtpb: a live list is full; newer rows do not show", "list", src.name, "maxRows", p.s.cfg.MaxRows)
 	}
 	c := newLiveClient(src, auth, rows)
@@ -402,10 +402,10 @@ func (s *server) readAgain(c *liveClient) []Row {
 
 // applyRecheck applies a recheck of ids to rows: found holds the ids that
 // the user can still see. A row the page does not show yet is appended
-// while the page holds fewer than max rows (0 means no limit); a fresh read
+// while the page holds fewer than maxRows rows (0 means no limit); a fresh read
 // keeps the oldest rows, so it would not show that row either. dropped
 // reports such a row.
-func applyRecheck(rows []Row, ids []string, found []Row, max int) (_ []Row, dropped bool) {
+func applyRecheck(rows []Row, ids []string, found []Row, maxRows int) (_ []Row, dropped bool) {
 	byID := make(map[string]Row, len(found))
 	for _, r := range found {
 		if id, ok := r["id"].(string); ok {
@@ -418,7 +418,7 @@ func applyRecheck(rows []Row, ids []string, found []Row, max int) (_ []Row, drop
 		switch {
 		case ok && at >= 0:
 			rows[at] = row // in place: core runs one apply at a time per page
-		case ok && (max == 0 || len(rows) < max):
+		case ok && (maxRows == 0 || len(rows) < maxRows):
 			rows = append(rows, row)
 		case ok:
 			dropped = true
@@ -552,12 +552,12 @@ func (c *liveClient) take() (ids, gone []string, full bool) {
 	return ids, gone, full
 }
 
-// windowSize is c's window, or max when c has none.
-func (c *liveClient) windowSize(max int) int {
+// windowSize is c's window, or maxRows when c has none.
+func (c *liveClient) windowSize(maxRows int) int {
 	if c.window > 0 {
 		return c.window
 	}
-	return max
+	return maxRows
 }
 
 // hasMore reports whether show-more has rows to show: rows match beyond

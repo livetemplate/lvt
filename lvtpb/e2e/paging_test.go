@@ -15,7 +15,7 @@ import (
 // then 40, then all 45 with no button. Each step sends only the new rows,
 // not the ones already shown.
 func TestPaging_ShowMore(t *testing.T) {
-	s := startServer(t)
+	s := startServer(t, "PB_TEST_ROUTES=true")
 	tok, id := s.signInAPI(t, "users", alice, alicePw)
 	for i := 1; i <= 45; i++ {
 		s.api(t, http.MethodPost, "/api/collections/tasks/records", tok,
@@ -37,6 +37,7 @@ func TestPaging_ShowMore(t *testing.T) {
 	); err != nil {
 		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
 	}
+	subscribers := brokerClients(t, s)
 	before := len(b.framesReceived("tab1"))
 	if err := chromedp.Run(b.ctx, chromedp.Click(more, chromedp.ByQuery), count(40)); err != nil {
 		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
@@ -51,7 +52,28 @@ func TestPaging_ShowMore(t *testing.T) {
 	); err != nil {
 		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
 	}
+	// Each "Show more" replaces the list's subscriber; none is left behind.
+	for deadline := time.Now().Add(5 * time.Second); brokerClients(t, s) != subscribers && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+	}
+	if got := brokerClients(t, s); got != subscribers {
+		t.Errorf("realtime subscribers: %d after two clicks, want %d as before", got, subscribers)
+	}
 	if log := s.log.String(); strings.Contains(log, "lvtpb:") {
 		t.Errorf("the server log has lvtpb warnings:\n%s", log)
 	}
+}
+
+// brokerClients is the app's number of realtime subscribers.
+func brokerClients(t *testing.T, s *server) int {
+	t.Helper()
+	res, err := http.Get(s.url("/test/broker-clients"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var n int
+	if _, err := fmt.Fscan(res.Body, &n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }

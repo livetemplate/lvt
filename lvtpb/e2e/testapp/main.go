@@ -24,7 +24,8 @@
 //	PB_REFUSE_HOOK  "true" refuses every password sign-in with 403 in
 //	                OnRecordAuthWithPasswordRequest, before the password check
 //	PB_TEST_ROUTES  "true" adds POST /test/mark-done/{id}, which saves a task
-//	                with app.Save as a cron job would
+//	                with app.Save as a cron job would, and GET
+//	                /test/broker-clients, the number of realtime subscribers
 package main
 
 import (
@@ -68,6 +69,10 @@ func main() {
 	})
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		if os.Getenv("PB_TEST_ROUTES") == "true" {
+			// The number of realtime subscribers, which live lists are.
+			se.Router.GET("/test/broker-clients", func(e *core.RequestEvent) error {
+				return e.String(http.StatusOK, strconv.Itoa(e.App.SubscriptionsBroker().TotalClients()))
+			})
 			se.Router.POST("/test/mark-done/{id}", func(e *core.RequestEvent) error {
 				rec, err := e.App.FindRecordById("tasks", e.Request.PathValue("id"))
 				if err != nil {

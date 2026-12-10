@@ -61,7 +61,8 @@ func (q QueryDef) Expand(paths ...string) *QueryDef {
 //	<button name="show-more">Show more</button></form>
 //
 // .More.<name> is true while rows are left to show. A list never shows
-// more than Config.MaxRows rows. Without PageSize, a list shows up to
+// more than Config.MaxRows rows, and the server log warns when one
+// reaches it. n below 1 counts as 1. Without PageSize, a list shows up to
 // Config.MaxRows rows at once.
 func (q QueryDef) PageSize(n int) *QueryDef { q.pageSize = max(n, 1); return &q }
 
