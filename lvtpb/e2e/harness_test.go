@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -73,6 +74,7 @@ func startServer(t *testing.T, env ...string) *server {
 	cmd := exec.Command(appBinary)
 	cmd.Env = append(os.Environ(),
 		fmt.Sprintf("PORT=%d", port),
+		"APP_URL="+e2etest.GetChromeTestURL(port),
 		"PB_DATA="+t.TempDir(),
 		"PAGES="+pagesDir,
 		"LVT_DEV_MODE=true",
@@ -254,6 +256,13 @@ func waitReady() chromedp.Action {
 
 func chromeURL(s *server, path string) string {
 	return strings.TrimSuffix(e2etest.GetChromeTestURL(s.port), "/") + path
+}
+
+// chromeHost is the host name that Chrome reaches the app at, for a cookie
+// that a test sets.
+func chromeHost(s *server) string {
+	u, _ := url.Parse(chromeURL(s, ""))
+	return u.Hostname()
 }
 
 // fillSignIn opens the sign-in page and submits it.

@@ -2,8 +2,9 @@
 //
 // Register serves every pages/*.tmpl at /<name>, a live table for each
 // collection at /<collection>, and the account pages: sign-in (with a
-// password, or with a code sent by email when the collection allows it,
-// and both when MFA is on), sign-up, sign-out, password reset, and
+// password, a code sent by email, or another site such as Google, as the
+// collection allows, and with two of them when MFA is on), sign-up,
+// sign-out, password reset, and
 // /account, where a user verifies their email or changes it. The links in
 // PocketBase's reset, verification and email change emails open these
 // pages, and opening a link changes nothing until the user presses its
@@ -71,6 +72,19 @@
 // "*:authWithPassword", counts each visitor apart, and PocketBase's auth
 // request hooks (OnRecordAuthRequest) and login alerts run for page
 // sign-ins. A rule can also name a page's own path, such as "POST /signin".
+//
+// To sign in with another site, turn its provider on in the collection's
+// OAuth2 settings, and register <app URL>/signin/oauth2/return with the
+// provider as the redirect URL. The sign-in page shows a button for each
+// provider. lvtpb leaves Apple out: Apple returns with a post from its own
+// site, which does not carry the cookie that holds the sign-in's state.
+// A rate-limit rule such as "*:authWithOAuth2" counts each visitor apart.
+//
+// Suppose a user signs in with another site, and an account with that
+// email exists but is not verified. PocketBase then links the site to the
+// account, marks it verified and gives it a random password, because
+// whoever made the account may not own the email. The user signs in with
+// the site, or resets the password.
 //
 // A page write that arrives as an HTTP post carries the visitor's address
 // and headers too. Over the WebSocket it carries none, so a collection

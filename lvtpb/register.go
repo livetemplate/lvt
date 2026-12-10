@@ -293,6 +293,8 @@ func (s *server) bindRoutes(se *core.ServeEvent) error {
 		se.Router.Any(p.route, h)
 	}
 	se.Router.POST("/signout", s.signOut)
+	se.Router.POST(oauth2Path+"/{provider}", s.startOAuth2)
+	se.Router.GET(oauth2ReturnPath, s.finishOAuth2)
 	se.Router.GET("/files/{collection}/{record}/{filename}", s.serveFile)
 	se.Router.Any("/{collection}", s.serveCollection)
 	return nil
