@@ -26,13 +26,15 @@ import (
 // signed in as a different user. It reports the time until every page has
 // its frame, the SQL queries per change, and the goroutines still running
 // after all pages close (R1). "plain" lists the collection's own page;
-// "expand" lists it through a named query that expands each task's owner.
+// "expand" lists it through a named query that expands each task's owner;
+// "paged" through a sorted query with a page size of 20, over 30 tasks.
 func BenchmarkLive_Fanout100(b *testing.B) {
-	b.Run("plain", func(b *testing.B) { fanout(b, false) })
-	b.Run("expand", func(b *testing.B) { fanout(b, true) })
+	for _, mode := range []string{"plain", "expand", "paged"} {
+		b.Run(mode, func(b *testing.B) { fanout(b, mode) })
+	}
 }
 
-func fanout(b *testing.B, expand bool) {
+func fanout(b *testing.B, mode string) {
 	const pages = 100
 	app, err := tests.NewTestApp()
 	if err != nil {
@@ -66,13 +68,27 @@ func fanout(b *testing.B, expand bool) {
 	if err := app.Save(task); err != nil {
 		b.Fatal(err)
 	}
+	if mode == "paged" {
+		for i := range 29 {
+			other := core.NewRecord(tasks)
+			other.Set("title", fmt.Sprintf("w%02d", i))
+			if err := app.Save(other); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
 
 	cfg := Config{}
 	key, page, own := "collection:bench_tasks", "collection", "bench_tasks"
-	if expand {
+	switch mode {
+	case "expand":
 		cfg.Pages = fstest.MapFS{"board.tmpl": {Data: []byte(`{{define "title"}}Board{{end}}{{define "page"}}<ul>{{range .Live.board}}<li data-key="{{.id}}">{{.title}} {{with .expand}}{{with .owner}}{{.email}}{{end}}{{end}}</li>{{end}}</ul>{{end}}`)}}
 		cfg.Live = Queries{"board": Query("bench_tasks").Expand("owner")}
 		key, page, own = "board", "board", "board" // as bindRoutes builds an app page
+	case "paged":
+		cfg.Pages = fstest.MapFS{"paged.tmpl": {Data: []byte(`{{define "title"}}Paged{{end}}{{define "page"}}<ul>{{range .Live.paged}}<li data-key="{{.id}}">{{.title}}</li>{{end}}</ul>{{end}}`)}}
+		cfg.Live = Queries{"paged": Query("bench_tasks").Sort("title").PageSize(20)}
+		key, page, own = "paged", "paged", "paged"
 	}
 
 	router, err := apis.NewRouter(app)

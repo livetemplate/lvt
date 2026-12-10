@@ -100,7 +100,7 @@ func TestLive_PagedRows(t *testing.T) {
 	if got := fmt.Sprint(titlesOf(rows)); got != "[t0 t1 t2]" {
 		t.Fatalf("rows = %s, want the oldest three", got)
 	}
-	rows = applyRecheck(rows, []string{"new"}, []Row{{"id": "new", "title": "t5"}}, s.cfg.MaxRows)
+	rows, _ = applyRecheck(rows, []string{"new"}, []Row{{"id": "new", "title": "t5"}}, s.cfg.MaxRows)
 	if len(rows) != 3 {
 		t.Errorf("a create past MaxRows grew the list to %d rows", len(rows))
 	}

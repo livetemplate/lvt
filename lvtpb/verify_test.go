@@ -18,7 +18,7 @@ func TestPassesOnceVerified(t *testing.T) {
 	}{
 		{"verified = true", true},
 		{"verified = true && email = 'bob@audit.test'", false}, // alice is not bob
-		{"email = 'bob@audit.test'", false},                     // verifying would not help
+		{"email = 'bob@audit.test'", false},                    // verifying would not help
 	} {
 		users, _ := a.FindCollectionByNameOrId("users")
 		users.AuthRule = types.Pointer(tc.rule)

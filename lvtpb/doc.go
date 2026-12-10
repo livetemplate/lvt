@@ -30,6 +30,14 @@
 // shows only to users that its collection's view rule lets see it. When a
 // related record changes, the rows that point at it update.
 //
+// A named query with PageSize shows a page of rows at first. A form that
+// posts its name in a "list" field to the show-more action shows the next
+// page: <input type="hidden" name="list" value="open"> and
+// <button name="show-more">. .More.<name> is true while rows are left. The
+// list stays live: a new row that sorts into it pushes the last one out,
+// and when a row leaves, the next one moves in. With JavaScript off, the
+// post reloads the page at its first page.
+//
 // A file field takes uploads from an <input type="file" name="<field>"> in
 // a form with enctype="multipart/form-data". The field's MaxSize, MimeTypes
 // and MaxSelect set the upload limits, read on each page load; a refused
@@ -132,6 +140,7 @@
 // at /<name> and lvt gen page writes no page for it.
 //
 // A live list holds at most Config.MaxRows rows (500 by default), the
-// oldest first. Once a list is full, a new row is saved but does not show
-// on the page, and the server log warns. There is no paging yet.
+// oldest first, also when its pages are shown one by one with PageSize.
+// Once a list without PageSize is full, a new row is saved but does not
+// show on the page, and the server log warns.
 package lvtpb
