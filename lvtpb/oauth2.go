@@ -141,7 +141,9 @@ func (s *server) finishOAuth2(e *core.RequestEvent) error {
 		return err
 	}
 	if ans.Status == http.StatusBadRequest {
-		s.app.Logger().Warn("lvtpb: OAuth2 sign-in refused", "provider", saved.Get("provider"), "answer", string(ans.raw))
+		s.app.Logger().Warn("lvtpb: OAuth2 sign-in refused", "provider", saved.Get("provider"), "message", ans.str("message"))
+		// With a first step pending, the 400 may be its expired mfaId, so the
+		// steps start over, as for a password; otherwise signedIn says so.
 		if mfa != "" {
 			if err := s.startOver(r); err != nil {
 				return err

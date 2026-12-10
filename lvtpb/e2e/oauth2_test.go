@@ -91,6 +91,29 @@ func TestOAuth2_ForgedStateRefused(t *testing.T) {
 	}
 }
 
+// TestOAuth2_CancelledOrTurnedOff: a sign-in that the visitor cancels at
+// the provider, and a provider that is not turned on, sign nobody in and
+// say why on the sign-in page.
+func TestOAuth2_CancelledOrTurnedOff(t *testing.T) {
+	s := startServer(t, "PB_OIDC=sub-carol:carol@example.com:Carol")
+	b := newBrowser(t, startChrome(t))
+	if err := chromedp.Run(b.ctx,
+		chromedp.Navigate(chromeURL(s, "/signin")),
+		network.SetCookie("lvtpb_oauth2", "provider=oidc&state=s1&verifier=v").WithDomain(chromeHost(s)).WithPath("/signin/oauth2"),
+		chromedp.Navigate(chromeURL(s, "/signin/oauth2/return?error=access_denied&state=s1")),
+		e2etest.WaitForText(`body`, "did not finish", 10*time.Second),
+
+		chromedp.SetAttributeValue(`form[action="/signin/oauth2/oidc"]`, "action", "/signin/oauth2/github", chromedp.ByQuery),
+		chromedp.Click(`form[action="/signin/oauth2/github"] button`, chromedp.ByQuery),
+		e2etest.WaitForText(`body`, "Signing in with that site is turned off.", 10*time.Second),
+	); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+	}
+	if names := cookieNames(t, b, s); names["pb_auth"] || names["lvtpb_oauth2"] {
+		t.Errorf("cookies after a refused sign-in: %v", names)
+	}
+}
+
 // TestOAuth2_MFAPasswordThenSite: with MFA on and sign-in codes off, a
 // password is the first step and the other site the second. Alice is
 // verified: for an unverified account, the site's sign-in resets the
