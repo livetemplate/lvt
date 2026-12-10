@@ -11,7 +11,6 @@ import (
 	"slices"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
-	"github.com/livetemplate/livetemplate"
 )
 
 // routeHeaderSkip lists the visitor's headers that a call into PocketBase's
@@ -45,14 +44,19 @@ func (s *server) authRoute(from *http.Request, path string, auth *core.Record, b
 	if err != nil {
 		return routeAnswer{}, err
 	}
-	status, out, err := s.serveRoute(from, auth, http.MethodPost,
-		"/api/collections/"+url.PathEscape(s.cfg.AuthCollection)+"/"+path, bytes.NewReader(raw), "application/json")
+	status, out, err := s.serveRoute(from, auth, http.MethodPost, s.authPath(path), bytes.NewReader(raw), "application/json")
 	if err != nil {
 		return routeAnswer{}, err
 	}
 	ans := routeAnswer{Status: status, raw: out}
 	_ = json.Unmarshal(out, &ans.Body) // a 204 has no body
 	return ans, nil
+}
+
+// authPath is the path of PocketBase's auth route name for the auth
+// collection.
+func (s *server) authPath(name string) string {
+	return "/api/collections/" + url.PathEscape(s.cfg.AuthCollection) + "/" + name
 }
 
 // serveRoute sends a request to the app's own router, as the visitor who
@@ -117,7 +121,7 @@ func (a routeAnswer) fieldErrors() error {
 
 // limited reports whether PocketBase's rate limit refused the step, and if
 // so says so on the page.
-func limited(ctx *livetemplate.Context, ans routeAnswer) bool {
+func limited(ctx reply, ans routeAnswer) bool {
 	if ans.Status != http.StatusTooManyRequests {
 		return false
 	}

@@ -13,6 +13,11 @@
     <button name="email-code" class="secondary">Email me a sign-in code</button>
   </form>
   {{end}}
+  {{range .OAuth2}}
+  <form method="post" action="/signin/oauth2/{{.Name}}" lvt-form:no-intercept data-key="{{.Name}}">
+    <button class="secondary">Continue with {{.DisplayName}}</button>
+  </form>
+  {{end}}
   <p><a href="/signup">Create an account</a> · <a href="/forgot-password">Forgot your password?</a></p>
 </article>
 {{end}}

@@ -33,6 +33,8 @@ type State struct {
 	// CodeSignIn is true on the account pages when the auth collection lets
 	// users sign in with a code sent by email.
 	CodeSignIn bool
+	// OAuth2 lists the sites that the sign-in page offers to sign in with.
+	OAuth2 []OAuth2Provider
 	// Collection and Fields describe the collection of the generic page.
 	Collection string
 	Fields     []string

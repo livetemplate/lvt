@@ -67,9 +67,18 @@ func (s *server) cookie(name, value, path string, maxAge int) *http.Cookie {
 	}
 }
 
-// cookieValue returns the value of the request's cookie name, or "".
+// cookieValue returns the value of the cookie name of the action's
+// request, or "" (always over a WebSocket).
 func cookieValue(ctx *livetemplate.Context, name string) string {
-	c, err := ctx.GetCookie(name)
+	return requestCookie(ctx.Request(), name)
+}
+
+// requestCookie returns the value of r's cookie name, or "" when r is nil.
+func requestCookie(r *http.Request, name string) string {
+	if r == nil {
+		return ""
+	}
+	c, err := r.Cookie(name)
 	if err != nil {
 		return ""
 	}
@@ -130,6 +139,7 @@ func (c *authController) Mount(st State, ctx *livetemplate.Context) (State, erro
 	st.Auth = c.s.authRow(c.s.authRecord(ctx.UserID()))
 	if col, err := c.s.authCollection(); err == nil {
 		st.CodeSignIn = col.OTP.Enabled
+		st.OAuth2 = oauth2Providers(col)
 	}
 	return st, joinUserTopic(ctx)
 }
@@ -138,12 +148,18 @@ func (c *authController) Mount(st State, ctx *livetemplate.Context) (State, erro
 // limit refused.
 const errTooMany = "Too many attempts. Wait a minute, then try again."
 
-// collectionRefusal is the message for a sign-in step that PocketBase refused with
-// 403. It is chosen from the collection's settings, not from PocketBase's
-// message: password sign-in is off, or the auth rule refused the account.
-func collectionRefusal(col *core.Collection) string {
-	if !col.PasswordAuth.Enabled {
+// collectionRefusal is the message for a sign-in step by method (one of
+// PocketBase's MFA method names) that PocketBase refused with 403. It is
+// chosen from the collection's settings, not from PocketBase's message:
+// the method is off, or the auth rule refused the account.
+func collectionRefusal(col *core.Collection, method string) string {
+	switch {
+	case method == core.MFAMethodPassword && !col.PasswordAuth.Enabled:
 		return "Signing in with a password is turned off."
+	case method == core.MFAMethodOTP && !col.OTP.Enabled:
+		return "Signing in with a code is turned off."
+	case method == core.MFAMethodOAuth2 && !col.OAuth2.Enabled:
+		return "Signing in with another site is turned off."
 	}
 	return "This account cannot sign in."
 }
@@ -160,7 +176,7 @@ func (c *authController) SignIn(st State, ctx *livetemplate.Context) (State, err
 	}
 	email := strings.TrimSpace(ctx.GetString("email"))
 	body := map[string]any{"identity": email, "password": ctx.GetString("password")}
-	mfa := c.s.signInStep(ctx).Get("mfa")
+	mfa := signInStep(ctx.Request()).Get("mfa")
 	if mfa != "" {
 		body["mfaId"] = mfa
 	}
@@ -172,36 +188,36 @@ func (c *authController) SignIn(st State, ctx *livetemplate.Context) (State, err
 	// 400. Either way the steps start over, or a stale step would refuse
 	// every later password.
 	if mfa != "" && ans.Status == http.StatusBadRequest {
-		if err := ctx.SetCookie(c.s.signInStepCookie(nil, -1)); err != nil {
-			return st, err
-		}
-		ctx.SetFlash("error", "That did not work. Sign in again from the start.")
-		return st, nil
+		return st, c.s.startOver(ctx)
 	}
-	return st, c.signedIn(ctx, col, ans, errSignIn, func(mfaID string) error {
+	return st, signedIn(ctx, c.s, col, core.MFAMethodPassword, ans, errSignIn, func(mfaID string) error {
 		return c.sendCode(ctx, col, email, mfaID)
 	})
 }
 
 // EmailCode emails a sign-in code through PocketBase's request-otp route.
 // PocketBase answers alike for an email with no account, and sends that
-// one nothing.
+// one nothing. When another method was the first of two MFA steps, the
+// code finishes the sign-in.
 func (c *authController) EmailCode(st State, ctx *livetemplate.Context) (State, error) {
 	col, err := c.s.authCollection()
 	if err != nil {
 		return st, err
 	}
-	return st, c.sendCode(ctx, col, strings.TrimSpace(ctx.GetString("email")), "")
+	return st, c.sendCode(ctx, col, strings.TrimSpace(ctx.GetString("email")), signInStep(ctx.Request()).Get("mfa"))
 }
 
 // sendCode asks PocketBase to email a code, keeps its otpId (and the mfaId
-// of a password that came first) in the sign-in cookie, and opens the code
-// page.
+// of a step that came first) in the sign-in cookie, and opens the code
+// page. With codes off, a first MFA step must finish with another site.
 func (c *authController) sendCode(ctx *livetemplate.Context, col *core.Collection, email, mfaID string) error {
 	if !col.OTP.Enabled {
-		if mfaID != "" {
-			ctx.SetFlash("error", "This app needs a second sign-in step, which these pages cannot do: it needs sign-in codes turned on.")
-		} else {
+		switch {
+		case mfaID != "" && len(oauth2Providers(col)) > 0:
+			return c.s.anotherStep(ctx, mfaID)
+		case mfaID != "":
+			ctx.SetFlash("error", "This app needs a second sign-in step, which these pages cannot do: it needs sign-in codes or another site turned on.")
+		default:
 			ctx.SetFlash("error", "Signing in with a code is turned off.")
 		}
 		return nil
@@ -241,7 +257,7 @@ func (c *authController) SignInCode(st State, ctx *livetemplate.Context) (State,
 	if err != nil {
 		return st, err
 	}
-	step := c.s.signInStep(ctx)
+	step := signInStep(ctx.Request())
 	if step.Get("otp") == "" {
 		ctx.SetFlash("error", "The code has expired. Ask for a new one.")
 		return st, ctx.Redirect("/signin", http.StatusSeeOther)
@@ -254,7 +270,7 @@ func (c *authController) SignInCode(st State, ctx *livetemplate.Context) (State,
 	if err != nil {
 		return st, err
 	}
-	return st, c.signedIn(ctx, col, ans, "That code is wrong or has expired.", func(mfaID string) error {
+	return st, signedIn(ctx, c.s, col, core.MFAMethodOTP, ans, "That code is wrong or has expired.", func(mfaID string) error {
 		if err := ctx.SetCookie(c.s.signInStepCookie(url.Values{"mfa": {mfaID}}, signInStepAge)); err != nil {
 			return err
 		}
@@ -263,11 +279,11 @@ func (c *authController) SignInCode(st State, ctx *livetemplate.Context) (State,
 	})
 }
 
-// signedIn finishes a sign-in step from PocketBase's answer: the cookie and
-// a redirect on success, a message on the page for a refusal. wrong is the
-// message for wrong details. secondStep runs when MFA asks for another
-// method, with PocketBase's mfaId.
-func (c *authController) signedIn(ctx *livetemplate.Context, col *core.Collection, ans routeAnswer, wrong string, secondStep func(mfaID string) error) error {
+// signedIn finishes a sign-in step by method from PocketBase's answer: the
+// cookie and a redirect on success, a message on the page for a refusal.
+// wrong is the message for wrong details. secondStep runs when MFA asks for
+// another method, with PocketBase's mfaId.
+func signedIn(ctx reply, s *server, col *core.Collection, method string, ans routeAnswer, wrong string, secondStep func(mfaID string) error) error {
 	if limited(ctx, ans) {
 		return nil
 	}
@@ -277,10 +293,10 @@ func (c *authController) signedIn(ctx *livetemplate.Context, col *core.Collectio
 		if token == "" {
 			return errors.New("lvtpb: the sign-in answer has no token")
 		}
-		if err := ctx.SetCookie(c.s.authCookie(token, 0)); err != nil {
+		if err := ctx.SetCookie(s.authCookie(token, 0)); err != nil {
 			return err
 		}
-		if err := ctx.SetCookie(c.s.signInStepCookie(nil, -1)); err != nil {
+		if err := ctx.SetCookie(s.signInStepCookie(nil, -1)); err != nil {
 			return err
 		}
 		return ctx.Redirect("/", http.StatusSeeOther)
@@ -293,7 +309,7 @@ func (c *authController) signedIn(ctx *livetemplate.Context, col *core.Collectio
 		ctx.SetFlash("error", wrong)
 		return nil
 	case http.StatusForbidden:
-		ctx.SetFlash("error", collectionRefusal(col))
+		ctx.SetFlash("error", collectionRefusal(col, method))
 		return nil
 	}
 	return fmt.Errorf("lvtpb: sign-in answered %d", ans.Status)
@@ -312,10 +328,18 @@ const (
 	signInStepAge        = 10 * 60
 )
 
-// signInStep reads the sign-in cookie, or returns empty values.
-func (s *server) signInStep(ctx *livetemplate.Context) url.Values {
-	step, _ := url.ParseQuery(cookieValue(ctx, signInStepCookieName))
+// signInStep reads the sign-in cookie of r, or returns empty values.
+func signInStep(r *http.Request) url.Values {
+	step, _ := url.ParseQuery(requestCookie(r, signInStepCookieName))
 	return step
+}
+
+// startOver deletes the sign-in cookie and says to sign in from the
+// start. It answers a second step that PocketBase refused: the first
+// step's mfaId has expired, or the second step was wrong.
+func (s *server) startOver(r reply) error {
+	r.SetFlash("error", "That did not work. Sign in again from the start.")
+	return r.SetCookie(s.signInStepCookie(nil, -1))
 }
 
 // SignUp creates the account through PocketBase's own create route, so
@@ -363,10 +387,10 @@ func (c *authController) SignUp(st State, ctx *livetemplate.Context) (State, err
 		return st, err
 	}
 	if ans.Status == http.StatusForbidden {
-		ctx.SetFlash("success", "Your account is ready. "+collectionRefusal(col))
+		ctx.SetFlash("success", "Your account is ready. "+collectionRefusal(col, core.MFAMethodPassword))
 		return st, nil
 	}
-	return st, c.signedIn(ctx, col, ans, "Your account is ready. Sign in with it.", func(mfaID string) error {
+	return st, signedIn(ctx, c.s, col, core.MFAMethodPassword, ans, "Your account is ready. Sign in with it.", func(mfaID string) error {
 		return c.sendCode(ctx, col, email, mfaID)
 	})
 }

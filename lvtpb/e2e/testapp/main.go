@@ -5,6 +5,7 @@
 //	PB_DATA         data directory
 //	PAGES           page templates directory (default ./pages next to the binary's source)
 //	SEED_USERS      "email:password,..." users
+//	SEED_VERIFIED   "true" marks the SEED_USERS as verified
 //	SEED_SUPERUSER  "email:password"
 //	PB_AUTH_RULE    the auth rule of the users collection
 //	PB_USERS_LIST_RULE the list rule of the users collection
@@ -14,6 +15,10 @@
 //	PB_MFA          "true" turns MFA on for users
 //	PB_OTP          "true" lets users sign in with an emailed code
 //	PB_OAUTH2       "true" turns on OAuth2 with a dummy Google provider
+//	PB_OIDC         "sub:email:name" turns on OAuth2 with a fake OpenID
+//	                provider on a port of its own, which signs in as that
+//	                account
+//	APP_URL         the app URL in PocketBase's settings
 //	PB_MAIL_LOG     "true" prints each email instead of sending it
 //	PB_AUTH_HOOK    "true" prints each sign-in that OnRecordAuthRequest sees
 //	PB_TEST_ROUTES  "true" adds POST /test/mark-done/{id}, which saves a task
@@ -23,8 +28,11 @@ package main
 import (
 	"fmt"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
+	"strconv"
 	"strings"
 
 	"ganigeorgiev.com/pocketbase/pocketbase"
@@ -32,6 +40,7 @@ import (
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 	"github.com/livetemplate/livetemplate"
 	"github.com/livetemplate/lvt/lvtpb"
+	"github.com/livetemplate/lvt/lvtpb/internal/fakeoidc"
 )
 
 func main() {
@@ -112,6 +121,28 @@ func seed(app core.App) error {
 		users.OAuth2.Enabled = true
 		users.OAuth2.Providers = []core.OAuth2ProviderConfig{{Name: "google", ClientId: "test-client", ClientSecret: "test-secret"}}
 	}
+	if sub, rest, ok := strings.Cut(os.Getenv("PB_OIDC"), ":"); ok {
+		port, err := serveFakeOIDC(sub, rest)
+		if err != nil {
+			return err
+		}
+		// The browser opens the authorize page, at the host it reaches the
+		// app on; PocketBase calls the token and userinfo endpoints itself.
+		appURL, err := url.Parse(os.Getenv("APP_URL"))
+		if err != nil {
+			return err
+		}
+		users.OAuth2.Enabled = true
+		users.OAuth2.Providers = append(users.OAuth2.Providers, fakeoidc.Config(
+			"http://"+net.JoinHostPort(appURL.Hostname(), port)+"/authorize", "http://127.0.0.1:"+port))
+	}
+	if appURL := os.Getenv("APP_URL"); appURL != "" {
+		settings := app.Settings()
+		settings.Meta.AppURL = appURL
+		if err := app.Save(settings); err != nil {
+			return err
+		}
+	}
 	if err := app.Save(users); err != nil {
 		return err
 	}
@@ -140,11 +171,11 @@ func seed(app core.App) error {
 	}
 
 	for _, cred := range strings.Split(os.Getenv("SEED_USERS"), ",") {
-		if err := ensureAccount(app, "users", cred); err != nil {
+		if err := ensureAccount(app, "users", cred, os.Getenv("SEED_VERIFIED") == "true"); err != nil {
 			return err
 		}
 	}
-	return ensureAccount(app, core.CollectionNameSuperusers, os.Getenv("SEED_SUPERUSER"))
+	return ensureAccount(app, core.CollectionNameSuperusers, os.Getenv("SEED_SUPERUSER"), false)
 }
 
 // tasksController adds a Go action to the tasks page. Its writes go
@@ -166,7 +197,22 @@ func (c *tasksController) ClearDone(s lvtpb.State, ctx *livetemplate.Context) (l
 	return s, nil
 }
 
-func ensureAccount(app core.App, collection, cred string) error {
+// serveFakeOIDC serves a fake OpenID provider that signs in as sub with
+// "email:name", outside PocketBase's router, which refuses the provider's
+// Authorization headers. It returns the port.
+func serveFakeOIDC(sub, emailName string) (string, error) {
+	ln, err := net.Listen("tcp", "0.0.0.0:0")
+	if err != nil {
+		return "", err
+	}
+	p := fakeoidc.New()
+	email, name, _ := strings.Cut(emailName, ":")
+	p.SignInAs(sub, email, name)
+	go func() { _ = http.Serve(ln, p) }()
+	return strconv.Itoa(ln.Addr().(*net.TCPAddr).Port), nil
+}
+
+func ensureAccount(app core.App, collection, cred string, verified bool) error {
 	email, password, ok := strings.Cut(cred, ":")
 	if !ok {
 		return nil
@@ -181,6 +227,9 @@ func ensureAccount(app core.App, collection, cred string) error {
 	rec := core.NewRecord(col)
 	rec.SetEmail(email)
 	rec.SetPassword(password)
+	if verified {
+		rec.SetVerified(true)
+	}
 	if err := app.Save(rec); err != nil {
 		return fmt.Errorf("seed %s %s: %w", collection, email, err)
 	}

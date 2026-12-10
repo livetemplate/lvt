@@ -71,33 +71,15 @@ func TestAuth_AuthRuleRefusesSignIn(t *testing.T) {
 func TestAuth_StaleMFAStepStartsOver(t *testing.T) {
 	s := startServer(t, "PB_MFA=true", "PB_OTP=true", "PB_MAIL_LOG=true")
 	b := newBrowser(t, startChrome(t))
-	host := strings.TrimPrefix(strings.TrimSuffix(chromeURL(s, ""), "/"), "http://")
-	host = strings.Split(host, ":")[0]
 	if err := chromedp.Run(b.ctx,
 		chromedp.Navigate(chromeURL(s, "/signin")),
-		network.SetCookie("lvtpb_signin", "mfa=stale-mfa-id").WithDomain(host).WithPath("/signin"),
+		network.SetCookie("lvtpb_signin", "mfa=stale-mfa-id").WithDomain(chromeHost(s)).WithPath("/signin"),
 		fillSignIn(s, alice, alicePw),
 		e2etest.WaitForText(`body`, "Sign in again from the start", 10*time.Second),
 		fillSignIn(s, alice, alicePw),
 		e2etest.WaitForText(`body`, "Enter the code we emailed you", 10*time.Second),
 	); err != nil {
 		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
-	}
-}
-
-// TestAuth_MFAWithoutCodesRefused: with MFA on and sign-in codes off, the
-// second step can only be OAuth2, which these pages lack, so they say so
-// and hand out no cookie. (PocketBase needs two methods on for MFA.)
-func TestAuth_MFAWithoutCodesRefused(t *testing.T) {
-	s := startServer(t, "PB_MFA=true", "PB_OAUTH2=true")
-	b := newBrowser(t, startChrome(t))
-	err := chromedp.Run(b.ctx, fillSignIn(s, alice, alicePw),
-		e2etest.WaitForText(`body`, "second sign-in step", 10*time.Second))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if html := bodyHTML(t, b.ctx); strings.Contains(html, `data-testid="auth-email"`) {
-		t.Fatalf("signed in with one step of two:\n%s", html)
 	}
 }
 
