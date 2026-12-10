@@ -140,7 +140,46 @@ A page has no HTTP request of its own. So lvtpb refuses to list a collection who
 
 These pages come built in, for the `users` collection: `/signup`, `/signin`, `/signout` (a POST from the sign-out button), `/forgot-password` and `/account`, where a user verifies their email or changes it. To change one, add a file with the same name to `pages/`, for example `pages/signin.tmpl`. The same works for `layout.tmpl` and `index.tmpl`.
 
-The links in PocketBase's emails open these pages. In the dashboard settings, set the mail server so that the emails go out, and the app URL so that their links point at your site. To let users sign in with a code sent by email, turn on OTP for `users` in the dashboard, or set `users.OTP.Enabled = true` in a migration. With MFA on as well, a sign-in needs the password and a code.
+The links in PocketBase's emails open these pages. In the dashboard settings, set the mail server so that the emails go out, and the app URL so that their links point at your site.
+
+The sign-in page shows only the methods that the `users` collection turns on:
+
+- A code sent by email: turn on OTP for `users` in the dashboard, or set `users.OTP.Enabled = true` in a migration.
+- Another site, such as Google or GitHub: turn on its provider under OAuth2 for `users` in the dashboard. Register `<app URL>/signin/oauth2/return` with the provider as the redirect URL. The sign-in page then shows a "Continue with" button for it. Apple is not offered.
+- MFA: with MFA on, a sign-in needs two of the methods above, for example the password and a code.
+
+To let only users with a verified email sign in, set the auth rule of `users` to `verified = true` with this migration. The sign-up and sign-in pages then email an unverified user a link to verify their email. The user follows the link and presses its button, then signs in. The mail server must be set, or the link never arrives.
+
+```go
+// pb_migrations/1765000001_users_verified.go
+package pb_migrations
+
+import (
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	m "ganigeorgiev.com/pocketbase/pocketbase/migrations"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
+)
+
+func init() {
+	m.Register(func(app core.App) error {
+		users, err := app.FindCollectionByNameOrId("users")
+		if err != nil {
+			return err
+		}
+		users.AuthRule = types.Pointer("verified = true")
+		return app.Save(users)
+	}, func(app core.App) error {
+		users, err := app.FindCollectionByNameOrId("users")
+		if err != nil {
+			return err
+		}
+		users.AuthRule = types.Pointer("")
+		return app.Save(users)
+	})
+}
+```
+
+A user who signs in with another site gets a verified account. If an account with that email exists but is not verified, PocketBase links the site to it and gives it a new random password, because whoever made the account may not own the email.
 
 ## Add a Go action
 
@@ -196,6 +235,25 @@ lvtpb.Register(app, lvtpb.Config{
 
 A page shows it as `{{range .Live.open}}`. The name must appear like that in the page's own file.
 
+## Show a related record
+
+A named query can expand a relation field, as `?expand=` does in PocketBase's REST API. This query lists the tasks with their owner:
+
+```go
+lvtpb.Register(app, lvtpb.Config{
+	Pages: pages,
+	Live:  lvtpb.Queries{"board": lvtpb.Query("tasks").Expand("owner")},
+})
+```
+
+A page shows the owner's name from `.expand`:
+
+```html
+{{range .Live.board}}<li data-key="{{.id}}">{{.title}} · {{with .expand}}{{with .owner}}{{.name}}{{end}}{{end}}</li>{{end}}
+```
+
+A related record shows only to users that its collection's view rule lets see it. The view rule of `users` lets each user view only themselves. So with the tasks above, which only their owner sees, each user sees their own name. If other users see a task, its owner shows to them only after you loosen that rule, for example to `@request.auth.id != ''` in a migration. Then every signed-in user can read every user's name and avatar, but not their email, unless the user sets `emailVisibility`. When a related record changes, the rows that point at it update.
+
 ## Check your work
 
 1. Run `go run . serve` and open `http://127.0.0.1:8090/signup`. Sign up as two users in two browsers.
@@ -228,6 +286,7 @@ Copy only the binary. It makes `pb_data/` beside itself and runs the migrations 
 
 - A page called `tasks.tmpl` gets the create, update and delete actions for the `tasks` collection. A page with another name can show `.Live.tasks` but has no built-in actions.
 - An `app.Save` in your own Go code skips the collection rules. Use `c.As(ctx)` in an action instead.
+- `Expand` takes relation fields only. A back-relation such as `tasks_via_owner` stops the app at start, with an error that says so.
 - A view collection does not update live. A page shows its rows as they were when the page loaded.
 - A live list holds at most 500 rows, the oldest first. Change it with `Config.MaxRows`.
 - PocketBase's module path is `ganigeorgiev.com/pocketbase/pocketbase`, not a GitHub path.

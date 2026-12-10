@@ -100,6 +100,14 @@
 // reconnects or reloads. A new email or password signs the user's pages
 // out.
 //
+// When the auth rule of the auth collection, such as "verified = true",
+// refuses a correct password only because the email is not verified, the
+// sign-up and sign-in pages email a verification link and say so.
+// PocketBase checks the password first, so this tells nobody
+// else which emails have accounts. The link's page verifies the email
+// without a sign-in. PocketBase sends at most one such email per account
+// every 2 minutes.
+//
 // The sign-up page shows PocketBase's own validation errors, so it tells
 // whether an email already has an account, as PocketBase's REST API does.
 // The sign-in and reset pages do not.

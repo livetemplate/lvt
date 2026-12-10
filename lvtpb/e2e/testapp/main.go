@@ -21,6 +21,8 @@
 //	APP_URL         the app URL in PocketBase's settings
 //	PB_MAIL_LOG     "true" prints each email instead of sending it
 //	PB_AUTH_HOOK    "true" prints each sign-in that OnRecordAuthRequest sees
+//	PB_REFUSE_HOOK  "true" refuses every password sign-in with 403 in
+//	                OnRecordAuthWithPasswordRequest, before the password check
 //	PB_TEST_ROUTES  "true" adds POST /test/mark-done/{id}, which saves a task
 //	                with app.Save as a cron job would
 package main
@@ -81,6 +83,11 @@ func main() {
 		app.OnRecordAuthRequest().BindFunc(func(e *core.RecordAuthRequestEvent) error {
 			fmt.Printf("AUTH_HOOK email=%s method=%s ip=%s\n", e.Record.Email(), e.AuthMethod, e.RealIP())
 			return e.Next()
+		})
+	}
+	if os.Getenv("PB_REFUSE_HOOK") == "true" {
+		app.OnRecordAuthWithPasswordRequest().BindFunc(func(e *core.RecordAuthWithPasswordRequestEvent) error {
+			return e.ForbiddenError("Sign-in is paused.", nil)
 		})
 	}
 	if os.Getenv("PB_MAIL_LOG") == "true" {
