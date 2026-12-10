@@ -192,7 +192,7 @@ func (c *authController) SignIn(st State, ctx *livetemplate.Context) (State, err
 		return st, c.s.startOver(ctx)
 	}
 	if ans.Status == http.StatusForbidden {
-		if sent, err := c.verifyFirst(ctx, col, email, ""); sent || err != nil {
+		if sent, err := c.verifyFirst(ctx, col, email, ctx.GetString("password"), ""); sent || err != nil {
 			return st, err
 		}
 	}
@@ -201,18 +201,19 @@ func (c *authController) SignIn(st State, ctx *livetemplate.Context) (State, err
 	})
 }
 
-// verifyFirst answers a password sign-in that the auth rule refused only
-// because the account's email is not verified yet: it emails a
-// verification link and says so, after prefix. It reports whether it did.
-// PocketBase checks the password before the auth rule, so only the
-// account's owner gets here: the page tells nobody else which emails have
-// accounts.
-func (c *authController) verifyFirst(ctx *livetemplate.Context, col *core.Collection, email, prefix string) (bool, error) {
+// verifyFirst answers a password sign-in that PocketBase refused with 403
+// when the auth rule refuses the account only because its email is not
+// verified yet: it emails a verification link and says so, after prefix.
+// It reports whether it did. It checks the password itself rather than
+// trust the 403, which an app's own auth hook can also send, so only the
+// account's owner gets the link: the page tells nobody else which emails
+// have accounts.
+func (c *authController) verifyFirst(ctx *livetemplate.Context, col *core.Collection, email, password, prefix string) (bool, error) {
 	if !col.PasswordAuth.Enabled {
-		return false, nil // the 403 came before the password check
+		return false, nil
 	}
 	rec, err := c.s.app.FindAuthRecordByEmail(col, email)
-	if err != nil || rec.Verified() || !c.s.passesOnceVerified(rec) {
+	if err != nil || !rec.ValidatePassword(password) || rec.Verified() || !c.s.passesOnceVerified(rec) {
 		return false, nil
 	}
 	return true, c.s.sendVerification(ctx, rec.Email(), prefix+"Verify your email to sign in: we sent a link to "+rec.Email()+".")
@@ -432,7 +433,7 @@ func (c *authController) SignUp(st State, ctx *livetemplate.Context) (State, err
 		return st, err
 	}
 	if ans.Status == http.StatusForbidden {
-		if sent, err := c.verifyFirst(ctx, col, email, accountReady); sent || err != nil {
+		if sent, err := c.verifyFirst(ctx, col, email, password, accountReady); sent || err != nil {
 			return st, err
 		}
 		ctx.SetFlash("success", accountReady+collectionRefusal(col, core.MFAMethodPassword))
