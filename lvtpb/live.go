@@ -383,8 +383,13 @@ func (s *server) recheck(c *liveClient, rows []Row) []Row {
 	return rows
 }
 
-// readAgain reads c's whole window again.
+// readAgain reads c's whole window again. It marks the read first, so a
+// change during it to a row that is moving in is queued (holds), and hold
+// clears the mark.
 func (s *server) readAgain(c *liveClient) []Row {
+	c.mu.Lock()
+	c.reading = true
+	c.mu.Unlock()
 	fresh, more, err := s.readWindow(c.src, c.user(), c.windowSize(s.cfg.MaxRows))
 	if err != nil {
 		s.app.Logger().Error("lvtpb: read live rows", "list", c.src.name, "error", err)
