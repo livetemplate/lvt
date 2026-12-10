@@ -159,18 +159,21 @@ func (c *authController) SendVerification(st State, ctx *livetemplate.Context) (
 		ctx.SetFlash("error", "Sign in first.")
 		return st, nil
 	}
-	ans, err := c.s.authRoute(ctx.Request(), "request-verification", nil, map[string]any{"email": auth.Email()})
-	if err != nil {
-		return st, err
-	}
-	if limited(ctx, ans) {
-		return st, nil
+	return st, c.s.sendVerification(ctx, auth.Email(), "A verification link is on its way to "+auth.Email()+".")
+}
+
+// sendVerification asks PocketBase's request-verification route to email
+// a verification link to email, and shows done.
+func (s *server) sendVerification(ctx *livetemplate.Context, email, done string) error {
+	ans, err := s.authRoute(ctx.Request(), "request-verification", nil, map[string]any{"email": email})
+	if err != nil || limited(ctx, ans) {
+		return err
 	}
 	if ans.Status != http.StatusNoContent {
-		return st, fmt.Errorf("lvtpb: request-verification answered %d", ans.Status)
+		return fmt.Errorf("lvtpb: request-verification answered %d", ans.Status)
 	}
-	ctx.SetFlash("success", "A verification link is on its way to "+auth.Email()+".")
-	return st, nil
+	ctx.SetFlash("success", done)
+	return nil
 }
 
 // ConfirmVerification verifies the email of the link's account, through
@@ -191,6 +194,10 @@ func (c *authController) ConfirmVerification(st State, ctx *livetemplate.Context
 	switch {
 	case ans.Status == http.StatusNoContent:
 		_ = ctx.SetCookie(c.s.linkCookie(verifyLink, "", -1))
+		if ctx.UserID() == "" { // verified before the first sign-in
+			ctx.SetFlash("success", "Your email is verified. Sign in.")
+			return st, ctx.Redirect("/signin", http.StatusSeeOther)
+		}
 		ctx.SetFlash("success", "Your email is verified.")
 		return st, ctx.Redirect("/account", http.StatusSeeOther)
 	case badField(ans, "token"):

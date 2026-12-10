@@ -50,6 +50,43 @@ func openOnly(t *testing.T, s *server, link string) {
 	resp.Body.Close()
 }
 
+// TestAccounts_VerifyBeforeFirstSignIn: with the auth rule
+// "verified = true", sign-up sends the verification link, its button
+// verifies the email without a sign-in, and then the user signs in. A
+// wrong password sends no link.
+func TestAccounts_VerifyBeforeFirstSignIn(t *testing.T) {
+	s := startServer(t, "PB_AUTH_RULE=verified = true", "PB_MAIL_LOG=true")
+	b := newBrowser(t, startChrome(t))
+	const carol, carolPw = "carol@example.com", "carol-password"
+	if err := chromedp.Run(b.ctx, signUp(s, carol, carolPw),
+		e2etest.WaitForText(`body`, "Verify your email to sign in", 10*time.Second),
+	); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+	}
+	link := emailedLink(t, s, carol, "confirm-verification")
+
+	if err := chromedp.Run(b.ctx, fillSignIn(s, carol, "wrong-password"),
+		e2etest.WaitForText(`body`, "Wrong email or password.", 10*time.Second),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(s.log.String(), "MAIL to="+carol); n != 1 {
+		t.Errorf("%d emails to carol, want 1: a wrong password must send none", n)
+	}
+
+	if err := chromedp.Run(b.ctx,
+		chromedp.Navigate(chromeURL(s, link)),
+		chromedp.WaitVisible(`button[name="confirm-verification"]`, chromedp.ByQuery),
+		chromedp.Click(`button[name="confirm-verification"]`, chromedp.ByQuery),
+		e2etest.WaitForText(`body`, "Your email is verified. Sign in.", 10*time.Second),
+	); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+	}
+	if err := signIn(b.ctx, s, carol, carolPw); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+	}
+}
+
 // TestAccounts_Verify: the account page sends a verification link, the link
 // opens lvtpb's page, opening it alone changes nothing, and the button
 // verifies the email.

@@ -56,7 +56,7 @@ func TestAuth_SignUpSignInOut(t *testing.T) {
 // TestAuth_AuthRuleRefusesSignIn: the collection's auth rule applies to the
 // sign-in page as it does to the REST API.
 func TestAuth_AuthRuleRefusesSignIn(t *testing.T) {
-	s := startServer(t, "PB_AUTH_RULE=verified = true")
+	s := startServer(t, "PB_AUTH_RULE=id = ''")
 	b := newBrowser(t, startChrome(t))
 	err := chromedp.Run(b.ctx, fillSignIn(s, alice, alicePw),
 		e2etest.WaitForText(`body`, "This account cannot sign in.", 10*time.Second))
@@ -204,7 +204,7 @@ func signUp(s *server, email, password string) chromedp.Tasks {
 // refuse, and refuses a create rule that lvtpb cannot evaluate yet.
 func TestAuth_SignUpChecksRules(t *testing.T) {
 	t.Run("auth rule", func(t *testing.T) {
-		s := startServer(t, "PB_AUTH_RULE=verified = true")
+		s := startServer(t, "PB_AUTH_RULE=id = ''")
 		b := newBrowser(t, startChrome(t))
 		if err := chromedp.Run(b.ctx, signUp(s, "dave@example.com", "dave-password"),
 			e2etest.WaitForText(`body`, "This account cannot sign in.", 10*time.Second),

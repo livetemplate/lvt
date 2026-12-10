@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 
+	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"github.com/livetemplate/livetemplate"
 )
@@ -190,10 +191,54 @@ func (c *authController) SignIn(st State, ctx *livetemplate.Context) (State, err
 	if mfa != "" && ans.Status == http.StatusBadRequest {
 		return st, c.s.startOver(ctx)
 	}
+	if ans.Status == http.StatusForbidden {
+		if sent, err := c.verifyFirst(ctx, col, email, ""); sent || err != nil {
+			return st, err
+		}
+	}
 	return st, signedIn(ctx, c.s, col, core.MFAMethodPassword, ans, errSignIn, func(mfaID string) error {
 		return c.sendCode(ctx, col, email, mfaID)
 	})
 }
+
+// verifyFirst answers a password sign-in that the auth rule refused only
+// because the account's email is not verified yet: it emails a
+// verification link and says so, after prefix. It reports whether it did.
+// PocketBase checks the password before the auth rule, so only the
+// account's owner gets here: the page tells nobody else which emails have
+// accounts.
+func (c *authController) verifyFirst(ctx *livetemplate.Context, col *core.Collection, email, prefix string) (bool, error) {
+	if !col.PasswordAuth.Enabled {
+		return false, nil // the 403 came before the password check
+	}
+	rec, err := c.s.app.FindAuthRecordByEmail(col, email)
+	if err != nil || rec.Verified() || !c.s.passesOnceVerified(rec) {
+		return false, nil
+	}
+	return true, c.s.sendVerification(ctx, rec.Email(), prefix+"Verify your email to sign in: we sent a link to "+rec.Email()+".")
+}
+
+// passesOnceVerified reports whether the auth rule would let rec sign in
+// with a verified email. PocketBase checks the rule in the database, so
+// this marks rec verified in a transaction that it always rolls back, with
+// a plain update that runs no hooks.
+func (s *server) passesOnceVerified(rec *core.Record) bool {
+	ok := false
+	_ = s.app.RunInTransaction(func(tx core.App) error {
+		if _, err := tx.DB().Update(rec.Collection().Name, dbx.Params{"verified": true}, dbx.HashExp{"id": rec.Id}).Execute(); err != nil {
+			return err
+		}
+		ok, _ = tx.CanAccessRecord(rec, &core.RequestInfo{}, rec.Collection().AuthRule)
+		return errRollback
+	})
+	return ok
+}
+
+// errRollback ends a transaction whose changes must not stay.
+var errRollback = errors.New("lvtpb: roll back")
+
+// accountReady starts each message of a sign-up that made the account.
+const accountReady = "Your account is ready. "
 
 // EmailCode emails a sign-in code through PocketBase's request-otp route.
 // PocketBase answers alike for an email with no account, and sends that
@@ -387,10 +432,13 @@ func (c *authController) SignUp(st State, ctx *livetemplate.Context) (State, err
 		return st, err
 	}
 	if ans.Status == http.StatusForbidden {
-		ctx.SetFlash("success", "Your account is ready. "+collectionRefusal(col, core.MFAMethodPassword))
+		if sent, err := c.verifyFirst(ctx, col, email, accountReady); sent || err != nil {
+			return st, err
+		}
+		ctx.SetFlash("success", accountReady+collectionRefusal(col, core.MFAMethodPassword))
 		return st, nil
 	}
-	return st, signedIn(ctx, c.s, col, core.MFAMethodPassword, ans, "Your account is ready. Sign in with it.", func(mfaID string) error {
+	return st, signedIn(ctx, c.s, col, core.MFAMethodPassword, ans, accountReady+"Sign in with it.", func(mfaID string) error {
 		return c.sendCode(ctx, col, email, mfaID)
 	})
 }

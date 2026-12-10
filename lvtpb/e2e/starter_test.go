@@ -127,24 +127,113 @@ func TestStarter_BuildRuns(t *testing.T) {
 	}
 }
 
+// agentsBlock returns the first code block of the starter's AGENTS.md in
+// lang whose text contains want.
+func agentsBlock(t *testing.T, app, lang, want string) string {
+	t.Helper()
+	guide, err := os.ReadFile(filepath.Join(app, "AGENTS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range regexp.MustCompile("(?s)```"+lang+"\n(.*?)```").FindAllStringSubmatch(string(guide), -1) {
+		if strings.Contains(m[1], want) {
+			return m[1]
+		}
+	}
+	t.Fatalf("AGENTS.md has no ```%s block with %q", lang, want)
+	return ""
+}
+
+// addMigration writes the AGENTS.md migration whose file name ends in
+// suffix into the app, at the path in its first line.
+func addMigration(t *testing.T, app, suffix string) {
+	t.Helper()
+	block := agentsBlock(t, app, "go", suffix+"\n")
+	path, _, _ := strings.Cut(strings.TrimPrefix(block, "// "), "\n")
+	if !strings.HasPrefix(path, "pb_migrations/") {
+		t.Fatalf("the block with %s starts with %q, want // pb_migrations/<file>.go", suffix, path)
+	}
+	if err := os.WriteFile(filepath.Join(app, path), []byte(block), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestStarter_AgentsFileAccounts follows the starter's AGENTS.md to make
+// sign-in need a verified email and to show each task's owner: its two
+// migrations, its Expand query in main.go and its page snippet (M3).
+func TestStarter_AgentsFileAccounts(t *testing.T) {
+	app := newStarter(t)
+	addMigration(t, app, "_tasks.go")
+	addMigration(t, app, "_users_verified.go")
+	mainGo := filepath.Join(app, "main.go")
+	src, err := os.ReadFile(mainGo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const register = "lvtpb.Register(app, lvtpb.Config{Pages: pages})"
+	if !strings.Contains(string(src), register) {
+		t.Fatalf("main.go has no %q", register)
+	}
+	query := strings.TrimSpace(agentsBlock(t, app, "go", ".Expand("))
+	if err := os.WriteFile(mainGo, []byte(strings.Replace(string(src), register, query, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	page := `{{define "title"}}Board{{end}}{{define "page"}}<ul id="board">` + agentsBlock(t, app, "html", ".expand") + `</ul>{{end}}`
+	if err := os.WriteFile(filepath.Join(app, "pages", "board.tmpl"), []byte(page), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := goCmd(t, app, "run", ".", "superuser", "upsert", admin, adminPw).CombinedOutput(); err != nil {
+		t.Fatalf("superuser upsert: %v\n%s", err, out)
+	}
+	port, _ := e2etest.GetFreePort()
+	s := runApp(t, goCmd(t, app, "run", ".", "serve", fmt.Sprintf("--http=0.0.0.0:%d", port)), port)
+	b := newBrowser(t, startChrome(t))
+
+	const ann, annPw = "ann@example.com", "password-123"
+	if err := chromedp.Run(b.ctx, signUp(s, ann, annPw),
+		e2etest.WaitForText(`body`, "Verify your email to sign in", 10*time.Second),
+	); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+	}
+	if html := bodyHTML(t, b.ctx); strings.Contains(html, `data-testid="auth-email"`) {
+		t.Fatalf("signed in before the email is verified:\n%s", html)
+	}
+
+	// The starter sends no real email, so a superuser stands in for the
+	// emailed link, and gives Ann a name.
+	adminTok, _ := s.signInAPI(t, "_superusers", admin, adminPw)
+	annID := s.user(t, ann)["id"].(string)
+	s.api(t, http.MethodPatch, "/api/collections/users/records/"+annID, adminTok, map[string]any{"verified": true, "name": "Ann Lee"})
+	annTok, _ := s.signInAPI(t, "users", ann, annPw)
+	s.api(t, http.MethodPost, "/api/collections/tasks/records", annTok, map[string]any{"title": "ann-task", "owner": annID})
+
+	if err := signIn(b.ctx, s, ann, annPw); err != nil {
+		t.Fatal(err)
+	}
+	if err := chromedp.Run(b.ctx,
+		chromedp.Navigate(chromeURL(s, "/board")),
+		e2etest.WaitForText(`#board`, "ann-task · Ann Lee", 10*time.Second),
+	); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+	}
+
+	// A rename reaches the open page.
+	s.api(t, http.MethodPatch, "/api/collections/users/records/"+annID, adminTok, map[string]any{"name": "Ann Park"})
+	if err := chromedp.Run(b.ctx, e2etest.WaitForText(`#board`, "Ann Park", 10*time.Second)); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+	}
+	if log := s.log.String(); strings.Contains(log, "lvtpb:") {
+		t.Errorf("the server log has lvtpb warnings:\n%s", log)
+	}
+}
+
 // TestStarter_AgentsFile follows the starter's AGENTS.md as an agent would:
 // its migration makes tasks, `lvt gen page tasks` writes the page, two users
 // sign up and each sees only their own tasks, and a REST edit reaches the
 // open page (S9).
 func TestStarter_AgentsFile(t *testing.T) {
 	app := newStarter(t)
-	guide, err := os.ReadFile(filepath.Join(app, "AGENTS.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	blocks := regexp.MustCompile("(?s)```go\n// (pb_migrations/[^\n]+\\.go)\n(.*?)```").FindAllSubmatch(guide, -1)
-	if len(blocks) != 1 {
-		t.Fatalf("AGENTS.md has %d ```go blocks that start with // pb_migrations/<file>.go, want 1", len(blocks))
-	}
-	m := blocks[0]
-	if err := os.WriteFile(filepath.Join(app, string(m[1])), m[2], 0o644); err != nil {
-		t.Fatal(err)
-	}
+	addMigration(t, app, "_tasks.go")
 	lvt, err := lvtBinary()
 	if err != nil {
 		t.Fatal(err)
