@@ -30,6 +30,11 @@ type State struct {
 	Auth Row
 	// Live holds the rows of each live list, by collection or query name.
 	Live map[string][]Row
+	// More says, by list name, whether a list has rows left to show: the
+	// show-more action shows the next page of a list with a PageSize.
+	More map[string]bool
+	// Shown is how many rows each list with a PageSize shows now.
+	Shown map[string]int
 	// CodeSignIn is true on the account pages when the auth collection lets
 	// users sign in with a code sent by email.
 	CodeSignIn bool
@@ -75,7 +80,7 @@ func (p *Page) sources() []source {
 	for _, name := range slices.Sorted(maps.Keys(p.queries)) {
 		q := p.queries[name]
 		if col, err := p.s.app.FindCachedCollectionByNameOrId(q.collection); err == nil {
-			out = append(out, source{name: name, col: col, filter: q.filter, sort: q.sort, expand: q.expand})
+			out = append(out, source{name: name, col: col, filter: q.filter, sort: q.sort, expand: q.expand, pageSize: q.pageSize})
 		}
 	}
 	return out
@@ -89,31 +94,73 @@ func (p *Page) Mount(st State, ctx *livetemplate.Context) (State, error) {
 		return st, err
 	}
 	for _, src := range p.sources() {
-		rows, err := p.s.read(src, auth)
-		if err == nil && len(rows) == p.s.cfg.MaxRows {
-			p.s.app.Logger().Warn("lvtpb: a live list is full; newer rows do not show", "list", src.name, "maxRows", p.s.cfg.MaxRows)
+		if err := p.show(ctx, &st, src, auth, p.s.window(src, st)); err != nil {
+			return st, err
 		}
-		if err != nil {
-			// The error can name the rule; the visitor gets a plain message.
-			p.s.app.Logger().Error("lvtpb: read live rows", "list", src.name, "error", err)
-			return st, errors.New("This page cannot load its rows. The server log says why.")
-		}
-		st.Live[src.name] = rows
 		if src.name == p.collection {
 			st.Collection = src.col.Name
 			st.Fields = fieldNames(src.col)
 		}
-		c := newLiveClient(src, auth, rows)
-		livetemplate.Stream(ctx, "live:"+src.name, p.s.subscribe(c),
-			func(st State, _ wakeup) (State, error) {
-				if st.Live == nil {
-					st.Live = map[string][]Row{}
-				}
-				st.Live[src.name] = p.s.recheck(c, st.Live[src.name])
-				return st, nil
-			})
 	}
 	return st, nil
+}
+
+// show reads the first n rows of src into st and keeps them live: it
+// starts the list's stream, or starts it again for a new n.
+func (p *Page) show(ctx *livetemplate.Context, st *State, src source, auth *core.Record, n int) error {
+	rows, more, err := p.s.readWindow(src, auth, n)
+	if err != nil {
+		// The error can name the rule; the visitor gets a plain message.
+		p.s.app.Logger().Error("lvtpb: read live rows", "list", src.name, "error", err)
+		return errors.New("This page cannot load its rows. The server log says why.")
+	}
+	if more && n >= p.s.cfg.MaxRows {
+		p.s.app.Logger().Warn("lvtpb: a live list is full; newer rows do not show", "list", src.name, "maxRows", p.s.cfg.MaxRows)
+	}
+	c := newLiveClient(src, auth, rows)
+	c.window, c.more = n, more
+	c.capped = n >= p.s.cfg.MaxRows
+	st.initMaps()
+	st.Live[src.name] = rows
+	st.More[src.name] = c.hasMore()
+	if src.pageSize > 0 {
+		st.Shown[src.name] = n
+	}
+	livetemplate.Stream(ctx, "live:"+src.name, p.s.subscribe(c),
+		func(st State, _ wakeup) (State, error) {
+			st.initMaps()
+			st.Live[src.name] = p.s.recheck(c, st.Live[src.name])
+			st.More[src.name] = c.hasMore()
+			return st, nil
+		})
+	return nil
+}
+
+// initMaps makes the maps of st that pages fill.
+func (st *State) initMaps() {
+	if st.Live == nil {
+		st.Live = map[string][]Row{}
+	}
+	if st.More == nil {
+		st.More = map[string]bool{}
+	}
+	if st.Shown == nil {
+		st.Shown = map[string]int{}
+	}
+}
+
+// ShowMore shows the next page of the list named by the form's "list"
+// field, for a query with a PageSize.
+func (p *Page) ShowMore(st State, ctx *livetemplate.Context) (State, error) {
+	name := ctx.GetString("list")
+	srcs := p.sources()
+	i := slices.IndexFunc(srcs, func(s source) bool { return s.name == name })
+	if i < 0 || srcs[i].pageSize == 0 {
+		return st, fmt.Errorf("lvtpb: %q is not a list with a page size on this page", name)
+	}
+	src := srcs[i]
+	n := min(p.s.window(src, st)+src.pageSize, p.s.cfg.MaxRows)
+	return st, p.show(ctx, &st, src, p.s.authRecord(ctx.UserID()), n)
 }
 
 // checkLiveRule refuses a rule that reads the request's headers, query or
@@ -143,7 +190,27 @@ func requestInfo(auth *core.Record) *core.RequestInfo {
 // API does: the list rule, then the query's own filter and sort. It reads
 // at most Config.MaxRows rows.
 func (s *server) read(src source, auth *core.Record) ([]Row, error) {
-	return s.find(src, auth, s.cfg.MaxRows)
+	rows, _, err := s.readWindow(src, auth, s.cfg.MaxRows)
+	return rows, err
+}
+
+// readWindow is read with at most n rows, and reports whether more rows
+// match: it reads one row more than it returns.
+func (s *server) readWindow(src source, auth *core.Record, n int) ([]Row, bool, error) {
+	rows, err := s.find(src, auth, n+1)
+	if err != nil || len(rows) <= n {
+		return rows, false, err
+	}
+	return rows[:n], true, nil
+}
+
+// window is how many rows src shows on a page in state st: the shown rows
+// of a list with a PageSize, at least one page, and Config.MaxRows at most.
+func (s *server) window(src source, st State) int {
+	if src.pageSize == 0 {
+		return s.cfg.MaxRows
+	}
+	return min(max(st.Shown[src.name], src.pageSize), s.cfg.MaxRows)
 }
 
 // find is read with a row limit (0 means no limit), and only the given
@@ -289,13 +356,7 @@ func (s *server) subscribe(c *liveClient) func(context.Context) (<-chan wakeup, 
 func (s *server) recheck(c *liveClient, rows []Row) []Row {
 	ids, gone, full := c.take()
 	if full {
-		fresh, err := s.read(c.src, c.user())
-		if err != nil {
-			s.app.Logger().Error("lvtpb: read live rows", "list", c.src.name, "error", err)
-			fresh = []Row{}
-		}
-		c.hold(fresh)
-		return fresh
+		return s.readAgain(c)
 	}
 	if len(ids)+len(gone) == 0 {
 		return rows
@@ -308,16 +369,43 @@ func (s *server) recheck(c *liveClient, rows []Row) []Row {
 			found = nil
 		}
 	}
-	rows = applyRecheck(rows, slices.Concat(ids, gone), found, s.cfg.MaxRows)
+	before := len(rows)
+	rows, dropped := applyRecheck(rows, slices.Concat(ids, gone), found, c.windowSize(s.cfg.MaxRows))
+	if c.rowsBeyond() && len(rows) < before {
+		// A row left a list that has rows beyond its window: the next one
+		// moves in.
+		return s.readAgain(c)
+	}
+	if dropped {
+		c.setMore(true)
+	}
 	c.hold(rows)
 	return rows
 }
 
+// readAgain reads c's whole window again. It marks the read first, so a
+// change during it to a row that is moving in is queued (holds), and hold
+// clears the mark.
+func (s *server) readAgain(c *liveClient) []Row {
+	c.mu.Lock()
+	c.reading = true
+	c.mu.Unlock()
+	fresh, more, err := s.readWindow(c.src, c.user(), c.windowSize(s.cfg.MaxRows))
+	if err != nil {
+		s.app.Logger().Error("lvtpb: read live rows", "list", c.src.name, "error", err)
+		fresh, more = []Row{}, false
+	}
+	c.hold(fresh)
+	c.setMore(more)
+	return fresh
+}
+
 // applyRecheck applies a recheck of ids to rows: found holds the ids that
 // the user can still see. A row the page does not show yet is appended
-// while the page holds fewer than max rows (0 means no limit); a fresh read
-// keeps the oldest rows, so it would not show that row either.
-func applyRecheck(rows []Row, ids []string, found []Row, max int) []Row {
+// while the page holds fewer than maxRows rows (0 means no limit); a fresh read
+// keeps the oldest rows, so it would not show that row either. dropped
+// reports such a row.
+func applyRecheck(rows []Row, ids []string, found []Row, maxRows int) (_ []Row, dropped bool) {
 	byID := make(map[string]Row, len(found))
 	for _, r := range found {
 		if id, ok := r["id"].(string); ok {
@@ -330,13 +418,15 @@ func applyRecheck(rows []Row, ids []string, found []Row, max int) []Row {
 		switch {
 		case ok && at >= 0:
 			rows[at] = row // in place: core runs one apply at a time per page
-		case ok && (max == 0 || len(rows) < max):
+		case ok && (maxRows == 0 || len(rows) < maxRows):
 			rows = append(rows, row)
+		case ok:
+			dropped = true
 		case !ok && at >= 0:
 			rows = append(rows[:at:at], rows[at+1:]...)
 		}
 	}
-	return rows
+	return rows, dropped
 }
 
 // liveClient is the broker client of one live list on one page. It does
@@ -361,6 +451,9 @@ type liveClient struct {
 	related  map[string][]string // related record id -> ids of the rows that point at it
 	inflight []string            // ids of the rows being read now
 	reading  bool                // a read of the whole list is running
+	window   int                 // the most rows the page shows; 0 means Config.MaxRows
+	capped   bool                // the window is Config.MaxRows: show-more can show no more
+	more     bool                // rows beyond the window match
 }
 
 func newLiveClient(src source, auth *core.Record, rows []Row) *liveClient {
@@ -457,6 +550,35 @@ func (c *liveClient) take() (ids, gone []string, full bool) {
 	c.reading = full
 	c.inflight = ids
 	return ids, gone, full
+}
+
+// windowSize is c's window, or maxRows when c has none.
+func (c *liveClient) windowSize(maxRows int) int {
+	if c.window > 0 {
+		return c.window
+	}
+	return maxRows
+}
+
+// hasMore reports whether show-more has rows to show: rows match beyond
+// the window, and the window can still grow.
+func (c *liveClient) hasMore() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.more && !c.capped
+}
+
+// rowsBeyond reports whether rows match beyond the window.
+func (c *liveClient) rowsBeyond() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.more
+}
+
+func (c *liveClient) setMore(v bool) {
+	c.mu.Lock()
+	c.more = v
+	c.mu.Unlock()
 }
 
 func (c *liveClient) holds(id string) bool {
