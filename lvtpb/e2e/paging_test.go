@@ -100,6 +100,9 @@ func TestPaging_ShowMoreWithJavaScriptOff(t *testing.T) {
 		count(20),
 		chromedp.Click(`button[name="show-more"]`, chromedp.ByQuery),
 		count(25),
+		// The session keeps the rows shown: a reload shows them all again.
+		chromedp.Reload(),
+		count(25),
 	); err != nil {
 		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
 	}
