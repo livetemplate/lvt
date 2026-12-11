@@ -235,6 +235,24 @@ lvtpb.Register(app, lvtpb.Config{
 
 A page shows it as `{{range .Live.open}}`. The name must appear like that in the page's own file.
 
+## Show a long list a page at a time
+
+`PageSize` makes a named query show 20 rows at first, and 20 more each time the user presses "Show more":
+
+```go
+lvtpb.Register(app, lvtpb.Config{
+	Pages: pages,
+	Live:  lvtpb.Queries{"recent": lvtpb.Query("tasks").Sort("-created").PageSize(20)},
+})
+```
+
+```html
+<ul id="recent">{{range .Live.recent}}<li data-key="{{.id}}">{{.title}}</li>{{end}}</ul>
+{{if index .More "recent"}}<form method="post"><input type="hidden" name="list" value="recent"><button name="show-more">Show more</button></form>{{end}}
+```
+
+The form posts the list's name in the `list` field. `.More.recent` is true while rows are left to show. The rows stay live: a new task appears at the top, and when a task leaves the page, the next one moves up. "Show more" needs JavaScript; without it, the page reloads at its first 20 rows.
+
 ## Show a related record
 
 A named query can expand a relation field, as `?expand=` does in PocketBase's REST API. This query lists the tasks with their owner:
@@ -287,8 +305,8 @@ Copy only the binary. It makes `pb_data/` beside itself and runs the migrations 
 - A page called `tasks.tmpl` gets the create, update and delete actions for the `tasks` collection. A page with another name can show `.Live.tasks` but has no built-in actions.
 - An `app.Save` in your own Go code skips the collection rules. Use `c.As(ctx)` in an action instead.
 - `Expand` takes relation fields only. A back-relation such as `tasks_via_owner` stops the app at start, with an error that says so.
-- A view collection does not update live. A page shows its rows as they were when the page loaded.
-- A live list holds at most 500 rows, the oldest first. Change it with `Config.MaxRows`.
+- A view collection updates when a record changes in a collection that its query reads. A view over a virtual table, such as a full-text index, does not update, and the server log says so.
+- A live list holds at most 500 rows, even with `PageSize`. Change it with `Config.MaxRows`.
 - PocketBase's module path is `ganigeorgiev.com/pocketbase/pocketbase`, not a GitHub path.
 
 The full reference is `go doc -all github.com/livetemplate/lvt/lvtpb`. For one type, name it after a dot: `go doc github.com/livetemplate/lvt/lvtpb.Records`. PocketBase's own docs are at https://pocketbase.io/docs/.

@@ -227,6 +227,59 @@ func TestStarter_AgentsFileAccounts(t *testing.T) {
 	}
 }
 
+// TestStarter_AgentsFilePaging follows the starter's AGENTS.md to a list
+// shown a page at a time: its tasks migration, its PageSize query in
+// main.go and its page snippet (M4).
+func TestStarter_AgentsFilePaging(t *testing.T) {
+	app := newStarter(t)
+	addMigration(t, app, "_tasks.go")
+	mainGo := filepath.Join(app, "main.go")
+	src, err := os.ReadFile(mainGo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const register = "lvtpb.Register(app, lvtpb.Config{Pages: pages})"
+	if !strings.Contains(string(src), register) {
+		t.Fatalf("main.go has no %q", register)
+	}
+	query := strings.TrimSpace(agentsBlock(t, app, "go", ".PageSize("))
+	if err := os.WriteFile(mainGo, []byte(strings.Replace(string(src), register, query, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	page := `{{define "title"}}Recent{{end}}{{define "page"}}` + agentsBlock(t, app, "html", "show-more") + `{{end}}`
+	if err := os.WriteFile(filepath.Join(app, "pages", "recent.tmpl"), []byte(page), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	port, _ := e2etest.GetFreePort()
+	s := runApp(t, goCmd(t, app, "run", ".", "serve", fmt.Sprintf("--http=0.0.0.0:%d", port)), port)
+	b := newBrowser(t, startChrome(t))
+	const ann, annPw = "ann@example.com", "password-123"
+	if err := chromedp.Run(b.ctx, signUp(s, ann, annPw),
+		chromedp.WaitVisible(`[data-testid="auth-email"]`, chromedp.ByQuery)); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+	}
+	tok, id := s.signInAPI(t, "users", ann, annPw)
+	for i := 1; i <= 25; i++ {
+		s.api(t, http.MethodPost, "/api/collections/tasks/records", tok, map[string]any{"title": fmt.Sprintf("task %02d", i), "owner": id})
+	}
+	count := func(n int) chromedp.Action {
+		return e2etest.WaitFor(fmt.Sprintf(`document.querySelectorAll("#recent li").length === %d`, n), 10*time.Second)
+	}
+	if err := chromedp.Run(b.ctx,
+		chromedp.Navigate(chromeURL(s, "/recent")),
+		waitReady(),
+		count(20), // tasks made in the same millisecond tie on created, so no order check
+		chromedp.Click(`button[name="show-more"]`, chromedp.ByQuery),
+		count(25),
+		e2etest.WaitFor(`!document.querySelector('button[name="show-more"]')`, 10*time.Second),
+	); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+	}
+	if log := s.log.String(); strings.Contains(log, "lvtpb:") {
+		t.Errorf("the server log has lvtpb warnings:\n%s", log)
+	}
+}
+
 // TestStarter_AgentsFile follows the starter's AGENTS.md as an agent would:
 // its migration makes tasks, `lvt gen page tasks` writes the page, two users
 // sign up and each sees only their own tasks, and a REST edit reaches the
