@@ -170,6 +170,8 @@ github.com/livetemplate/lvt/components v0.5.2 h1:oticOztD8kwsNFBUC68qCTqm+kSEn/b
 github.com/livetemplate/lvt/components v0.5.2/go.mod h1:GY4rr7afe+doQh0I3+ADwyf8elTQft4trNnw5hj3pKM=
 github.com/livetemplate/lvt/components v0.6.0 h1:KvmsWBDPr3fHFP7J2B5lmLnTGITawB+VX9bZ1Th4wjc=
 github.com/livetemplate/lvt/components v0.6.0/go.mod h1:GY4rr7afe+doQh0I3+ADwyf8elTQft4trNnw5hj3pKM=
+github.com/livetemplate/lvt/components v0.7.0 h1:ofXSYSU0ZPSl01r6Eb6D18h0LxKRP44fAbLryxTlLbM=
+github.com/livetemplate/lvt/components v0.7.0/go.mod h1:GY4rr7afe+doQh0I3+ADwyf8elTQft4trNnw5hj3pKM=
 github.com/lucasb-eyer/go-colorful v1.2.0 h1:1nnpGOrhyZZuNyfu1QjKiUICQ74+3FNCN69Aj6K7nkY=
 github.com/lucasb-eyer/go-colorful v1.2.0/go.mod h1:R4dSotOR9KMtayYi1e77YzuveK+i7ruzyGqttikkLy0=
 github.com/lufia/plan9stats v0.0.0-20211012122336-39d0f177ccd0 h1:6E+4a0GO5zZEnZ81pIr0yLvtUWk2if982qA3F3QD6H4=
