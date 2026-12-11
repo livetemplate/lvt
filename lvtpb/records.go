@@ -35,12 +35,14 @@ func (e *WriteError) Error() string { return e.Message }
 type Records struct {
 	s    *server
 	auth *core.Record
-	from *http.Request // the visitor's request, or nil over a WebSocket
+	from *http.Request // the request that opened the visitor's page or WebSocket
 }
 
-// As returns Records that act as the user of ctx.
+// As returns Records that act as the user of ctx. Their writes carry the
+// visitor's address and headers: from the post, or over the WebSocket from
+// the request that opened it.
 func (p *Page) As(ctx *livetemplate.Context) Records {
-	return Records{s: p.s, auth: p.s.authRecord(ctx.UserID()), from: ctx.Request()}
+	return Records{s: p.s, auth: p.s.authRecord(ctx.UserID()), from: ctx.ConnectRequest()}
 }
 
 // Find returns the rows of collection that the list rule lets the user see
@@ -278,8 +280,9 @@ func formBool(v any) any {
 // writeRecord sends one write through PocketBase's own record route, in
 // process, signed in as auth. The route applies the collection rules,
 // field validation, manage access and the app's request hooks, exactly as
-// for the REST API. A write that arrived as an HTTP post carries the
-// visitor's address and headers; over a WebSocket it comes from 127.0.0.1.
+// for the REST API. The write carries the address and headers of from, the
+// request that opened the visitor's page or WebSocket, or 127.0.0.1 when
+// from is nil.
 func (s *server) writeRecord(from *http.Request, auth *core.Record, method, collection, id string, data map[string]any) (Row, error) {
 	if err := s.checkWriteRule(method, collection); err != nil {
 		return nil, err

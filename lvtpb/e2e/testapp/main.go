@@ -19,6 +19,8 @@
 //	                provider on a port of its own, which signs in as that
 //	                account
 //	APP_URL         the app URL in PocketBase's settings
+//	PB_WRITE_HOOK   "true" prints each task create that OnRecordCreateRequest
+//	                sees, with the client address and the X-Probe header
 //	PB_MAIL_LOG     "true" prints each email instead of sending it
 //	PB_AUTH_HOOK    "true" prints each sign-in that OnRecordAuthRequest sees
 //	PB_REFUSE_HOOK  "true" refuses every password sign-in with 403 in
@@ -96,6 +98,12 @@ func main() {
 	if os.Getenv("PB_REFUSE_HOOK") == "true" {
 		app.OnRecordAuthWithPasswordRequest().BindFunc(func(e *core.RecordAuthWithPasswordRequestEvent) error {
 			return e.ForbiddenError("Sign-in is paused.", nil)
+		})
+	}
+	if os.Getenv("PB_WRITE_HOOK") == "true" {
+		app.OnRecordCreateRequest("tasks").BindFunc(func(e *core.RecordRequestEvent) error {
+			fmt.Printf("WRITE_HOOK ip=%s probe=%s\n", e.RealIP(), e.Request.Header.Get("X-Probe"))
+			return e.Next()
 		})
 	}
 	if os.Getenv("PB_MAIL_LOG") == "true" {
