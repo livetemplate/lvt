@@ -306,7 +306,7 @@ Copy only the binary. It makes `pb_data/` beside itself and runs the migrations 
 - An `app.Save` in your own Go code skips the collection rules. Use `c.As(ctx)` in an action instead.
 - `Expand` takes relation fields only. A back-relation such as `tasks_via_owner` stops the app at start, with an error that says so.
 - A view collection updates when a record changes in a collection that its query reads. A view over a virtual table, such as a full-text index, does not update, and the server log says so.
-- A live list holds at most 500 rows, also with `PageSize`. Change it with `Config.MaxRows`.
+- A live list holds at most 500 rows, even with `PageSize`. Change it with `Config.MaxRows`.
 - PocketBase's module path is `ganigeorgiev.com/pocketbase/pocketbase`, not a GitHub path.
 
 The full reference is `go doc -all github.com/livetemplate/lvt/lvtpb`. For one type, name it after a dot: `go doc github.com/livetemplate/lvt/lvtpb.Records`. PocketBase's own docs are at https://pocketbase.io/docs/.

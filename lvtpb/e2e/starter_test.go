@@ -239,6 +239,9 @@ func TestStarter_AgentsFilePaging(t *testing.T) {
 		t.Fatal(err)
 	}
 	const register = "lvtpb.Register(app, lvtpb.Config{Pages: pages})"
+	if !strings.Contains(string(src), register) {
+		t.Fatalf("main.go has no %q", register)
+	}
 	query := strings.TrimSpace(agentsBlock(t, app, "go", ".PageSize("))
 	if err := os.WriteFile(mainGo, []byte(strings.Replace(string(src), register, query, 1)), 0o644); err != nil {
 		t.Fatal(err)
@@ -265,8 +268,7 @@ func TestStarter_AgentsFilePaging(t *testing.T) {
 	if err := chromedp.Run(b.ctx,
 		chromedp.Navigate(chromeURL(s, "/recent")),
 		waitReady(),
-		count(20),
-		e2etest.WaitForText(`#recent li:first-child`, "task 25", 5*time.Second),
+		count(20), // tasks made in the same millisecond tie on created, so no order check
 		chromedp.Click(`button[name="show-more"]`, chromedp.ByQuery),
 		count(25),
 		e2etest.WaitFor(`!document.querySelector('button[name="show-more"]')`, 10*time.Second),
