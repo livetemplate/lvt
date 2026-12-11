@@ -33,8 +33,10 @@ type State struct {
 	// More says, by list name, whether a list has rows left to show: the
 	// show-more action shows the next page of a list with a PageSize.
 	More map[string]bool
-	// Shown is how many rows each list with a PageSize shows now.
-	Shown map[string]int
+	// Shown is how many rows each list with a PageSize shows now. It is
+	// kept across page loads, so "Show more" also works as a plain form
+	// post with JavaScript off, and a reload keeps the rows shown.
+	Shown map[string]int `lvt:"persist"`
 	// CodeSignIn is true on the account pages when the auth collection lets
 	// users sign in with a code sent by email.
 	CodeSignIn bool

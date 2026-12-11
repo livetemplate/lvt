@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/chromedp"
 	e2etest "github.com/livetemplate/lvt/testing"
 )
@@ -76,4 +77,30 @@ func brokerClients(t *testing.T, s *server) int {
 		t.Fatal(err)
 	}
 	return n
+}
+
+// TestPaging_ShowMoreWithJavaScriptOff: with JavaScript off, "Show more"
+// is a plain form post, and the page it redirects to shows the next page.
+func TestPaging_ShowMoreWithJavaScriptOff(t *testing.T) {
+	s := startServer(t)
+	tok, id := s.signInAPI(t, "users", alice, alicePw)
+	for i := 1; i <= 25; i++ {
+		s.api(t, http.MethodPost, "/api/collections/tasks/records", tok,
+			map[string]any{"title": fmt.Sprintf("t%02d", i), "owner": id})
+	}
+	b := newBrowser(t, startChrome(t))
+	count := func(want int) chromedp.Action {
+		return e2etest.WaitFor(fmt.Sprintf(`document.querySelectorAll("#paged li").length === %d`, want), 10*time.Second)
+	}
+	if err := chromedp.Run(b.ctx,
+		emulation.SetScriptExecutionDisabled(true),
+		fillSignIn(s, alice, alicePw),
+		chromedp.WaitVisible(`[data-testid="auth-email"]`, chromedp.ByQuery),
+		chromedp.Navigate(chromeURL(s, "/paged")),
+		count(20),
+		chromedp.Click(`button[name="show-more"]`, chromedp.ByQuery),
+		count(25),
+	); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+	}
 }
