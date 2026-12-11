@@ -251,7 +251,7 @@ lvtpb.Register(app, lvtpb.Config{
 {{if index .More "recent"}}<form method="post"><input type="hidden" name="list" value="recent"><button name="show-more">Show more</button></form>{{end}}
 ```
 
-The form posts the list's name in the `list` field. `.More.recent` is true while rows are left to show. The rows stay live: a new task appears at the top, and when a task leaves the page, the next one moves up. "Show more" needs JavaScript; without it, the page reloads at its first 20 rows.
+The form posts the list's name in the `list` field. `.More.recent` is true while rows are left to show. The rows stay live: a new task appears at the top, and when a task leaves the page, the next one moves up. The form also works with JavaScript off, and a reload keeps the rows already shown.
 
 ## Show a related record
 

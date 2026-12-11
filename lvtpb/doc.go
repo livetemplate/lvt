@@ -35,8 +35,9 @@
 // page: <input type="hidden" name="list" value="open"> and
 // <button name="show-more">. .More.<name> is true while rows are left. The
 // list stays live: a new row that sorts into it pushes the last one out,
-// and when a row leaves, the next one moves in. With JavaScript off, the
-// post reloads the page at its first page.
+// and when a row leaves, the next one moves in. The number of rows shown is
+// kept with the session (lvt:"persist"), so the form also works as a plain
+// post with JavaScript off, and a reload keeps the rows shown.
 //
 // A file field takes uploads from an <input type="file" name="<field>"> in
 // a form with enctype="multipart/form-data". The field's MaxSize, MimeTypes
