@@ -56,10 +56,9 @@ func (s *server) bindAccountHooks() {
 }
 
 // openLink moves the token of an emailed link into a short-lived cookie
-// and reloads the page without it, so the token is not in the page or in
-// the browser history. Opening the link changes nothing: the page has a
-// button, because mail scanners open links. A page's Mount cannot read the
-// URL query.
+// and reloads the page without it, so the token is not in the page, the
+// browser history or the Referer header. Opening the link changes nothing:
+// the page has a button, because mail scanners open links.
 func (s *server) openLink(l emailLink, page func(*core.RequestEvent) error) func(*core.RequestEvent) error {
 	return func(e *core.RequestEvent) error {
 		token := e.Request.URL.Query().Get("token")

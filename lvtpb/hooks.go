@@ -94,15 +94,8 @@ func recordOf(m core.Model) *core.Record {
 	return nil
 }
 
-// joinUserTopic subscribes a signed-in page to its user's topic, which is
-// where closeUser reaches it.
-func joinUserTopic(ctx *livetemplate.Context) error {
-	if ctx.UserID() == "" {
-		return nil
-	}
-	return ctx.Subscribe(ctx.SelfTopic())
-}
-
+// closeUser ends every open page of the user, so each reconnects and runs
+// the authenticator again.
 func (s *server) closeUser(id string) {
 	for _, h := range s.allHandlers() {
 		if err := h.Close(livetemplate.UserTopic(id), "signed out"); err != nil {
