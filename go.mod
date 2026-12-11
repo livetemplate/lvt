@@ -30,7 +30,7 @@ require (
 	github.com/gorilla/websocket v1.5.3
 	// Published, never a replace line (it breaks go install). release.sh
 	// moves it to the previous release's tag.
-	github.com/livetemplate/lvt/components v0.5.2
+	github.com/livetemplate/lvt/components v0.6.0
 	github.com/mattn/go-sqlite3 v1.14.32
 	github.com/pressly/goose/v3 v3.26.0
 	github.com/stretchr/testify v1.11.0

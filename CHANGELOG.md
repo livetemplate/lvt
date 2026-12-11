@@ -5,6 +5,18 @@ All notable changes to the LVT CLI will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.7.0] - 2026-12-11
+
+### Changes
+
+- docs(lvtpb): starter guide for paged lists and live views (#387) (837db63)
+- feat(lvtpb): keep view collections live (#386) (ed7d129)
+- feat(lvtpb): page writes over the WebSocket carry the visitor (#385) (a3e5c47)
+- feat(lvtpb): page long lists with Query(...).PageSize(n) (#383) (53a05ae)
+- chore(deps): livetemplate v0.31.0; browser test for trailing scripts (#384) (9fceb94)
+
+
+
 ## [v0.6.0] - 2026-12-10
 
 ### Changes
