@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -42,9 +43,10 @@ func TestFirstRead_RefusesRequestRules(t *testing.T) {
 // testPage runs one live list the way a page does: it subscribes, and on
 // each wake-up rechecks its rows.
 type testPage struct {
-	mu   sync.Mutex
-	rows []Row
-	c    *liveClient
+	mu       sync.Mutex
+	rows     []Row
+	c        *liveClient
+	rechecks atomic.Int32 // wake-ups the page acted on
 }
 
 func openLive(t *testing.T, s *server, src source, auth *core.Record) *testPage {
@@ -90,6 +92,7 @@ func (p *testPage) run(t *testing.T, s *server) {
 			case <-ctx.Done():
 				return
 			case <-kicks:
+				p.rechecks.Add(1)
 				p.mu.Lock()
 				p.rows = s.recheck(p.c, p.rows)
 				p.mu.Unlock()
@@ -391,35 +394,4 @@ func TestLiveClient_ConcurrentSignals(t *testing.T) {
 		mu.Lock()
 		t.Fatalf("saw %d of 200 ids", len(seen))
 	}
-}
-
-// TestLive_ViewCollectionReadsButSendsNoEvents pins what the docs say about
-// view collections: a page reads their rows, but PocketBase sends no event
-// when the rows under the view change.
-func TestLive_ViewCollectionReadsButSendsNoEvents(t *testing.T) {
-	a := newAuditApp(t, "")
-	view := core.NewViewCollection("task_titles")
-	view.ListRule = types.Pointer("")
-	view.ViewQuery = "SELECT id, title FROM " + a.tasks.Name
-	if err := a.Save(view); err != nil {
-		t.Fatal(err)
-	}
-	s, err := newServer(a, Config{}.withDefaults())
-	if err != nil {
-		t.Fatal(err)
-	}
-	add := func(title string) {
-		rec := core.NewRecord(a.tasks)
-		rec.Set("title", title)
-		rec.Set("owner", a.alice.Id)
-		if err := a.Save(rec); err != nil {
-			t.Fatal(err)
-		}
-	}
-	add("first")
-	p := openLive(t, s, source{name: view.Name, col: view}, a.alice)
-	time.Sleep(500 * time.Millisecond) // let the read after subscribing finish
-	add("second")
-	time.Sleep(500 * time.Millisecond)
-	p.waitTitles(t, "[first]")
 }

@@ -324,10 +324,28 @@ func (s *server) subscribe(c *liveClient) func(context.Context) (<-chan wakeup, 
 		for _, col := range related {
 			c.relatedCols[col.Id] = true
 		}
+		// PocketBase sends no event for a view, so a change to a record in
+		// a collection that the view reads reads the view again.
+		if c.src.col.IsView() {
+			c.sourceCols = map[string]bool{}
+			sources, err := s.viewSources(c.src.col)
+			if err != nil {
+				return nil, err
+			}
+			for _, col := range sources {
+				c.sourceCols[col.Id] = true
+			}
+			if len(sources) == 0 {
+				s.app.Logger().Warn("lvtpb: found no collection that a view reads; its page will not update", "view", c.src.col.Name)
+			}
+		}
 		count := func(d int) {
 			s.liveCols.add(c.src.col.Id, d)
 			for id := range c.relatedCols {
 				s.liveCols.add(id, d)
+			}
+			for id := range c.sourceCols {
+				s.viewCols.add(id, d)
 			}
 		}
 		broker := s.app.SubscriptionsBroker()
@@ -343,6 +361,39 @@ func (s *server) subscribe(c *liveClient) func(context.Context) (<-chan wakeup, 
 		}()
 		return c.kick, nil
 	}
+}
+
+// viewSources returns the collections that view's query reads. SQLite's
+// EXPLAIN of a read of the view opens each table it reads, by root page;
+// sqlite_master names the table of each root page, also for an index.
+func (s *server) viewSources(view *core.Collection) ([]*core.Collection, error) {
+	var ops []struct {
+		Opcode string `db:"opcode"`
+		P2     int    `db:"p2"`
+	}
+	if err := s.app.DB().NewQuery("EXPLAIN SELECT * FROM {{" + view.Name + "}}").All(&ops); err != nil {
+		return nil, fmt.Errorf("lvtpb: find the tables of view %q: %w", view.Name, err)
+	}
+	var pages []any
+	for _, op := range ops {
+		if op.Opcode == "OpenRead" {
+			pages = append(pages, op.P2)
+		}
+	}
+	var tables []string
+	if len(pages) > 0 {
+		if err := s.app.DB().Select("tbl_name").Distinct(true).From("sqlite_master").
+			Where(dbx.In("rootpage", pages...)).Column(&tables); err != nil {
+			return nil, fmt.Errorf("lvtpb: find the tables of view %q: %w", view.Name, err)
+		}
+	}
+	var out []*core.Collection
+	for _, table := range tables {
+		if col, err := s.app.FindCachedCollectionByNameOrId(table); err == nil {
+			out = append(out, col)
+		}
+	}
+	return out, nil
 }
 
 // recheck reads the rows that c has waiting, as they are now: under the
@@ -442,6 +493,7 @@ type liveClient struct {
 	src                          source
 	auth                         *core.Record    // the user at Mount; the broker keeps it current
 	relatedCols                  map[string]bool // collections the expand paths reach; set by subscribe
+	sourceCols                   map[string]bool // for a view: the collections its query reads; set by subscribe
 
 	kick     chan wakeup // holds at most one wake-up; the ids wait in pending
 	mu       sync.Mutex

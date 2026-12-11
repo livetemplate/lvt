@@ -134,10 +134,12 @@
 // record changes, or after a reload. On a path such as "owner.team", a
 // team is watched only while the user may view the owner.
 //
-// A view collection has no live updates, because PocketBase sends no event
-// when the rows under a view change. A page can show one as .Live.<name>; it
-// holds the rows as they were when the page connected. A view has no table
-// at /<name> and lvt gen page writes no page for it.
+// A page can show a view collection as .Live.<name>. PocketBase sends no
+// event when the rows under a view change, so a page reads the view again
+// whenever a record changes in a collection that the view's query reads.
+// lvtpb finds those collections with SQLite's EXPLAIN when the page
+// connects. A view has no table at /<name> and lvt gen page writes no page
+// for it.
 //
 // A live list holds at most Config.MaxRows rows (500 by default), the
 // oldest first, also when its pages are shown one by one with PageSize.

@@ -28,6 +28,14 @@ func (s *server) bindHooks() {
 		s.recheckHolders(e.Model, false)
 		return e.Next()
 	})
+	// The broker sends nothing for a view, so a new record in a collection
+	// that a view reads reads the view again too.
+	s.app.OnModelAfterCreateSuccess().BindFunc(func(e *core.ModelEvent) error {
+		if rec := recordOf(e.Model); rec != nil {
+			s.recheckViews(rec)
+		}
+		return e.Next()
+	})
 	s.app.OnModelAfterDeleteSuccess().BindFunc(func(e *core.ModelEvent) error {
 		s.recheckHolders(e.Model, true)
 		return e.Next()
@@ -39,15 +47,11 @@ func (s *server) bindHooks() {
 // expands it. A deleted record is dropped without a read; a row whose
 // related record was deleted is read again.
 func (s *server) recheckHolders(m core.Model, deleted bool) {
-	var rec *core.Record
-	switch v := m.(type) {
-	case *core.Record:
-		rec = v
-	case core.RecordProxy:
-		rec = v.ProxyRecord()
-	default:
+	rec := recordOf(m)
+	if rec == nil {
 		return
 	}
+	s.recheckViews(rec)
 	if !s.liveCols.has(rec.Collection().Id) {
 		return // no page shows or expands this collection; most writes end here
 	}
@@ -64,6 +68,30 @@ func (s *server) recheckHolders(m core.Model, deleted bool) {
 			c.signalRelated(rec.Id)
 		}
 	}
+}
+
+// recheckViews reads again every open view that reads rec's collection.
+func (s *server) recheckViews(rec *core.Record) {
+	colID := rec.Collection().Id
+	if !s.viewCols.has(colID) {
+		return // no open page shows a view of this collection
+	}
+	for _, client := range s.app.SubscriptionsBroker().Clients() {
+		if c, ok := client.(*liveClient); ok && c.sourceCols[colID] {
+			c.resyncAll()
+		}
+	}
+}
+
+// recordOf returns the record behind m, or nil.
+func recordOf(m core.Model) *core.Record {
+	switch v := m.(type) {
+	case *core.Record:
+		return v
+	case core.RecordProxy:
+		return v.ProxyRecord()
+	}
+	return nil
 }
 
 // joinUserTopic subscribes a signed-in page to its user's topic, which is

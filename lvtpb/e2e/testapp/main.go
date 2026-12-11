@@ -193,6 +193,16 @@ func seed(app core.App) error {
 		}
 	}
 
+	// task_titles: a view of each user's own task titles.
+	if _, err := app.FindCollectionByNameOrId("task_titles"); err != nil {
+		view := core.NewViewCollection("task_titles")
+		view.ListRule = types.Pointer("owner = @request.auth.id")
+		view.ViewQuery = "SELECT id, title, owner FROM tasks"
+		if err := app.Save(view); err != nil {
+			return err
+		}
+	}
+
 	for _, cred := range strings.Split(os.Getenv("SEED_USERS"), ",") {
 		if err := ensureAccount(app, "users", cred, os.Getenv("SEED_VERIFIED") == "true"); err != nil {
 			return err
