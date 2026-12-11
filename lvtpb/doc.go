@@ -94,10 +94,11 @@
 // whoever made the account may not own the email. The user signs in with
 // the site, or resets the password.
 //
-// A page write that arrives as an HTTP post carries the visitor's address
-// and headers too. Over the WebSocket it carries none, so a collection
-// rate-limit rule such as "tasks:create" counts all those writes as one
-// client, and request hooks see an empty request.
+// A page write carries the visitor's address and headers too: those of the
+// post, or over the WebSocket those of the request that opened it. So a
+// collection rate-limit rule such as "tasks:create" counts each visitor
+// apart, and request hooks see the visitor. Over the WebSocket the headers
+// and cookies are as they were when the page connected.
 //
 // Signing out deletes the cookie. A PocketBase token stays valid until it
 // expires, so a copied cookie keeps working until then. A password change

@@ -15,9 +15,11 @@ import (
 
 // routeHeaderSkip lists the visitor's headers that a call into PocketBase's
 // routes does not copy: lvtpb sets the body and the authorization itself,
-// the visitor's cookies are for lvtpb, and a compressed answer would not
-// decode.
-var routeHeaderSkip = []string{"Authorization", "Cookie", "Content-Type", "Content-Length", "Accept-Encoding"}
+// the visitor's cookies are for lvtpb, a compressed answer would not
+// decode, and a WebSocket's upgrade request carries handshake headers that
+// a record call is not.
+var routeHeaderSkip = []string{"Authorization", "Cookie", "Content-Type", "Content-Length", "Accept-Encoding",
+	"Upgrade", "Connection", "Sec-Websocket-Key", "Sec-Websocket-Version", "Sec-Websocket-Extensions", "Sec-Websocket-Protocol"}
 
 // routeAnswer is what one of PocketBase's routes answered.
 type routeAnswer struct {
