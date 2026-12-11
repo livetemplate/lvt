@@ -92,9 +92,6 @@ func (p *Page) Mount(st State, ctx *livetemplate.Context) (State, error) {
 	auth := p.s.authRecord(ctx.UserID())
 	st.Auth = p.s.authRow(auth)
 	st.Live = map[string][]Row{}
-	if err := joinUserTopic(ctx); err != nil {
-		return st, err
-	}
 	for _, src := range p.sources() {
 		if err := p.show(ctx, &st, src, auth, p.s.window(src, st)); err != nil {
 			return st, err

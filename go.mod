@@ -13,7 +13,7 @@ go 1.26.0
 // e2e/testing_helpers_browser_test.go asserts with a price typed as "9.50".
 // internal/kits/go_mod_version_test.go keeps the kits' go.mod templates and
 // e2e/template-go.mod on this version.
-require github.com/livetemplate/livetemplate v0.31.0
+require github.com/livetemplate/livetemplate v0.32.0
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.41.1

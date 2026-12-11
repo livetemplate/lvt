@@ -142,7 +142,7 @@ func (c *authController) Mount(st State, ctx *livetemplate.Context) (State, erro
 		st.CodeSignIn = col.OTP.Enabled
 		st.OAuth2 = oauth2Providers(col)
 	}
-	return st, joinUserTopic(ctx)
+	return st, nil
 }
 
 // errTooMany is the message for a sign-in step that PocketBase's rate
