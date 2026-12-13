@@ -202,6 +202,7 @@ func init() {
 		guests := core.NewAuthCollection("guests")
 		guests.Fields.GetByName(core.FieldNameEmail).(*core.EmailField).Required = false
 		guests.AuthToken.Duration = 24 * 60 * 60 // a guest stays signed in for a day
+		guests.Fields.Add(&core.AutodateField{Name: "created", OnCreate: true})
 		if err := app.Save(guests); err != nil {
 			return err
 		}
@@ -210,7 +211,7 @@ func init() {
 		tickets.CreateRule = types.Pointer("@request.auth.collectionName = 'guests' && guest = @request.auth.id")
 		tickets.Fields.Add(
 			&core.TextField{Name: "number"},
-			&core.RelationField{Name: "guest", CollectionId: guests.Id, MaxSelect: 1, Required: true},
+			&core.RelationField{Name: "guest", CollectionId: guests.Id, MaxSelect: 1, Required: true, CascadeDelete: true},
 			&core.AutodateField{Name: "created", OnCreate: true},
 		)
 		return app.Save(tickets)
@@ -265,7 +266,7 @@ func (c *ticketsController) TakeNumber(s lvtpb.State, ctx *livetemplate.Context)
 }
 ```
 
-Name the guest collection and the controller in `main.go`:
+Name the guest collection and the controller in `main.go`, and delete guests older than a day every night. A ticket goes with its guest, because its relation has `CascadeDelete`:
 
 ```go
 lvtpb.Register(app, lvtpb.Config{
@@ -273,7 +274,22 @@ lvtpb.Register(app, lvtpb.Config{
 	GuestCollection: "guests",
 	Controllers:     map[string]any{"tickets": &ticketsController{}},
 })
+app.Cron().MustAdd("delete-old-guests", "0 4 * * *", func() {
+	dayAgo := types.NowDateTime().Add(-24 * time.Hour)
+	old, err := app.FindRecordsByFilter("guests", "created < {:t}", "", 0, 0, dbx.Params{"t": dayAgo})
+	if err != nil {
+		app.Logger().Error("find old guests", "error", err)
+		return
+	}
+	for _, g := range old {
+		if err := app.Delete(g); err != nil {
+			app.Logger().Error("delete a guest", "error", err)
+		}
+	}
+})
 ```
+
+This needs the imports `time`, `ganigeorgiev.com/pocketbase/dbx` and `ganigeorgiev.com/pocketbase/pocketbase/tools/types` in `main.go`.
 
 ```html
 <!-- pages/tickets.tmpl -->
@@ -288,7 +304,9 @@ lvtpb.Register(app, lvtpb.Config{
 {{end}}
 ```
 
-The app starts only if `guests` is an auth collection whose email field is not required. The default layout shows a guest as signed out. Nothing deletes guests: delete them yourself, for example in a cron job, together with their rows.
+The app starts only if `guests` is an auth collection whose email field is not required. The default layout shows a guest as signed out; templates can read `.Guest`.
+
+Every post without a sign-in cookie makes a new guest, so a script can make many. Pages refuse posts from other sites. Turn on PocketBase's rate limits in the dashboard settings too, and keep the nightly clean-up above.
 
 ## Add a Go action
 

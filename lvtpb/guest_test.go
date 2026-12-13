@@ -2,11 +2,13 @@ package lvtpb
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
+	"github.com/livetemplate/livetemplate"
 )
 
 // guestApp is an audit app with a guests collection and a tickets
@@ -179,5 +181,22 @@ func TestGuest_IDNamesItsCollection(t *testing.T) {
 	}
 	if got := s.authRecord(g.Id); got != nil {
 		t.Errorf("the bare record ID of a guest resolves to %v, want nil", got)
+	}
+}
+
+// TestGuest_SignInErrors: SignInGuest needs a guest collection, and an HTTP
+// post to set the cookie.
+func TestGuest_SignInErrors(t *testing.T) {
+	a, s, _ := guestApp(t)
+	ws := livetemplate.NewContext(context.Background(), "take-number", nil) // no request: a WebSocket action
+	if _, err := (&Page{s: s}).SignInGuest(ws); !errors.Is(err, ErrGuestNeedsHTTP) {
+		t.Errorf("over the WebSocket: %v, want ErrGuestNeedsHTTP", err)
+	}
+	off, err := newServer(a, Config{}.withDefaults())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&Page{s: off}).SignInGuest(ws); err == nil || !strings.Contains(err.Error(), "GuestCollection") {
+		t.Errorf("with no GuestCollection: %v, want an error naming it", err)
 	}
 }

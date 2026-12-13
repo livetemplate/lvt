@@ -56,7 +56,7 @@ func main() {
 	// a test that serves its own pages folder then needs no tickets.tmpl.
 	controllers := map[string]any{"tasks": &tasksController{}}
 	guestCollection := ""
-	if guests {
+	if guestsOn {
 		controllers["tickets"] = &ticketsController{}
 		guestCollection = "guests"
 	}
@@ -65,7 +65,7 @@ func main() {
 		HideStartBanner: true,
 	})
 	lvtpb.Register(app, lvtpb.Config{
-		Pages:       os.DirFS(envOr("PAGES", "pages")),
+		Pages:           os.DirFS(envOr("PAGES", "pages")),
 		Controllers:     controllers,
 		GuestCollection: guestCollection,
 		Live: lvtpb.Queries{
@@ -205,7 +205,7 @@ func seed(app core.App) error {
 		}
 	}
 
-	if guests {
+	if guestsOn {
 		if err := seedGuests(app); err != nil {
 			return err
 		}
@@ -294,9 +294,9 @@ func envOr(key, def string) string {
 	return def
 }
 
-// guests is PB_GUESTS: the guests and tickets collections and the tickets
+// guestsOn is PB_GUESTS: the guests and tickets collections and the tickets
 // page are on.
-var guests = os.Getenv("PB_GUESTS") == "true"
+var guestsOn = os.Getenv("PB_GUESTS") == "true"
 
 // seedGuests adds guests, who have no email, and tickets, which each guest
 // takes and sees only for themselves.

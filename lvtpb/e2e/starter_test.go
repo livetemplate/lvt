@@ -388,7 +388,10 @@ func TestStarter_AgentsFileGuests(t *testing.T) {
 		t.Fatalf("main.go has no %q", register)
 	}
 	config := strings.TrimSpace(agentsBlock(t, app, "go", "GuestCollection:"))
-	if err := os.WriteFile(mainGo, []byte(strings.Replace(string(src), register, config, 1)), 0o644); err != nil {
+	withConfig := strings.Replace(string(src), register, config, 1)
+	// The imports the guide names for the clean-up job.
+	withConfig = strings.Replace(withConfig, "import (\n", "import (\n\t\"time\"\n\n\t\"ganigeorgiev.com/pocketbase/dbx\"\n\t\"ganigeorgiev.com/pocketbase/pocketbase/tools/types\"\n", 1)
+	if err := os.WriteFile(mainGo, []byte(withConfig), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	page := strings.TrimPrefix(agentsBlock(t, app, "html", "take-number"), "<!-- pages/tickets.tmpl -->\n")

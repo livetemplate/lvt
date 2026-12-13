@@ -86,6 +86,8 @@ func StartServer(t *testing.T, opts ServerOptions) *Server {
 }
 
 // portTaken reports whether s exited at start because its port was taken.
+// It reads Go's net error text on Linux and macOS, "bind: address already
+// in use"; elsewhere a taken port fails the start as before.
 func portTaken(s *Server, err error) bool {
 	if err == nil || s == nil {
 		return false

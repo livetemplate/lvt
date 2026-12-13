@@ -26,7 +26,9 @@ var ErrGuestNeedsHTTP = errors.New("lvtpb: SignInGuest sets the sign-in cookie, 
 //	_, err = recs.Create("tickets", map[string]any{"guest": recs.Me()["id"]})
 //
 // Collection rules tell guests from users with @request.auth.collectionName.
-// Nothing deletes guests: the app does, for example in a cron job.
+// Nothing deletes guests: the app does, for example in a cron job. Each post
+// without a sign-in cookie makes a new guest, so two posts sent at once
+// before the first answer make two; the browser keeps the last cookie.
 func (p *Page) SignInGuest(ctx *livetemplate.Context) (Records, error) {
 	s := p.s
 	if s.cfg.GuestCollection == "" {
