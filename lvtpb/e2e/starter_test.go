@@ -422,3 +422,75 @@ func TestStarter_AgentsFileGuests(t *testing.T) {
 		t.Errorf("the server log has lvtpb warnings:\n%s", log)
 	}
 }
+
+// TestStarter_AgentsFileRecordPage follows the starter's AGENTS.md to give
+// each task its own page at /tasks/{id}: its tasks migration, its Required
+// query and its page file. The owner sees the task there; another user and
+// a made-up id get a 404 (OhneTermin plan, Phase 1).
+func TestStarter_AgentsFileRecordPage(t *testing.T) {
+	app := newStarter(t)
+	addMigration(t, app, "_tasks.go")
+	mainGo := filepath.Join(app, "main.go")
+	src, err := os.ReadFile(mainGo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const register = "lvtpb.Register(app, lvtpb.Config{Pages: pages})"
+	if !strings.Contains(string(src), register) {
+		t.Fatalf("main.go has no %q", register)
+	}
+	query := strings.TrimSpace(agentsBlock(t, app, "go", ".Required()"))
+	if err := os.WriteFile(mainGo, []byte(strings.Replace(string(src), register, query, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	page := strings.TrimPrefix(agentsBlock(t, app, "html", "{{.Params.id}}"), "<!-- pages/tasks/{id}.tmpl -->\n")
+	if err := os.MkdirAll(filepath.Join(app, "pages", "tasks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(app, "pages", "tasks", "{id}.tmpl"), []byte(page), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := goCmd(t, app, "run", ".", "superuser", "upsert", admin, adminPw).CombinedOutput(); err != nil {
+		t.Fatalf("superuser upsert: %v\n%s", err, out)
+	}
+	port, _ := e2etest.GetFreePort()
+	s := runApp(t, goCmd(t, app, "run", ".", "serve", fmt.Sprintf("--http=0.0.0.0:%d", port)), port)
+	alloc := startChrome(t)
+	ann, ben := newBrowser(t, alloc), newBrowser(t, alloc)
+
+	const annEmail, benEmail, pw = "ann@example.com", "ben@example.com", "password-123"
+	for _, u := range []struct {
+		b     *browser
+		email string
+	}{{ann, annEmail}, {ben, benEmail}} {
+		if err := chromedp.Run(u.b.ctx, signUp(s, u.email, pw), chromedp.WaitVisible(`[data-testid="auth-email"]`, chromedp.ByQuery)); err != nil {
+			t.Fatalf("%v\n%s", err, bodyHTML(t, u.b.ctx))
+		}
+	}
+	annTok, annID := s.signInAPI(t, "users", annEmail, pw)
+	task := s.api(t, http.MethodPost, "/api/collections/tasks/records", annTok, map[string]any{"title": "ann's task", "owner": annID})
+	id := task["id"].(string)
+
+	if err := chromedp.Run(ann.ctx,
+		chromedp.Navigate(chromeURL(s, "/tasks/"+id)),
+		e2etest.WaitForText(`#task-title`, "ann's task", 10*time.Second),
+	); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, ann.ctx))
+	}
+	for _, c := range []struct {
+		b    *browser
+		path string
+	}{{ben, "/tasks/" + id}, {ann, "/tasks/nosuchid"}} {
+		var status int64
+		if err := chromedp.Run(c.b.ctx, chromedp.Navigate(chromeURL(s, c.path)),
+			chromedp.Evaluate(`performance.getEntriesByType("navigation")[0].responseStatus`, &status)); err != nil {
+			t.Fatal(err)
+		}
+		if status != http.StatusNotFound {
+			t.Errorf("%s = %d, want 404", c.path, status)
+		}
+	}
+	if log := s.log.String(); strings.Contains(log, "lvtpb:") {
+		t.Errorf("the server log has lvtpb warnings:\n%s", log)
+	}
+}

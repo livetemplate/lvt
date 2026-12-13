@@ -399,6 +399,28 @@ A page shows the owner's name from `.expand`:
 
 A related record shows only to users that its collection's view rule lets see it. The view rule of `users` lets each user view only themselves. So with the tasks above, which only their owner sees, each user sees their own name. If other users see a task, its owner shows to them only after you loosen that rule, for example to `@request.auth.id != ''` in a migration. Then every signed-in user can read every user's name and avatar, but not their email, unless the user sets `emailVisibility`. When a related record changes, the rows that point at it update.
 
+## Give each record its own page
+
+Pages can sit in folders, and a folder or file named `{name}` is a part of the path, as in Go's `ServeMux`. `pages/tasks/{id}.tmpl` serves `/tasks/abc123`. A query reads that part as `{:id}` in its filter. lvtpb passes it as a bound value, never as filter text. `Required()` makes the page a 404 when the query finds no row for the visitor, for a missing record and for one the list rule hides:
+
+```go
+lvtpb.Register(app, lvtpb.Config{
+	Pages: pages,
+	Live:  lvtpb.Queries{"task": lvtpb.Query("tasks").Filter("id = {:id}").Required()},
+})
+```
+
+```html
+<!-- pages/tasks/{id}.tmpl -->
+{{define "title"}}Task{{end}}
+{{define "page"}}
+{{range .Live.task}}<h1 id="task-title">{{.title}}</h1>{{end}}
+<p><a href="/tasks">All tasks</a> · this page is /tasks/{{.Params.id}}</p>
+{{end}}
+```
+
+The page also reads each part of its path as `.Params.<name>`. `index.tmpl` in a folder serves the folder itself: `pages/{shop}/index.tmpl` serves `/bakery`. A folder named `{name}` at the top takes every one-word path, so the generic pages at `/<collection>` are then off; a file named after a collection still gives it a page.
+
 ## Check your work
 
 1. Run `go run . serve` and open `http://127.0.0.1:8090/signup`. Sign up as two users in two browsers.

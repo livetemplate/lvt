@@ -32,6 +32,9 @@ type State struct {
 	Guest bool
 	// Live holds the rows of each live list, by collection or query name.
 	Live map[string][]Row
+	// Params holds the values of the page's path parameters, by name: for
+	// pages/{shop}/index.tmpl at /bakery, .Params.shop is "bakery".
+	Params map[string]string
 	// More says, by list name, whether a list has rows left to show: the
 	// show-more action shows the next page of a list with a PageSize.
 	More map[string]bool
@@ -68,6 +71,7 @@ type Page struct {
 	s          *server
 	collection string               // the collection named like the page, or ""
 	queries    map[string]*QueryDef // the other live lists the page's template uses
+	params     []string             // the path parameters of the page's route
 }
 
 func (p *Page) lvtpbPage() *Page { return p }
@@ -84,7 +88,7 @@ func (p *Page) sources() []source {
 	for _, name := range slices.Sorted(maps.Keys(p.queries)) {
 		q := p.queries[name]
 		if col, err := p.s.app.FindCachedCollectionByNameOrId(q.collection); err == nil {
-			out = append(out, source{name: name, col: col, filter: q.filter, sort: q.sort, expand: q.expand, pageSize: q.pageSize})
+			out = append(out, source{name: name, col: col, filter: q.filter, sort: q.sort, expand: q.expand, pageSize: q.pageSize, required: q.required})
 		}
 	}
 	return out
@@ -95,7 +99,10 @@ func (p *Page) Mount(st State, ctx *livetemplate.Context) (State, error) {
 	st.Auth = p.s.authRow(auth)
 	st.Guest = auth != nil && p.s.cfg.GuestCollection != "" && auth.Collection().Name == p.s.cfg.GuestCollection
 	st.Live = map[string][]Row{}
+	values := p.pathParams(ctx.ConnectRequest())
+	st.Params = values
 	for _, src := range p.sources() {
+		src = bind(src, values)
 		if err := p.show(ctx, &st, src, auth, p.s.window(src, st)); err != nil {
 			return st, err
 		}
@@ -160,7 +167,7 @@ func (p *Page) ShowMore(st State, ctx *livetemplate.Context) (State, error) {
 	if i < 0 || srcs[i].pageSize == 0 {
 		return st, fmt.Errorf("lvtpb: %q is not a list with a page size on this page", name)
 	}
-	src := srcs[i]
+	src := bind(srcs[i], p.pathParams(ctx.ConnectRequest()))
 	n := min(p.s.window(src, st)+src.pageSize, p.s.cfg.MaxRows)
 	return st, p.show(ctx, &st, src, p.s.authRecord(ctx.UserID()), n)
 }

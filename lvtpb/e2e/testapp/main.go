@@ -12,6 +12,8 @@
 //	PB_USERS_CREATE_RULE the create rule of the users collection
 //	PB_USERS_VIEW_RULE the view rule of the users collection
 //	PB_TASKS_LIST_RULE the list rule of the tasks collection
+//	PB_PATH_PAGES   "true" adds the live query of the pages in pathpages/
+//	                (serve them with PAGES=pathpages)
 //	PB_GUESTS       "true" adds the guests and tickets collections and sets
 //	                Config.GuestCollection; /tickets takes a number as a guest
 //	PB_GUEST_TOKEN_SECONDS how long a guest's sign-in lasts
@@ -55,6 +57,9 @@ func main() {
 	// PB_GUESTS adds the tickets page's controller and the guest collection;
 	// a test that serves its own pages folder then needs no tickets.tmpl.
 	controllers := map[string]any{"tasks": &tasksController{}}
+	if os.Getenv("PB_PATH_PAGES") == "true" {
+		controllers = map[string]any{} // pathpages/ has no tasks page
+	}
 	guestCollection := ""
 	if guestsOn {
 		controllers["tickets"] = &ticketsController{}
@@ -68,10 +73,7 @@ func main() {
 		Pages:           os.DirFS(envOr("PAGES", "pages")),
 		Controllers:     controllers,
 		GuestCollection: guestCollection,
-		Live: lvtpb.Queries{
-			"board": lvtpb.Query("tasks").Expand("owner"),
-			"paged": lvtpb.Query("tasks").Sort("title").PageSize(20),
-		},
+		Live: liveQueries(),
 	})
 
 	// Seed on bootstrap, so the hidden page command sees the collections too.
@@ -292,6 +294,19 @@ func envOr(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// liveQueries are the named live queries. PB_PATH_PAGES serves the pages in
+// pathpages/, whose pages sit in a {code} folder, and adds their query.
+func liveQueries() lvtpb.Queries {
+	q := lvtpb.Queries{
+		"board": lvtpb.Query("tasks").Expand("owner"),
+		"paged": lvtpb.Query("tasks").Sort("title").PageSize(20),
+	}
+	if os.Getenv("PB_PATH_PAGES") == "true" {
+		q = lvtpb.Queries{"coded": lvtpb.Query("tasks").Filter("code = {:code}").Required()}
+	}
+	return q
 }
 
 // guestsOn is PB_GUESTS: the guests and tickets collections and the tickets
