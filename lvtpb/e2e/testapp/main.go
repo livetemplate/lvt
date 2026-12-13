@@ -56,9 +56,9 @@ import (
 func main() {
 	// PB_GUESTS adds the tickets page's controller and the guest collection;
 	// a test that serves its own pages folder then needs no tickets.tmpl.
-	controllers := map[string]any{"tasks": &tasksController{}}
-	if os.Getenv("PB_PATH_PAGES") == "true" {
-		controllers = map[string]any{} // pathpages/ has no tasks page
+	controllers := map[string]any{}
+	if !pathPagesOn { // pathpages/ has no tasks page
+		controllers["tasks"] = &tasksController{}
 	}
 	guestCollection := ""
 	if guestsOn {
@@ -73,7 +73,7 @@ func main() {
 		Pages:           os.DirFS(envOr("PAGES", "pages")),
 		Controllers:     controllers,
 		GuestCollection: guestCollection,
-		Live: liveQueries(),
+		Live:            liveQueries(),
 	})
 
 	// Seed on bootstrap, so the hidden page command sees the collections too.
@@ -299,15 +299,17 @@ func envOr(key, def string) string {
 // liveQueries are the named live queries. PB_PATH_PAGES serves the pages in
 // pathpages/, whose pages sit in a {code} folder, and adds their query.
 func liveQueries() lvtpb.Queries {
-	q := lvtpb.Queries{
+	if pathPagesOn {
+		return lvtpb.Queries{"coded": lvtpb.Query("tasks").Filter("code = {:code}").Required()}
+	}
+	return lvtpb.Queries{
 		"board": lvtpb.Query("tasks").Expand("owner"),
 		"paged": lvtpb.Query("tasks").Sort("title").PageSize(20),
 	}
-	if os.Getenv("PB_PATH_PAGES") == "true" {
-		q = lvtpb.Queries{"coded": lvtpb.Query("tasks").Filter("code = {:code}").Required()}
-	}
-	return q
 }
+
+// pathPagesOn is PB_PATH_PAGES.
+var pathPagesOn = os.Getenv("PB_PATH_PAGES") == "true"
 
 // guestsOn is PB_GUESTS: the guests and tickets collections and the tickets
 // page are on.

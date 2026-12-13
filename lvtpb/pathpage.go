@@ -79,11 +79,16 @@ func pageRoute(name string) string {
 	return "/" + name
 }
 
+// isParam reports whether a path segment is a parameter, such as {shop}.
+func isParam(seg string) bool {
+	return len(seg) > 2 && strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}")
+}
+
 // pageParams are the path parameters of a page name, in order.
 func pageParams(name string) []string {
 	var params []string
 	for _, seg := range strings.Split(name, "/") {
-		if strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}") {
+		if isParam(seg) {
 			params = append(params, strings.Trim(seg, "{}"))
 		}
 	}
@@ -93,7 +98,7 @@ func pageParams(name string) []string {
 // pageCollection is the collection a page lists under its own name: a page
 // at the top named like a collection. Pages in folders list none.
 func pageCollection(name string) string {
-	if strings.ContainsAny(name, "/{") {
+	if strings.Contains(name, "/") || isParam(name) {
 		return ""
 	}
 	return name
@@ -102,8 +107,7 @@ func pageCollection(name string) string {
 // takesEveryName reports whether a route matches every one-segment path,
 // as "/{shop}" does.
 func takesEveryName(route string) bool {
-	seg := strings.TrimPrefix(route, "/")
-	return !strings.Contains(seg, "/") && strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}")
+	return startsWithParam(route) && strings.Count(route, "/") == 1
 }
 
 // pathParams are the values of the page's path parameters in r, or nil
@@ -133,17 +137,31 @@ func bind(src source, values map[string]string) source {
 }
 
 // missingRequired reports whether a Required query of the page finds no row
-// for the visitor of r, which makes the page a 404.
+// for the visitor of r, which makes the page a 404. It checks a page load
+// only: an action post and the WebSocket follow a load that already
+// answered, and the list rules still decide what each shows.
+//
+// TODO: a not-found error that Mount can return would let Mount answer the
+// 404 from the rows it reads anyway, without this extra read.
 func (s *server) missingRequired(p *Page, r *http.Request) (bool, error) {
-	values := p.pathParams(r)
-	var auth *core.Record
+	if r.Method != http.MethodGet || r.Header.Get("Upgrade") != "" {
+		return false, nil
+	}
+	var required []source
 	for _, src := range p.sources() {
-		if !src.required {
-			continue
+		if src.required {
+			required = append(required, src)
 		}
-		if auth == nil {
-			auth = s.visitor(r)
-		}
+	}
+	if len(required) == 0 {
+		return false, nil
+	}
+	id, err := s.auth.Identify(r)
+	if err != nil {
+		return false, err
+	}
+	auth, values := s.authRecord(id), p.pathParams(r)
+	for _, src := range required {
 		rows, err := s.find(bind(src, values), auth, 1)
 		if err != nil {
 			return false, err
@@ -155,31 +173,18 @@ func (s *server) missingRequired(p *Page, r *http.Request) (bool, error) {
 	return false, nil
 }
 
-// visitor is the signed-in user or guest of r, from its sign-in cookie, or
-// nil.
-func (s *server) visitor(r *http.Request) *core.Record {
-	token := requestCookie(r, s.cfg.CookieName)
-	if token == "" {
-		return nil
-	}
-	id, err := s.lookupToken(r.Context(), token)
-	if err != nil {
-		return nil
-	}
-	return s.authRecord(id)
-}
-
 // startsWithParam reports whether a route's first segment is a path
 // parameter, such as /{shop}/orders.
 func startsWithParam(route string) bool {
-	return strings.HasPrefix(route, "/{")
+	first, _, _ := strings.Cut(strings.TrimPrefix(route, "/"), "/")
+	return isParam(first)
 }
 
 // innerRoutes are the routes that start with a path parameter. They live in
 // a ServeMux of their own, behind one catch-all route in PocketBase's router.
 type innerRoutes struct {
-	mux    *http.ServeMux
-	routes int
+	mux  *http.ServeMux
+	used bool
 }
 
 // dispatch carries the PocketBase event through the inner mux and the
@@ -202,7 +207,7 @@ func newInnerRoutes() *innerRoutes {
 }
 
 func (in *innerRoutes) add(route string, h func(*core.RequestEvent) error) {
-	in.routes++
+	in.used = true
 	in.mux.HandleFunc(route, func(_ http.ResponseWriter, r *http.Request) {
 		d := r.Context().Value(dispatchKey{}).(*dispatch)
 		d.e.Request = r // it carries the route's path values
@@ -210,7 +215,7 @@ func (in *innerRoutes) add(route string, h func(*core.RequestEvent) error) {
 	})
 }
 
-func (in *innerRoutes) empty() bool { return in.routes == 0 }
+func (in *innerRoutes) empty() bool { return !in.used }
 
 func (in *innerRoutes) serve(e *core.RequestEvent) error {
 	d := &dispatch{e: e}

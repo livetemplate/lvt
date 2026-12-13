@@ -79,7 +79,7 @@ type source struct {
 	params   []dbx.Params // placeholder values for filter
 	sort     string
 	expand   []string
-	pageSize int // 0: one window of Config.MaxRows rows
+	pageSize int  // 0: one window of Config.MaxRows rows
 	required bool // the page is a 404 when this list is empty
 }
 

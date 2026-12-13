@@ -481,13 +481,13 @@ func TestStarter_AgentsFileRecordPage(t *testing.T) {
 		b    *browser
 		path string
 	}{{ben, "/tasks/" + id}, {ann, "/tasks/nosuchid"}} {
-		var status int64
+		var code int64
 		if err := chromedp.Run(c.b.ctx, chromedp.Navigate(chromeURL(s, c.path)),
-			chromedp.Evaluate(`performance.getEntriesByType("navigation")[0].responseStatus`, &status)); err != nil {
+			chromedp.Evaluate(`performance.getEntriesByType("navigation")[0].responseStatus`, &code)); err != nil {
 			t.Fatal(err)
 		}
-		if status != http.StatusNotFound {
-			t.Errorf("%s = %d, want 404", c.path, status)
+		if code != http.StatusNotFound {
+			t.Errorf("%s = %d, want 404", c.path, code)
 		}
 	}
 	if log := s.log.String(); strings.Contains(log, "lvtpb:") {

@@ -305,10 +305,9 @@ func (s *server) bindRoutes(se *core.ServeEvent) error {
 	se.Router.POST(oauth2Path+"/{provider}", s.startOAuth2)
 	se.Router.GET(oauth2ReturnPath, s.finishOAuth2)
 	se.Router.GET("/files/{collection}/{record}/{filename}", s.serveFile)
-	switch {
-	case inner.empty() && collectionPages:
+	if inner.empty() {
 		se.Router.Any("/{collection}", s.serveCollection)
-	case !inner.empty():
+	} else {
 		if collectionPages {
 			inner.add("/{collection}", s.serveCollection)
 		}

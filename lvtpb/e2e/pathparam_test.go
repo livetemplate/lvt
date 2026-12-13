@@ -32,7 +32,7 @@ func (s *server) addCodedTask(t *testing.T, title, code string) (token, id strin
 	return token, rec["id"].(string)
 }
 
-func status(t *testing.T, s *server, path string, cookies ...*http.Cookie) int {
+func httpStatus(t *testing.T, s *server, path string, cookies ...*http.Cookie) int {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodGet, s.url(path), nil)
 	if err != nil {
@@ -84,33 +84,16 @@ func TestPathParam_Routes(t *testing.T) {
 	}
 	// PocketBase's own routes still answer beside the {code} folder.
 	for _, p := range []string{"/api/health", "/_/"} {
-		if got := status(t, s, p); got != http.StatusOK {
+		if got := httpStatus(t, s, p); got != http.StatusOK {
 			t.Errorf("%s = %d, want 200", p, got)
 		}
 	}
 }
 
-// TestPathParam_FilterIsBound: a path value that would widen the filter if
-// it were pasted in, such as x' || code != 'x, is bound as a value and lists
-// nothing: the page is a 404.
-func TestPathParam_FilterIsBound(t *testing.T) {
-	s := startPathServer(t)
-	s.addCodedTask(t, "alpha task", "alpha")
-	b := newBrowser(t, startChrome(t))
-	if err := signIn(b.ctx, s, alice, alicePw); err != nil {
-		t.Fatal(err)
-	}
-	evil := "/" + url.PathEscape("x' || code != 'x")
-	if err := chromedp.Run(b.ctx, chromedp.Navigate(chromeURL(s, evil))); err != nil {
-		t.Fatal(err)
-	}
-	if html := bodyHTML(t, b.ctx); strings.Contains(html, "alpha task") {
-		t.Fatalf("the path value widened the filter:\n%s", html)
-	}
-}
-
 // TestPathParam_NotFound: a Required query that finds no row makes the page
-// a 404, for an unknown code and for a visitor who may not see the row.
+// a 404, for an unknown code and for a visitor who may not see the row. A
+// path value that would widen the filter if it were pasted in, such as
+// x' || code != 'x, is bound as a value and finds nothing too.
 func TestPathParam_NotFound(t *testing.T) {
 	s := startPathServer(t)
 	s.addCodedTask(t, "alpha task", "alpha")
@@ -127,7 +110,7 @@ func TestPathParam_NotFound(t *testing.T) {
 		{"/alpha", nil, http.StatusNotFound}, // the list rule hides alice's task
 		{"/" + url.PathEscape("x' || code != 'x"), []*http.Cookie{signedIn}, http.StatusNotFound},
 	} {
-		if got := status(t, s, c.path, c.cookies...); got != c.want {
+		if got := httpStatus(t, s, c.path, c.cookies...); got != c.want {
 			t.Errorf("%s (signed in: %v) = %d, want %d", c.path, c.cookies != nil, got, c.want)
 		}
 	}

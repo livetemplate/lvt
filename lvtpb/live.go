@@ -99,10 +99,9 @@ func (p *Page) Mount(st State, ctx *livetemplate.Context) (State, error) {
 	st.Auth = p.s.authRow(auth)
 	st.Guest = auth != nil && p.s.cfg.GuestCollection != "" && auth.Collection().Name == p.s.cfg.GuestCollection
 	st.Live = map[string][]Row{}
-	values := p.pathParams(ctx.ConnectRequest())
-	st.Params = values
+	st.Params = p.pathParams(ctx.ConnectRequest())
 	for _, src := range p.sources() {
-		src = bind(src, values)
+		src = bind(src, st.Params)
 		if err := p.show(ctx, &st, src, auth, p.s.window(src, st)); err != nil {
 			return st, err
 		}
