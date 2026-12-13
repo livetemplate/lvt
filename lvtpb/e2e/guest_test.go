@@ -1,7 +1,6 @@
 package e2e_test
 
 import (
-	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -9,55 +8,38 @@ import (
 
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/chromedp"
+	e2etest "github.com/livetemplate/lvt/testing"
 )
-
-// ticketCount is the number of tickets the page lists.
-func ticketCount(t *testing.T, b *browser) int {
-	t.Helper()
-	var n int
-	if err := chromedp.Run(b.ctx, chromedp.Evaluate(`document.querySelectorAll('#tickets li').length`, &n)); err != nil {
-		t.Fatal(err)
-	}
-	return n
-}
 
 // waitTickets waits until the page lists n tickets.
 func waitTickets(t *testing.T, b *browser, n int) {
 	t.Helper()
-	sel := fmt.Sprintf(`#tickets li:nth-child(%d)`, n)
-	if n == 0 {
-		if got := ticketCount(t, b); got != 0 {
-			t.Fatalf("the page lists %d tickets, want none", got)
-		}
-		return
-	}
-	if err := chromedp.Run(b.ctx, chromedp.WaitVisible(sel, chromedp.ByQuery)); err != nil {
-		t.Fatal(err)
-	}
-	if got := ticketCount(t, b); got != n {
-		t.Fatalf("the page lists %d tickets, want %d", got, n)
+	if err := chromedp.Run(b.ctx, e2etest.WaitForCount(`#tickets li`, n, 10*time.Second)); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
 	}
 }
 
+// takeNumber opens the tickets page and takes a number, and waits until
+// the post's redirect shows the visitor signed in as a guest.
 func takeNumber(t *testing.T, s *server, b *browser) {
 	t.Helper()
 	if err := chromedp.Run(b.ctx,
 		chromedp.Navigate(chromeURL(s, "/tickets")),
 		chromedp.WaitVisible(`#take`, chromedp.ByQuery),
 		chromedp.Click(`#take`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#tickets li`, chromedp.ByQuery),
 	); err != nil {
 		t.Fatal(err)
 	}
+	waitWho(t, b, "guests")
 }
 
-func whoText(t *testing.T, b *browser) string {
+// waitWho waits until the page says who is signed in: "guests", "users" or
+// "nobody".
+func waitWho(t *testing.T, b *browser, want string) {
 	t.Helper()
-	var who string
-	if err := chromedp.Run(b.ctx, chromedp.Text(`#who`, &who, chromedp.ByQuery)); err != nil {
-		t.Fatal(err)
+	if err := chromedp.Run(b.ctx, e2etest.WaitForText(`#who`, want, 10*time.Second)); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
 	}
-	return strings.TrimSpace(who)
 }
 
 // guestCount is the number of guest records, read as the superuser.
@@ -79,16 +61,13 @@ func TestGuest_TakeNumber(t *testing.T) {
 
 	takeNumber(t, s, ana)
 	waitTickets(t, ana, 1)
-	if got := whoText(t, ana); got != "guests" {
-		t.Fatalf("after taking a number the page is signed in as %q, want guests", got)
-	}
 	takeNumber(t, s, ana)
 	waitTickets(t, ana, 2)
 
 	takeNumber(t, s, ben)
 	waitTickets(t, ben, 1)
 
-	if err := chromedp.Run(ana.ctx, chromedp.Reload(), chromedp.WaitVisible(`#tickets li`, chromedp.ByQuery), waitReady()); err != nil {
+	if err := chromedp.Run(ana.ctx, chromedp.Reload(), waitReady()); err != nil {
 		t.Fatal(err)
 	}
 	waitTickets(t, ana, 2)
@@ -121,7 +100,7 @@ func TestGuest_TakeNumberWithoutJS(t *testing.T) {
 func TestGuest_CannotSeeStaffRows(t *testing.T) {
 	s := startServer(t, "PB_GUESTS=true", "PB_TASKS_LIST_RULE=@request.auth.collectionName = 'users'")
 	token, id := s.signInAPI(t, "users", alice, alicePw)
-	s.api(t, http.MethodPost, "/api/collections/tasks/records", token, map[string]any{"title": "staff only", "owner": id})
+	s.addTask(t, token, id, "staff only")
 
 	alloc := startChrome(t)
 	guest, staff := newBrowser(t, alloc), newBrowser(t, alloc)
@@ -132,10 +111,8 @@ func TestGuest_CannotSeeStaffRows(t *testing.T) {
 	if strings.Contains(bodyHTML(t, guest.ctx), "staff only") {
 		t.Error("a guest sees a row that the list rule keeps for users")
 	}
-	if err := signIn(staff.ctx, s, alice, alicePw); err != nil {
-		t.Fatal(err)
-	}
-	if err := chromedp.Run(staff.ctx, chromedp.Navigate(chromeURL(s, "/tasks")), chromedp.WaitVisible(`#tasks li`, chromedp.ByQuery)); err != nil {
+	openTasks(t, staff, s, alice, alicePw)
+	if err := chromedp.Run(staff.ctx, e2etest.WaitForCount(`#tasks li`, 1, 10*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -148,11 +125,9 @@ func TestGuest_SignInExpires(t *testing.T) {
 	takeNumber(t, s, b)
 	waitTickets(t, b, 1)
 	time.Sleep(11 * time.Second)
-	if err := chromedp.Run(b.ctx, chromedp.Reload(), chromedp.WaitVisible(`#who`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Run(b.ctx, chromedp.Reload()); err != nil {
 		t.Fatal(err)
 	}
-	if got := whoText(t, b); got != "nobody" {
-		t.Errorf("after the token ran out the page is signed in as %q", got)
-	}
+	waitWho(t, b, "nobody")
 	waitTickets(t, b, 0)
 }

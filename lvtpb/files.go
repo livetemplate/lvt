@@ -72,7 +72,7 @@ func (s *server) fileToken(r *http.Request) (protected bool, token string) {
 		return true, ""
 	}
 	user, err := s.app.FindAuthRecordByToken(c.Value, core.TokenTypeAuth)
-	if err != nil || user.Collection().Name != s.cfg.AuthCollection {
+	if err != nil || !s.signsIn(user) {
 		return true, ""
 	}
 	token, err = user.NewFileToken()

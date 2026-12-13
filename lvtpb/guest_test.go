@@ -55,8 +55,8 @@ func TestGuest_TokenSignsIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	id, err := s.lookupToken(context.Background(), token)
-	if err != nil || id != g.Id {
-		t.Fatalf("lookupToken = %q, %v; want %q", id, err, g.Id)
+	if err != nil || id != "guests:"+g.Id {
+		t.Fatalf("lookupToken = %q, %v; want %q", id, err, "guests:"+g.Id)
 	}
 	if rec := s.authRecord(id); rec == nil || rec.Collection().Name != "guests" {
 		t.Fatalf("authRecord(%q) = %v, want the guest", id, rec)
@@ -153,5 +153,31 @@ func TestGuest_CheckRefusesBadCollections(t *testing.T) {
 		case want != "" && (err == nil || !strings.Contains(err.Error(), want)):
 			t.Errorf("%q: %v, want an error with %q", name, err, want)
 		}
+	}
+}
+
+// TestGuest_IDNamesItsCollection: a guest's user ID names its collection,
+// so it resolves with one lookup in the right table; the bare record ID is
+// not a user. PocketBase also refuses an auth record ID that another auth
+// collection already has, which this test relies on and checks.
+func TestGuest_IDNamesItsCollection(t *testing.T) {
+	a, s, guests := guestApp(t)
+	g := newGuest(t, a, guests)
+	users, err := a.FindCollectionByNameOrId("users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	twin := core.NewRecord(users)
+	twin.Id = g.Id
+	twin.SetEmail("twin@audit.test")
+	twin.SetPassword("1234567890")
+	if err := a.Save(twin); err == nil {
+		t.Fatal("PocketBase saved a user with a guest's record ID")
+	}
+	if got := s.authRecord("guests:" + g.Id); got == nil || got.Id != g.Id {
+		t.Errorf("authRecord(guests:%s) = %v, want the guest", g.Id, got)
+	}
+	if got := s.authRecord(g.Id); got != nil {
+		t.Errorf("the bare record ID of a guest resolves to %v, want nil", got)
 	}
 }

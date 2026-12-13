@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 
 	"ganigeorgiev.com/pocketbase/dbx"
@@ -18,32 +17,45 @@ import (
 // tells which emails have accounts.
 const errSignIn = "Wrong email or password."
 
-// lookupToken turns a pb_auth cookie into a user ID. A token for any other
-// collection than the users' and the guests', such as a superuser token, is
-// refused.
+// lookupToken turns a pb_auth cookie into a user ID: the record ID of a
+// user, or guestPrefix plus the record ID of a guest. A token for any other
+// collection, such as a superuser token, is refused.
 func (s *server) lookupToken(_ context.Context, token string) (string, error) {
 	rec, err := s.app.FindAuthRecordByToken(token, core.TokenTypeAuth)
 	if err != nil {
 		return "", err
 	}
-	if !slices.Contains(s.signInCollections(), rec.Collection().Name) {
+	if !s.signsIn(rec) {
 		return "", errors.New("token is not for the auth collection")
+	}
+	if rec.Collection().Name == s.cfg.GuestCollection {
+		return s.guestPrefix() + rec.Id, nil
 	}
 	return rec.Id, nil
 }
 
+// signsIn reports whether rec is a user or a guest, the records whose
+// tokens sign a visitor in.
+func (s *server) signsIn(rec *core.Record) bool {
+	name := rec.Collection().Name
+	return name == s.cfg.AuthCollection || (s.cfg.GuestCollection != "" && name == s.cfg.GuestCollection)
+}
+
+// guestPrefix starts the user ID of a guest, so an ID names its collection
+// and a user whose record ID equals a guest's can never stand in for them.
+func (s *server) guestPrefix() string { return s.cfg.GuestCollection + ":" }
+
 // authRecord returns the signed-in user or guest, or nil when nobody is
 // signed in. Pages and their writes act as this record.
 func (s *server) authRecord(userID string) *core.Record {
-	if userID == "" {
-		return nil
-	}
-	for _, name := range s.signInCollections() {
-		if rec, err := s.app.FindRecordById(name, userID); err == nil {
-			return rec
+	if id, ok := strings.CutPrefix(userID, s.guestPrefix()); ok && s.cfg.GuestCollection != "" {
+		rec, err := s.app.FindRecordById(s.cfg.GuestCollection, id)
+		if err != nil {
+			return nil
 		}
+		return rec
 	}
-	return nil
+	return s.userRecord(userID)
 }
 
 // userRecord returns the signed-in user, or nil for a guest or nobody. The

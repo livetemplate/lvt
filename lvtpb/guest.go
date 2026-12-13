@@ -32,8 +32,8 @@ func (p *Page) SignInGuest(ctx *livetemplate.Context) (Records, error) {
 	if s.cfg.GuestCollection == "" {
 		return Records{}, errors.New("lvtpb: SignInGuest needs Config.GuestCollection")
 	}
-	if auth := s.authRecord(ctx.UserID()); auth != nil {
-		return Records{s: s, auth: auth, from: ctx.ConnectRequest()}, nil
+	if recs := p.As(ctx); recs.auth != nil {
+		return recs, nil
 	}
 	if ctx.Request() == nil {
 		return Records{}, ErrGuestNeedsHTTP
@@ -84,13 +84,4 @@ func (s *server) checkGuests() error {
 		return fmt.Errorf("Config.GuestCollection %q requires an email; guests have none, so make the email field optional", name)
 	}
 	return nil
-}
-
-// signInCollections are the collections whose tokens sign a visitor in:
-// the users' and, when set, the guests'.
-func (s *server) signInCollections() []string {
-	if s.cfg.GuestCollection == "" {
-		return []string{s.cfg.AuthCollection}
-	}
-	return []string{s.cfg.AuthCollection, s.cfg.GuestCollection}
 }

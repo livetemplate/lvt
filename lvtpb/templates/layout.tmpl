@@ -14,7 +14,7 @@
     <nav>
       <ul><li><a href="/"><strong>{{template "title" .}}</strong></a></li></ul>
       <ul>
-        {{if and .Auth .Auth.email}}{{/* a guest has no email: it shows as signed out */}}
+        {{if and .Auth (not .Guest)}}{{/* a guest has no account: it shows as signed out */}}
         <li><a href="/account" data-testid="auth-email">{{.Auth.email}}</a></li>
         <li><form method="post" action="/signout" lvt-form:no-intercept style="margin:0"><button class="secondary outline">Sign out</button></form></li>
         {{else}}

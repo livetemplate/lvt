@@ -52,14 +52,22 @@ import (
 )
 
 func main() {
+	// PB_GUESTS adds the tickets page's controller and the guest collection;
+	// a test that serves its own pages folder then needs no tickets.tmpl.
+	controllers := map[string]any{"tasks": &tasksController{}}
+	guestCollection := ""
+	if guests {
+		controllers["tickets"] = &ticketsController{}
+		guestCollection = "guests"
+	}
 	app := pocketbase.NewWithConfig(pocketbase.Config{
 		DefaultDataDir:  os.Getenv("PB_DATA"),
 		HideStartBanner: true,
 	})
 	lvtpb.Register(app, lvtpb.Config{
 		Pages:       os.DirFS(envOr("PAGES", "pages")),
-		Controllers:     controllers(),
-		GuestCollection: guestCollection(),
+		Controllers:     controllers,
+		GuestCollection: guestCollection,
 		Live: lvtpb.Queries{
 			"board": lvtpb.Query("tasks").Expand("owner"),
 			"paged": lvtpb.Query("tasks").Sort("title").PageSize(20),
@@ -197,7 +205,7 @@ func seed(app core.App) error {
 		}
 	}
 
-	if os.Getenv("PB_GUESTS") == "true" {
+	if guests {
 		if err := seedGuests(app); err != nil {
 			return err
 		}
@@ -286,23 +294,9 @@ func envOr(key, def string) string {
 	return def
 }
 
-// controllers adds the tickets page's controller only with PB_GUESTS, so
-// a test that serves its own pages folder needs no tickets.tmpl.
-func controllers() map[string]any {
-	c := map[string]any{"tasks": &tasksController{}}
-	if os.Getenv("PB_GUESTS") == "true" {
-		c["tickets"] = &ticketsController{}
-	}
-	return c
-}
-
-// guestCollection is Config.GuestCollection: "guests" with PB_GUESTS.
-func guestCollection() string {
-	if os.Getenv("PB_GUESTS") == "true" {
-		return "guests"
-	}
-	return ""
-}
+// guests is PB_GUESTS: the guests and tickets collections and the tickets
+// page are on.
+var guests = os.Getenv("PB_GUESTS") == "true"
 
 // seedGuests adds guests, who have no email, and tickets, which each guest
 // takes and sees only for themselves.
