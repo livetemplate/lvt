@@ -7,9 +7,7 @@ import (
 	"io/fs"
 	"maps"
 	"net/http"
-	"path"
 	"slices"
-	"strings"
 	"sync"
 
 	"ganigeorgiev.com/pocketbase/pocketbase"
@@ -200,7 +198,7 @@ func (s *server) checkQueries(pageNames []string) error {
 			continue
 		}
 		probe := s.app.RecordQuery(col)
-		if err := s.applyFilter(probe, col, requestInfo(nil), q.filter, q.sort); err != nil {
+		if err := s.applyFilter(probe, col, requestInfo(nil), q.filter, q.sort, placeholders(q.filter)); err != nil {
 			return fmt.Errorf("Config.Live %q: %w", name, err)
 		}
 		// A wrong expand path only logs a warning in PocketBase, and the
@@ -223,7 +221,7 @@ func (s *server) page(name, template, collection string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := Page{s: s, collection: collection, queries: pageQueries(text, s.cfg.Live, collection)}
+	p := Page{s: s, collection: collection, queries: pageQueries(text, s.cfg.Live, collection), params: pageParams(name)}
 	ctrl, ok := s.cfg.Controllers[name]
 	if !ok {
 		return &p, nil
@@ -254,18 +252,7 @@ func (s *server) appPages() ([]string, error) {
 	if s.cfg.Pages == nil {
 		return nil, nil
 	}
-	files, err := fs.Glob(s.cfg.Pages, "*.tmpl")
-	if err != nil {
-		return nil, err
-	}
-	var names []string
-	for _, f := range files {
-		name := strings.TrimSuffix(path.Base(f), ".tmpl")
-		if !isBuiltin(name) && !strings.HasPrefix(name, "_") {
-			names = append(names, name)
-		}
-	}
-	return names, nil
+	return walkPages(s.cfg.Pages)
 }
 
 func (s *server) bindRoutes(se *core.ServeEvent) error {
@@ -284,12 +271,33 @@ func (s *server) bindRoutes(se *core.ServeEvent) error {
 			return fmt.Errorf("Config.Controllers has %q, but Pages has no %s.tmpl", name, name)
 		}
 	}
+	if err := checkRoutes(names); err != nil {
+		return err
+	}
+	collectionPages := true
+	inner := newInnerRoutes()
 	for _, name := range names {
-		ctrl, err := s.page(name, name, name)
+		if err := checkPageName(name); err != nil {
+			return err
+		}
+		ctrl, err := s.page(name, name, pageCollection(name))
 		if err != nil {
 			return err
 		}
-		se.Router.Any("/"+name, s.serve(name, name, ctrl))
+		if err := checkPagePlaceholders(name, ctrl); err != nil {
+			return err
+		}
+		route := pageRoute(name)
+		if takesEveryName(route) {
+			collectionPages = false
+		}
+		if startsWithParam(route) {
+			if err := inner.add(route, s.serve(name, name, ctrl)); err != nil {
+				return err
+			}
+			continue
+		}
+		se.Router.Any(route, s.serve(name, name, ctrl))
 	}
 	for _, p := range builtinPages {
 		var ctrl any
@@ -308,7 +316,19 @@ func (s *server) bindRoutes(se *core.ServeEvent) error {
 	se.Router.POST(oauth2Path+"/{provider}", s.startOAuth2)
 	se.Router.GET(oauth2ReturnPath, s.finishOAuth2)
 	se.Router.GET("/files/{collection}/{record}/{filename}", s.serveFile)
-	se.Router.Any("/{collection}", s.serveCollection)
+	if inner.empty() {
+		se.Router.Any("/{collection}", s.serveCollection)
+	} else {
+		if collectionPages {
+			if err := inner.add("/{collection}", s.serveCollection); err != nil {
+				return err
+			}
+		}
+		// One catch-all hands these routes to lvtpb's own mux. Registered
+		// with PocketBase directly, a route such as /{shop}/orders would
+		// clash with /_/{path...}: neither is more specific.
+		se.Router.Any("/{lvtpbPath...}", inner.serve)
+	}
 	return nil
 }
 
@@ -316,6 +336,15 @@ func (s *server) bindRoutes(se *core.ServeEvent) error {
 // handler stored under key.
 func (s *server) serve(key, page string, ctrl any) func(*core.RequestEvent) error {
 	return func(e *core.RequestEvent) error {
+		if pg, ok := ctrl.(pager); ok {
+			missing, err := s.missingRequired(pg.lvtpbPage(), e.Request)
+			if err != nil {
+				return err
+			}
+			if missing {
+				return e.NotFoundError("", nil)
+			}
+		}
 		h, err := s.handler(key, page, ctrl)
 		if err != nil {
 			return err
