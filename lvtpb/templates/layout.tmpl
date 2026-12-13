@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{.Lang}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -16,14 +16,19 @@
       <ul>
         {{if and .Auth (not .Guest)}}{{/* a guest has no account: it shows as signed out */}}
         <li><a href="/account" data-testid="auth-email">{{.Auth.email}}</a></li>
-        <li><form method="post" action="/signout" lvt-form:no-intercept style="margin:0"><button class="secondary outline">Sign out</button></form></li>
+        <li><form method="post" action="/signout" lvt-form:no-intercept style="margin:0"><button class="secondary outline">{{.Text.nav_sign_out}}</button></form></li>
         {{else}}
-        <li><a href="/signin">Sign in</a></li>
+        <li><a href="/signin">{{.Text.nav_sign_in}}</a></li>
         {{end}}
+        {{if .Languages}}<li><form method="post" action="/lang" lvt-form:no-intercept style="margin:0" aria-label="{{.Text.lang_label}}">
+          <input type="hidden" name="back" value="{{.Path}}">
+          {{range .Languages}}<button name="to" value="{{.}}" class="secondary {{if ne . $.Lang}}outline{{end}}" aria-pressed="{{eq . $.Lang}}" data-testid="lang-{{.}}">{{.}}</button>{{end}}
+        </form></li>{{end}}
       </ul>
     </nav>
-    {{.lvt.FlashTag "error"}}
-    {{.lvt.FlashTag "success"}}
+    {{/* A flash shows in the page language: .Text holds lvtpb's messages by their English text. */}}
+    {{with .lvt.Flash "error"}}<output role="alert" data-flash="error">{{or (index $.Text .) .}}</output>{{end}}
+    {{with .lvt.Flash "success"}}<output role="status" data-flash="success">{{or (index $.Text .) .}}</output>{{end}}
     {{template "page" .}}
   </main>
 </body>

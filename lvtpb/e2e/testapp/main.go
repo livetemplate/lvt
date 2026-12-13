@@ -14,6 +14,8 @@
 //	PB_TASKS_LIST_RULE the list rule of the tasks collection
 //	PB_PATH_PAGES   "true" adds the live query of the pages in pathpages/
 //	                (serve them with PAGES=pathpages)
+//	PB_LANGUAGES    the page languages, such as "de,en"
+//	LOCALES         the app's message files (default ./locales)
 //	PB_GUESTS       "true" adds the guests and tickets collections and sets
 //	                Config.GuestCollection; /tickets takes a number as a guest
 //	PB_GUEST_TOKEN_SECONDS how long a guest's sign-in lasts
@@ -73,6 +75,8 @@ func main() {
 		Pages:           os.DirFS(envOr("PAGES", "pages")),
 		Controllers:     controllers,
 		GuestCollection: guestCollection,
+		Languages:       languages(),
+		Locales:         os.DirFS(envOr("LOCALES", "locales")),
 		Live:            liveQueries(),
 	})
 
@@ -310,6 +314,14 @@ func liveQueries() lvtpb.Queries {
 
 // pathPagesOn is PB_PATH_PAGES.
 var pathPagesOn = os.Getenv("PB_PATH_PAGES") == "true"
+
+// languages is PB_LANGUAGES, such as "de,en", or nil for lvtpb's default.
+func languages() []string {
+	if l := os.Getenv("PB_LANGUAGES"); l != "" {
+		return strings.Split(l, ",")
+	}
+	return nil
+}
 
 // guestsOn is PB_GUESTS: the guests and tickets collections and the tickets
 // page are on.

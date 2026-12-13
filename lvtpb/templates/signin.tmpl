@@ -1,23 +1,23 @@
-{{define "title"}}Sign in{{end}}
+{{define "title"}}{{.Text.signin_title}}{{end}}
 {{define "page"}}
 <article>
-  <h1>Sign in</h1>
+  <h1>{{.Text.signin_title}}</h1>
   <form method="post" lvt-form:no-intercept>
-    <label>Email <input type="email" name="email" autocomplete="email" required></label>
-    <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
-    <button name="sign-in">Sign in</button>
+    <label>{{.Text.email}} <input type="email" name="email" autocomplete="email" required></label>
+    <label>{{.Text.password}} <input type="password" name="password" autocomplete="current-password" required></label>
+    <button name="sign-in">{{.Text.signin_button}}</button>
   </form>
   {{if .CodeSignIn}}
   <form method="post" lvt-form:no-intercept>
-    <label>Email <input type="email" name="email" autocomplete="email" required></label>
-    <button name="email-code" class="secondary">Email me a sign-in code</button>
+    <label>{{.Text.email}} <input type="email" name="email" autocomplete="email" required></label>
+    <button name="email-code" class="secondary">{{.Text.email_code_button}}</button>
   </form>
   {{end}}
   {{range .OAuth2}}
   <form method="post" action="/signin/oauth2/{{.Name}}" lvt-form:no-intercept data-key="{{.Name}}">
-    <button class="secondary">Continue with {{.DisplayName}}</button>
+    <button class="secondary">{{$.Text.continue_with}} {{.DisplayName}}</button>
   </form>
   {{end}}
-  <p><a href="/signup">Create an account</a> · <a href="/forgot-password">Forgot your password?</a></p>
+  <p><a href="/signup">{{.Text.signup_link}}</a> · <a href="/forgot-password">{{.Text.forgot_link}}</a></p>
 </article>
 {{end}}

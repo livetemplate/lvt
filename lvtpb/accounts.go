@@ -113,7 +113,7 @@ func (c *authController) ResetPassword(st State, ctx *livetemplate.Context) (Sta
 		ctx.SetFlash("error", "Open the link in the email again.")
 		return st, nil
 	}
-	password, err := confirmedPassword(ctx)
+	password, err := c.s.confirmedPassword(ctx)
 	if err != nil {
 		return st, err
 	}
@@ -158,7 +158,7 @@ func (c *authController) SendVerification(st State, ctx *livetemplate.Context) (
 		ctx.SetFlash("error", "Sign in first.")
 		return st, nil
 	}
-	return st, c.s.sendVerification(ctx, auth.Email(), "A verification link is on its way to "+auth.Email()+".")
+	return st, c.s.sendVerification(ctx, auth.Email(), c.s.trCtx(ctx, "A verification link is on its way to %s.", auth.Email()))
 }
 
 // sendVerification asks PocketBase's request-verification route to email
@@ -225,7 +225,7 @@ func (c *authController) ChangeEmail(st State, ctx *livetemplate.Context) (State
 	}
 	switch ans.Status {
 	case http.StatusNoContent:
-		ctx.SetFlash("success", "A link to confirm the change is on its way to "+newEmail+".")
+		ctx.SetFlash("success", c.s.trCtx(ctx, "A link to confirm the change is on its way to %s.", newEmail))
 		return st, nil
 	}
 	if err := ans.fieldErrors(); err != nil {
@@ -264,7 +264,7 @@ func (c *authController) ConfirmEmailChange(st State, ctx *livetemplate.Context)
 		ctx.SetFlash("error", "The link has expired. Ask for a new one on your account page.")
 		return st, nil
 	case badField(ans, "password"):
-		return st, livetemplate.NewFieldError("password", errors.New("Wrong password."))
+		return st, livetemplate.NewFieldError("password", errors.New(c.s.trCtx(ctx, "Wrong password.")))
 	}
 	return st, fmt.Errorf("lvtpb: confirm-email-change answered %d", ans.Status)
 }

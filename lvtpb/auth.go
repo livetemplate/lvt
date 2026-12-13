@@ -157,10 +157,10 @@ func (s *server) authCollection() (*core.Collection, error) {
 }
 
 // confirmedPassword returns the password when both password fields match.
-func confirmedPassword(ctx *livetemplate.Context) (string, error) {
+func (s *server) confirmedPassword(ctx *livetemplate.Context) (string, error) {
 	password := ctx.GetString("password")
 	if password != ctx.GetString("passwordConfirm") {
-		return "", livetemplate.NewFieldError("passwordConfirm", errors.New("Passwords do not match."))
+		return "", livetemplate.NewFieldError("passwordConfirm", errors.New(s.trCtx(ctx, "Passwords do not match.")))
 	}
 	return password, nil
 }
@@ -172,6 +172,7 @@ type authController struct{ s *server }
 
 func (c *authController) Mount(st State, ctx *livetemplate.Context) (State, error) {
 	st.Auth = c.s.authRow(c.s.userRecord(ctx.UserID()))
+	c.s.setLanguage(&st, ctx.ConnectRequest())
 	if col, err := c.s.authCollection(); err == nil {
 		st.CodeSignIn = col.OTP.Enabled
 		st.OAuth2 = oauth2Providers(col)
@@ -253,7 +254,7 @@ func (c *authController) verifyFirst(ctx *livetemplate.Context, col *core.Collec
 	if err != nil || rec.Verified() || !c.s.passesOnceVerified(rec) {
 		return false, nil
 	}
-	return true, c.s.sendVerification(ctx, rec.Email(), prefix+"Verify your email to sign in: we sent a link to "+rec.Email()+".")
+	return true, c.s.sendVerification(ctx, rec.Email(), c.s.trCtx(ctx, prefix)+c.s.trCtx(ctx, "Verify your email to sign in: we sent a link to %s.", rec.Email()))
 }
 
 // passesOnceVerified reports whether the auth rule would let rec sign in
@@ -440,7 +441,7 @@ func (c *authController) SignUp(st State, ctx *livetemplate.Context) (State, err
 	if err != nil {
 		return st, err
 	}
-	password, err := confirmedPassword(ctx)
+	password, err := c.s.confirmedPassword(ctx)
 	if err != nil {
 		return st, err
 	}
