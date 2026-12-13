@@ -247,15 +247,12 @@ func (s *server) find(src source, auth *core.Record, limit int, ids ...string) (
 	}
 	info := requestInfo(auth)
 	q := s.app.RecordQuery(src.col)
-	allowed, err := s.applyRule(q, src.col, info, src.col.ListRule)
+	allowed, err := s.narrow(q, src.col, info, src.col.ListRule, src.filter, src.sort, src.params...)
 	if err != nil {
 		return nil, err
 	}
 	if !allowed {
 		return []Row{}, nil
-	}
-	if err := s.applyFilter(q, src.col, info, src.filter, src.sort, src.params...); err != nil {
-		return nil, err
 	}
 	if len(ids) > 0 {
 		q.AndWhere(dbx.In(src.col.Name+".id", list.ToInterfaceSlice(ids)...))

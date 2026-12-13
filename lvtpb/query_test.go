@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"sort"
 	"testing"
+
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 )
 
 func titlesOf(rows []Row) []string {
@@ -139,5 +142,62 @@ func TestQueryDef_BuildersCopy(t *testing.T) {
 	open, done := base.Filter("done = false"), base.Filter("done = true")
 	if base.filter != "" || open.filter != "done = false" || done.filter != "done = true" {
 		t.Errorf("base %q, open %q, done %q", base.filter, open.filter, done.filter)
+	}
+}
+
+// TestQuery_RuleAndFilterShareARelation: a list rule and a query's filter
+// that walk the same relation read through one join. Each built with its
+// own resolver, they joined it twice under one alias, and SQLite refused
+// the query as ambiguous.
+func TestQuery_RuleAndFilterShareARelation(t *testing.T) {
+	a := newAuditApp(t, "")
+	lists := core.NewBaseCollection("audit_lists")
+	lists.ListRule = types.Pointer("owner = @request.auth.id")
+	lists.ViewRule = lists.ListRule
+	lists.Fields.Add(
+		&core.TextField{Name: "name"},
+		&core.RelationField{Name: "owner", CollectionId: a.alice.Collection().Id, MaxSelect: 1},
+	)
+	if err := a.Save(lists); err != nil {
+		t.Fatal(err)
+	}
+	a.tasks.Fields.Add(&core.RelationField{Name: "list", CollectionId: lists.Id, MaxSelect: 1})
+	a.tasks.ListRule = types.Pointer("list.owner = @request.auth.id")
+	if err := a.Save(a.tasks); err != nil {
+		t.Fatal(err)
+	}
+	newList := func(name string, owner *core.Record) *core.Record {
+		l := core.NewRecord(lists)
+		l.Set("name", name)
+		l.Set("owner", owner.Id)
+		if err := a.Save(l); err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	for _, c := range []struct {
+		title string
+		list  *core.Record
+	}{
+		{"alice-work", newList("work", a.alice)},
+		{"alice-home", newList("home", a.alice)},
+		{"bob-work", newList("work", a.bob)},
+	} {
+		task := a.addTask(t, a.alice, c.title, "")
+		task.Set("list", c.list.Id)
+		if err := a.Save(task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := newServer(a, Config{}.withDefaults())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.read(source{name: "work", col: a.tasks, filter: "list.name = 'work'"}, a.alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := titlesOf(rows); len(got) != 1 || got[0] != "alice-work" {
+		t.Errorf("read as alice = %v, want [alice-work]", got)
 	}
 }

@@ -116,39 +116,35 @@ func pageQueries(text []byte, all Queries, own string) map[string]*QueryDef {
 	return found
 }
 
-// applyRule narrows q to the rows that rule lets info see, as PocketBase's
-// list API does. A nil rule allows only superusers.
-func (s *server) applyRule(q *dbx.SelectQuery, col *core.Collection, info *core.RequestInfo, rule *string) (allowed bool, err error) {
-	if info.HasSuperuserAuth() {
-		return true, nil
-	}
-	if rule == nil {
-		return false, nil
-	}
-	if *rule == "" {
-		return true, nil
-	}
+// narrow narrows q to the rows that rule lets info see, then by a query's
+// own filter and sort, as PocketBase's list API does. A nil rule allows
+// only superusers. The filter is its own WHERE term, so a filter such as
+// "id = ” || id != ”" cannot reach past the rule, and like a client filter
+// it cannot read hidden fields.
+//
+// The rule and the filter share one resolver, so when both walk the same
+// relation, such as a rule on betrieb.owner and a filter on betrieb.slug,
+// the query joins it once. Two resolvers would each join it under the same
+// alias, and SQLite refuses the column as ambiguous.
+func (s *server) narrow(q *dbx.SelectQuery, col *core.Collection, info *core.RequestInfo, rule *string, filter, sort string, params ...dbx.Params) (allowed bool, err error) {
 	resolver := core.NewRecordFieldResolver(s.app, col, info, true)
-	expr, err := search.FilterData(*rule).BuildExpr(resolver)
-	if err != nil {
-		return false, err
+	if !info.HasSuperuserAuth() {
+		if rule == nil {
+			return false, nil
+		}
+		if *rule != "" {
+			expr, err := search.FilterData(*rule).BuildExpr(resolver)
+			if err != nil {
+				return false, err
+			}
+			q.AndWhere(expr)
+		}
 	}
-	q.AndWhere(expr)
-	return true, resolver.UpdateQuery(q)
-}
-
-// applyFilter narrows q by a query's own filter, in its own WHERE term, so
-// a filter such as "id = ” || id != ”" cannot reach past the rule. Like a
-// client filter in PocketBase's list API, it cannot read hidden fields.
-func (s *server) applyFilter(q *dbx.SelectQuery, col *core.Collection, info *core.RequestInfo, filter, sort string, params ...dbx.Params) error {
-	if filter == "" && sort == "" {
-		return nil
-	}
-	resolver := core.NewRecordFieldResolver(s.app, col, info, false)
+	resolver.SetAllowHiddenFields(false)
 	if filter != "" {
 		expr, err := search.FilterData(filter).BuildExpr(resolver, params...)
 		if err != nil {
-			return fmt.Errorf("filter %q: %w", filter, err)
+			return false, fmt.Errorf("filter %q: %w", filter, err)
 		}
 		q.AndWhere(expr)
 	}
@@ -159,13 +155,13 @@ func (s *server) applyFilter(q *dbx.SelectQuery, col *core.Collection, info *cor
 	for _, f := range fields {
 		expr, err := f.BuildExpr(resolver)
 		if err != nil {
-			return fmt.Errorf("sort %q: %w", sort, err)
+			return false, fmt.Errorf("sort %q: %w", sort, err)
 		}
 		if expr != "" {
 			q.AndOrderBy(expr)
 		}
 	}
-	return resolver.UpdateQuery(q)
+	return true, resolver.UpdateQuery(q)
 }
 
 // maxExpandDepth is PocketBase's limit on relations in one expand path.
