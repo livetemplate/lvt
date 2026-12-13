@@ -3,6 +3,7 @@ package lvtpb
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"testing"
 
 	"ganigeorgiev.com/pocketbase/dbx"
@@ -240,7 +241,22 @@ func TestQuery_HiddenFieldInRuleNotFilter(t *testing.T) {
 	if err != nil || len(rows) != 1 {
 		t.Errorf("a rule on a hidden field: %v rows, %v", len(rows), err)
 	}
-	if _, err := s.read(source{name: "secret", col: a.tasks, filter: "secret = ''"}, a.alice); err == nil {
-		t.Error("a filter read a hidden field")
+	if _, err := s.read(source{name: "secret", col: a.tasks, filter: "secret = ''"}, a.alice); err == nil || !strings.Contains(err.Error(), "secret") {
+		t.Errorf("a filter on a hidden field: %v, want an error that names it", err)
+	}
+}
+
+// TestQuery_TopicKeepsFilterWithoutPlaceholders: a list subscribes with its
+// filter unless the filter has placeholders, also on a page whose path
+// values bind is given for every list.
+func TestQuery_TopicKeepsFilterWithoutPlaceholders(t *testing.T) {
+	col := core.NewBaseCollection("tasks")
+	plain := bind(source{col: col, filter: "done = false"}, map[string]string{"code": "alpha"})
+	if !strings.Contains(plain.topic(), "options=") {
+		t.Errorf("a filter with no placeholder lost its broker filter: %s", plain.topic())
+	}
+	coded := bind(source{col: col, filter: "code = {:code}"}, map[string]string{"code": "alpha"})
+	if strings.Contains(coded.topic(), "options=") {
+		t.Errorf("a filter with a placeholder went to the broker: %s", coded.topic())
 	}
 }

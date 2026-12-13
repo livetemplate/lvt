@@ -95,7 +95,7 @@ type source struct {
 // rule allows, also for records the filter then drops.
 func (src source) topic() string {
 	topic := src.col.Name + "/*"
-	if src.filter == "" || len(src.params) > 0 {
+	if src.filter == "" || len(placeholders(src.filter)) > 0 {
 		return topic
 	}
 	opts, _ := json.Marshal(subscriptions.SubscriptionOptions{Query: map[string]string{search.FilterQueryParam: src.filter}})

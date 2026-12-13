@@ -81,6 +81,7 @@ func TestPathParam_Routes(t *testing.T) {
 	// the page's own recheck applies the filter. Codes are unique, so the
 	// old alpha task moves to another code first.
 	s.api(t, http.MethodPatch, "/api/collections/tasks/records/"+alpha, token, map[string]any{"code": "alpha-old"})
+	// The page drops the moved task live; wait for that before adding.
 	if err := chromedp.Run(b.ctx, e2etest.WaitForCount(`#coded li`, 0, 10*time.Second)); err != nil {
 		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
 	}
