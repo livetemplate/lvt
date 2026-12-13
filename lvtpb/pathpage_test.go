@@ -97,3 +97,25 @@ func TestPathPage_BindDoesNotAlias(t *testing.T) {
 		t.Fatalf("bind aliased: %v %v", a.params, b.params)
 	}
 }
+
+// TestPathPage_PlaceholderNeedsParam: a page that shows a query reading
+// {:shop} must have {shop} in its path.
+func TestPathPage_PlaceholderNeedsParam(t *testing.T) {
+	q := map[string]*QueryDef{"shop": Query("shops").Filter("slug = {:shop}")}
+	if err := checkPagePlaceholders("{shop}/index", &Page{queries: q}); err != nil {
+		t.Errorf("a page with {shop}: %v", err)
+	}
+	if err := checkPagePlaceholders("shops", &Page{queries: q}); err == nil {
+		t.Error("a page without {shop} passed")
+	}
+}
+
+// TestPathPage_OneRouteOnePage: two pages on one route are an error.
+func TestPathPage_OneRouteOnePage(t *testing.T) {
+	if err := checkRoutes([]string{"shop", "shop/orders", "{shop}/index"}); err != nil {
+		t.Errorf("distinct routes: %v", err)
+	}
+	if err := checkRoutes([]string{"shop", "shop/index"}); err == nil {
+		t.Error("shop and shop/index both serve /shop, with no error")
+	}
+}

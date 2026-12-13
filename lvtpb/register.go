@@ -271,6 +271,9 @@ func (s *server) bindRoutes(se *core.ServeEvent) error {
 			return fmt.Errorf("Config.Controllers has %q, but Pages has no %s.tmpl", name, name)
 		}
 	}
+	if err := checkRoutes(names); err != nil {
+		return err
+	}
 	collectionPages := true
 	inner := newInnerRoutes()
 	for _, name := range names {
@@ -279,6 +282,9 @@ func (s *server) bindRoutes(se *core.ServeEvent) error {
 		}
 		ctrl, err := s.page(name, name, pageCollection(name))
 		if err != nil {
+			return err
+		}
+		if err := checkPagePlaceholders(name, ctrl); err != nil {
 			return err
 		}
 		route := pageRoute(name)

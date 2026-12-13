@@ -59,6 +59,38 @@ func walkPages(fsys fs.FS) ([]string, error) {
 	return names, err
 }
 
+// checkRoutes refuses two pages on one route, such as shop.tmpl and
+// shop/index.tmpl, which both serve /shop.
+func checkRoutes(names []string) error {
+	routeOf := map[string]string{}
+	for _, name := range names {
+		route := pageRoute(name)
+		if other, ok := routeOf[route]; ok {
+			return fmt.Errorf("pages %q and %q both serve %s", other, name, route)
+		}
+		routeOf[route] = name
+	}
+	return nil
+}
+
+// checkPagePlaceholders refuses a page whose live queries read a {:name}
+// that the page's path does not have: the filter would only ever see "".
+func checkPagePlaceholders(name string, ctrl any) error {
+	pg, ok := ctrl.(pager)
+	if !ok {
+		return nil
+	}
+	params := pageParams(name)
+	for q, def := range pg.lvtpbPage().queries {
+		for p := range placeholders(def.filter) {
+			if !slices.Contains(params, p) {
+				return fmt.Errorf("page %q shows query %q, whose filter reads {:%s}, but the page's path has no {%s}", name, q, p, p)
+			}
+		}
+	}
+	return nil
+}
+
 // placeholderNames matches the {:name} placeholders of a filter.
 var placeholderNames = regexp.MustCompile(`\{:(\w+)\}`)
 
@@ -128,7 +160,9 @@ func takesEveryName(route string) bool {
 }
 
 // pathParams are the values of the page's path parameters in r, or nil
-// when the page has none or there is no request.
+// when the page has none or there is no request. A page's WebSocket connects
+// on the page's own path, through the same route, so its values match the
+// page load's.
 func (p *Page) pathParams(r *http.Request) map[string]string {
 	if len(p.params) == 0 || r == nil {
 		return nil
