@@ -67,22 +67,20 @@ func (s *server) url(path string) string {
 // a superuser and the tasks collection.
 func startServer(t *testing.T, env ...string) *server {
 	t.Helper()
-	port, err := e2etest.GetFreePort()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(appBinary)
-	cmd.Env = append(os.Environ(),
-		fmt.Sprintf("PORT=%d", port),
-		"APP_URL="+e2etest.GetChromeTestURL(port),
-		"PB_DATA="+t.TempDir(),
-		"PAGES="+pagesDir,
-		"LVT_DEV_MODE=true",
-		"SEED_USERS="+alice+":"+alicePw+","+bob+":"+bobPw,
-		"SEED_SUPERUSER="+admin+":"+adminPw,
-	)
-	cmd.Env = append(cmd.Env, env...)
-	return runApp(t, cmd, port)
+	srv := e2etest.StartServer(t, e2etest.ServerOptions{
+		BinaryPath: appBinary,
+		Env: append([]string{
+			"PB_DATA=" + t.TempDir(),
+			"PAGES=" + pagesDir,
+			"SEED_USERS=" + alice + ":" + alicePw + "," + bob + ":" + bobPw,
+			"SEED_SUPERUSER=" + admin + ":" + adminPw,
+		}, env...),
+		PortEnv:      func(port int) []string { return []string{"APP_URL=" + e2etest.GetChromeTestURL(port)} },
+		ReadyPath:    "/signin",
+		ReadyStatus:  http.StatusOK,
+		ReadyTimeout: 3 * time.Minute,
+	})
+	return &server{port: srv.Port, log: srv.Logs}
 }
 
 // runApp starts cmd as a PocketBase app on port and waits until it serves.

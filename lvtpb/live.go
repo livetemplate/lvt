@@ -26,8 +26,10 @@ type Row = map[string]any
 
 // State is the data of every lvtpb page.
 type State struct {
-	// Auth is the signed-in user, or nil.
+	// Auth is the signed-in user or guest, or nil.
 	Auth Row
+	// Guest says that Auth is a guest from Config.GuestCollection.
+	Guest bool
 	// Live holds the rows of each live list, by collection or query name.
 	Live map[string][]Row
 	// More says, by list name, whether a list has rows left to show: the
@@ -91,6 +93,7 @@ func (p *Page) sources() []source {
 func (p *Page) Mount(st State, ctx *livetemplate.Context) (State, error) {
 	auth := p.s.authRecord(ctx.UserID())
 	st.Auth = p.s.authRow(auth)
+	st.Guest = auth != nil && p.s.cfg.GuestCollection != "" && auth.Collection().Name == p.s.cfg.GuestCollection
 	st.Live = map[string][]Row{}
 	for _, src := range p.sources() {
 		if err := p.show(ctx, &st, src, auth, p.s.window(src, st)); err != nil {

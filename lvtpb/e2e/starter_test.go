@@ -366,3 +366,59 @@ func TestStarter_AgentsFile(t *testing.T) {
 		t.Errorf("the server log has lvtpb warnings:\n%s", log)
 	}
 }
+
+// TestStarter_AgentsFileGuests follows the starter's AGENTS.md to let
+// visitors in without an account: its guests migration, its tickets
+// controller, its main.go config and its page. Two visitors take numbers
+// and each sees only their own (OhneTermin plan, Phase 1).
+func TestStarter_AgentsFileGuests(t *testing.T) {
+	app := newStarter(t)
+	addMigration(t, app, "_guests.go")
+	controller := agentsBlock(t, app, "go", "SignInGuest(ctx)")
+	if err := os.WriteFile(filepath.Join(app, "tickets.go"), []byte(strings.TrimPrefix(controller, "// tickets.go\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mainGo := filepath.Join(app, "main.go")
+	src, err := os.ReadFile(mainGo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const register = "lvtpb.Register(app, lvtpb.Config{Pages: pages})"
+	if !strings.Contains(string(src), register) {
+		t.Fatalf("main.go has no %q", register)
+	}
+	config := strings.TrimSpace(agentsBlock(t, app, "go", "GuestCollection:"))
+	withConfig := strings.Replace(string(src), register, config, 1)
+	// The imports the guide names for the clean-up job.
+	withConfig = strings.Replace(withConfig, "import (\n", "import (\n\t\"time\"\n\n\t\"ganigeorgiev.com/pocketbase/dbx\"\n\t\"ganigeorgiev.com/pocketbase/pocketbase/tools/types\"\n", 1)
+	if err := os.WriteFile(mainGo, []byte(withConfig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	page := strings.TrimPrefix(agentsBlock(t, app, "html", "take-number"), "<!-- pages/tickets.tmpl -->\n")
+	if err := os.WriteFile(filepath.Join(app, "pages", "tickets.tmpl"), []byte(page), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	port, _ := e2etest.GetFreePort()
+	s := runApp(t, goCmd(t, app, "run", ".", "serve", fmt.Sprintf("--http=0.0.0.0:%d", port)), port)
+	alloc := startChrome(t)
+	ana, ben := newBrowser(t, alloc), newBrowser(t, alloc)
+	take := func(b *browser, want string) {
+		t.Helper()
+		if err := chromedp.Run(b.ctx,
+			chromedp.Navigate(chromeURL(s, "/tickets")),
+			chromedp.Click(`button[name="take-number"]`, chromedp.ByQuery),
+			e2etest.WaitForText(`#tickets`, want, 10*time.Second),
+		); err != nil {
+			t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+		}
+	}
+	take(ana, "A-1")
+	take(ana, "A-2")
+	take(ben, "A-1")
+	if html := bodyHTML(t, ben.ctx); strings.Contains(html, "A-2") {
+		t.Errorf("a guest sees another guest's ticket:\n%s", html)
+	}
+	if log := s.log.String(); strings.Contains(log, "lvtpb:") {
+		t.Errorf("the server log has lvtpb warnings:\n%s", log)
+	}
+}

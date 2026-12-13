@@ -153,7 +153,7 @@ func badField(ans routeAnswer, field string) bool {
 // SendVerification asks PocketBase's request-verification route to email
 // the signed-in user a verification link.
 func (c *authController) SendVerification(st State, ctx *livetemplate.Context) (State, error) {
-	auth := c.s.authRecord(ctx.UserID())
+	auth := c.s.userRecord(ctx.UserID())
 	if auth == nil {
 		ctx.SetFlash("error", "Sign in first.")
 		return st, nil
@@ -210,7 +210,7 @@ func (c *authController) ConfirmVerification(st State, ctx *livetemplate.Context
 // confirmation link to the new address. The email changes only when the
 // user opens that link and enters their password.
 func (c *authController) ChangeEmail(st State, ctx *livetemplate.Context) (State, error) {
-	auth := c.s.authRecord(ctx.UserID())
+	auth := c.s.userRecord(ctx.UserID())
 	if auth == nil {
 		ctx.SetFlash("error", "Sign in first.")
 		return st, nil

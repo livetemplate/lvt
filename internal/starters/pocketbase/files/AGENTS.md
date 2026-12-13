@@ -181,6 +181,133 @@ func init() {
 
 A user who signs in with another site gets a verified account. If an account with that email exists but is not verified, PocketBase links the site to it and gives it a new random password, because whoever made the account may not own the email.
 
+## Let visitors in without an account
+
+Some apps serve people who never sign up, such as someone taking a number in a waiting line. Sign them in as guests: records in an auth collection of their own, with no email and a random password. A guest gets the same sign-in cookie as a user, so collection rules scope their rows with `@request.auth.id`. Rules tell guests from users with `@request.auth.collectionName`.
+
+This migration makes a `guests` collection and a `tickets` collection that each guest sees only their own rows of:
+
+```go
+// pb_migrations/1765000002_guests.go
+package pb_migrations
+
+import (
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	m "ganigeorgiev.com/pocketbase/pocketbase/migrations"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
+)
+
+func init() {
+	m.Register(func(app core.App) error {
+		guests := core.NewAuthCollection("guests")
+		guests.Fields.GetByName(core.FieldNameEmail).(*core.EmailField).Required = false
+		guests.AuthToken.Duration = 24 * 60 * 60 // a guest stays signed in for a day
+		guests.Fields.Add(&core.AutodateField{Name: "created", OnCreate: true})
+		if err := app.Save(guests); err != nil {
+			return err
+		}
+		tickets := core.NewBaseCollection("tickets")
+		tickets.ListRule = types.Pointer("guest = @request.auth.id")
+		tickets.CreateRule = types.Pointer("@request.auth.collectionName = 'guests' && guest = @request.auth.id")
+		tickets.Fields.Add(
+			&core.TextField{Name: "number"},
+			&core.RelationField{Name: "guest", CollectionId: guests.Id, MaxSelect: 1, Required: true, CascadeDelete: true},
+			&core.AutodateField{Name: "created", OnCreate: true},
+		)
+		return app.Save(tickets)
+	}, func(app core.App) error {
+		for _, name := range []string{"tickets", "guests"} {
+			col, err := app.FindCollectionByNameOrId(name)
+			if err != nil {
+				return err
+			}
+			if err := app.Delete(col); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+```
+
+`p.SignInGuest(ctx)` signs the visitor in as a guest and returns `Records` that act as them at once. A visitor who is already signed in stays as they are. It sets a cookie, so the form must post over HTTP: give it `lvt-form:no-intercept`. Over the WebSocket, it returns `lvtpb.ErrGuestNeedsHTTP`.
+
+```go
+// tickets.go
+package main
+
+import (
+	"fmt"
+	"net/http"
+
+	"github.com/livetemplate/livetemplate"
+	"github.com/livetemplate/lvt/lvtpb"
+)
+
+type ticketsController struct{ lvtpb.Page }
+
+func (c *ticketsController) TakeNumber(s lvtpb.State, ctx *livetemplate.Context) (lvtpb.State, error) {
+	recs, err := c.SignInGuest(ctx)
+	if err != nil {
+		return s, err
+	}
+	mine, err := recs.Find("tickets", "")
+	if err != nil {
+		return s, err
+	}
+	_, err = recs.Create("tickets", map[string]any{
+		"guest":  recs.Me()["id"],
+		"number": fmt.Sprintf("A-%d", len(mine)+1),
+	})
+	if err != nil {
+		return s, err
+	}
+	return s, ctx.Redirect("/tickets", http.StatusSeeOther)
+}
+```
+
+Name the guest collection and the controller in `main.go`, and delete guests older than a day every night. A ticket goes with its guest, because its relation has `CascadeDelete`:
+
+```go
+lvtpb.Register(app, lvtpb.Config{
+	Pages:           pages,
+	GuestCollection: "guests",
+	Controllers:     map[string]any{"tickets": &ticketsController{}},
+})
+app.Cron().MustAdd("delete-old-guests", "0 4 * * *", func() {
+	dayAgo := types.NowDateTime().Add(-24 * time.Hour)
+	old, err := app.FindRecordsByFilter("guests", "created < {:t}", "", 0, 0, dbx.Params{"t": dayAgo})
+	if err != nil {
+		app.Logger().Error("find old guests", "error", err)
+		return
+	}
+	for _, g := range old {
+		if err := app.Delete(g); err != nil {
+			app.Logger().Error("delete a guest", "error", err)
+		}
+	}
+})
+```
+
+This needs the imports `time`, `ganigeorgiev.com/pocketbase/dbx` and `ganigeorgiev.com/pocketbase/pocketbase/tools/types` in `main.go`.
+
+```html
+<!-- pages/tickets.tmpl -->
+{{define "title"}}Tickets{{end}}
+{{define "page"}}
+<form method="post" lvt-form:no-intercept>
+  <button name="take-number">Take a number</button>
+</form>
+<ul id="tickets">
+  {{range .Live.tickets}}<li data-key="{{.id}}">{{.number}}</li>{{end}}
+</ul>
+{{end}}
+```
+
+The app starts only if `guests` is an auth collection whose email field is not required. The default layout shows a guest as signed out; templates can read `.Guest`.
+
+Every post without a sign-in cookie makes a new guest, so a script can make many. Pages refuse posts from other sites. Turn on PocketBase's rate limits in the dashboard settings too, and keep the nightly clean-up above.
+
 ## Add a Go action
 
 A button whose name matches no built-in action calls a Go method on the page's controller. The name can be kebab-case, camelCase or snake_case: `clear-done`, `clearDone` and `clear_done` all call `ClearDone`. The method's reads and writes go through the collection rules as the signed-in user:

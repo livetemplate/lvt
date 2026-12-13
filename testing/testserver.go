@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -29,6 +30,9 @@ type ServerOptions struct {
 	Port int
 	// Env is appended after PORT and LVT_DEV_MODE=true.
 	Env []string
+	// PortEnv returns more variables that depend on the port, such as an
+	// app URL. It is called with the port the server gets.
+	PortEnv func(port int) []string
 	// ReadyPath is polled until the server answers. Default "/".
 	ReadyPath string
 	// ReadyStatus is the status that counts as ready. 0 accepts any response.
@@ -56,9 +60,18 @@ type Server struct {
 //
 // It runs the binary directly instead of `go run`, because `go run` starts the
 // compiled server as a child process that killing `go run` leaves running.
+//
+// With Port 0, a free port can be taken by another process before the
+// server binds it. A server that then exits saying "address already in use"
+// is started again on a new port, up to three times.
 func StartServer(t *testing.T, opts ServerOptions) *Server {
 	t.Helper()
 	s, err := startServer(t.Logf, opts)
+	for attempt := 1; attempt < 3 && opts.Port == 0 && portTaken(s, err); attempt++ {
+		t.Logf("port %d was taken before the server bound it, retrying (attempt %d of 3)", s.Port, attempt+1)
+		s.Stop() // it has exited; Stop only waits for that
+		s, err = startServer(t.Logf, opts)
+	}
 	if s != nil {
 		t.Cleanup(func() {
 			s.Stop()
@@ -71,6 +84,21 @@ func StartServer(t *testing.T, opts ServerOptions) *Server {
 		t.Fatalf("StartServer: %v", err)
 	}
 	return s
+}
+
+// portTaken reports whether s exited at start because its port was taken.
+// It reads Go's net error text on Linux and macOS, "bind: address already
+// in use"; elsewhere a taken port fails the start as before.
+func portTaken(s *Server, err error) bool {
+	if err == nil || s == nil {
+		return false
+	}
+	select {
+	case <-s.done:
+		return strings.Contains(s.Logs.String(), "address already in use")
+	default:
+		return false
+	}
 }
 
 // startServer returns the server whenever its process started, even with an
@@ -113,6 +141,9 @@ func startServer(logf func(string, ...any), opts ServerOptions) (*Server, error)
 	s.Cmd = exec.Command(binary)
 	s.Cmd.Env = append(os.Environ(), fmt.Sprintf("PORT=%d", port), "LVT_DEV_MODE=true")
 	s.Cmd.Env = append(s.Cmd.Env, opts.Env...)
+	if opts.PortEnv != nil {
+		s.Cmd.Env = append(s.Cmd.Env, opts.PortEnv(port)...)
+	}
 	s.Cmd.Stdout = s.Logs
 	s.Cmd.Stderr = s.Logs
 	// If the server starts children that inherit its output, Wait would

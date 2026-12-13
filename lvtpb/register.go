@@ -34,6 +34,13 @@ type Config struct {
 	// Default: "users".
 	AuthCollection string
 
+	// GuestCollection is an auth collection for visitors who use the app
+	// without an account, such as someone taking a number in a waiting
+	// line. Page.SignInGuest creates a guest and signs the visitor in with
+	// the same cookie a user gets. Its email field must not be required.
+	// Default: "", no guests.
+	GuestCollection string
+
 	// CookieName is the cookie that holds the PocketBase auth token.
 	// Default: "pb_auth".
 	CookieName string
@@ -267,6 +274,9 @@ func (s *server) bindRoutes(se *core.ServeEvent) error {
 		se.App.Logger().Error("lvtpb: list pages", "error", err)
 	}
 	if err := s.checkQueries(names); err != nil {
+		return err
+	}
+	if err := s.checkGuests(); err != nil {
 		return err
 	}
 	for name := range s.cfg.Controllers {
