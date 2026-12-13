@@ -229,6 +229,11 @@ func TestI18n_AppMessages(t *testing.T) {
 	if _, err := loadMessages([]string{"en", "fr"}, nil); err == nil {
 		t.Error("a language with no messages file loaded")
 	}
+	for _, langs := range [][]string{{"en", ""}, {"en", "de", "en"}} {
+		if _, err := loadMessages(langs, nil); err == nil {
+			t.Errorf("Languages %q loaded", langs)
+		}
+	}
 	if _, err := loadMessages([]string{"en", "fr"}, fstest.MapFS{"fr.json": {Data: []byte(`{}`)}}); err != nil {
 		t.Errorf("an empty fr.json: %v", err)
 	}

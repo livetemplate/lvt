@@ -57,6 +57,12 @@ func loadMessages(languages []string, app fs.FS) (map[string]map[string]string, 
 	}
 	out := map[string]map[string]string{}
 	for _, lang := range languages {
+		if lang == "" {
+			return nil, errors.New("lvtpb: Config.Languages has an empty entry")
+		}
+		if _, dup := out[lang]; dup {
+			return nil, fmt.Errorf("lvtpb: Config.Languages names %q twice", lang)
+		}
 		m := map[string]string{}
 		found := false
 		for _, src := range []fs.FS{own, app} {
