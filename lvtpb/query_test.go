@@ -220,3 +220,27 @@ func TestQuery_RuleAndFilterShareARelation(t *testing.T) {
 	}
 	page.waitTitles(t, "[alice-work alice-work-2]")
 }
+
+// TestQuery_HiddenFieldInRuleNotFilter: the list rule may read a hidden
+// field and the query's filter may not, though both go through one
+// resolver.
+func TestQuery_HiddenFieldInRuleNotFilter(t *testing.T) {
+	a := newAuditApp(t, "")
+	a.tasks.Fields.Add(&core.TextField{Name: "secret", Hidden: true})
+	a.tasks.ListRule = types.Pointer("secret != 'x' && owner = @request.auth.id")
+	if err := a.Save(a.tasks); err != nil {
+		t.Fatal(err)
+	}
+	a.addTask(t, a.alice, "alice-1", "")
+	s, err := newServer(a, Config{}.withDefaults())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.read(source{name: "all", col: a.tasks, filter: "title != ''"}, a.alice)
+	if err != nil || len(rows) != 1 {
+		t.Errorf("a rule on a hidden field: %v rows, %v", len(rows), err)
+	}
+	if _, err := s.read(source{name: "secret", col: a.tasks, filter: "secret = ''"}, a.alice); err == nil {
+		t.Error("a filter read a hidden field")
+	}
+}

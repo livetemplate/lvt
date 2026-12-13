@@ -247,7 +247,7 @@ func (s *server) find(src source, auth *core.Record, limit int, ids ...string) (
 	}
 	info := requestInfo(auth)
 	q := s.app.RecordQuery(src.col)
-	allowed, err := s.narrow(q, src.col, info, src.col.ListRule, src.filter, src.sort, src.params...)
+	allowed, err := s.narrow(q, src, info, src.col.ListRule)
 	if err != nil {
 		return nil, err
 	}

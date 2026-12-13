@@ -91,7 +91,8 @@ type source struct {
 // The broker cannot bind placeholder values, so a filter with values, such
 // as a page's {:shop}, would match no record there. Such a list subscribes
 // to every record the rule lets the user see, and the recheck of each one
-// applies the filter with its values.
+// applies the filter with its values. That costs one read per record the
+// rule allows, also for records the filter then drops.
 func (src source) topic() string {
 	topic := src.col.Name + "/*"
 	if src.filter == "" || len(src.params) > 0 {
@@ -131,8 +132,8 @@ func pageQueries(text []byte, all Queries, own string) map[string]*QueryDef {
 // relation, such as a rule on betrieb.owner and a filter on betrieb.slug,
 // the query joins it once. Two resolvers would each join it under the same
 // alias, and SQLite refuses the column as ambiguous.
-func (s *server) narrow(q *dbx.SelectQuery, col *core.Collection, info *core.RequestInfo, rule *string, filter, sort string, params ...dbx.Params) (allowed bool, err error) {
-	resolver := core.NewRecordFieldResolver(s.app, col, info, true)
+func (s *server) narrow(q *dbx.SelectQuery, src source, info *core.RequestInfo, rule *string) (allowed bool, err error) {
+	resolver := core.NewRecordFieldResolver(s.app, src.col, info, true)
 	if !info.HasSuperuserAuth() {
 		if rule == nil {
 			return false, nil
@@ -145,22 +146,24 @@ func (s *server) narrow(q *dbx.SelectQuery, col *core.Collection, info *core.Req
 			q.AndWhere(expr)
 		}
 	}
+	// From here on the resolver refuses hidden fields: the rule above was
+	// built with them, the filter and sort below are not. Keep this order.
 	resolver.SetAllowHiddenFields(false)
-	if filter != "" {
-		expr, err := search.FilterData(filter).BuildExpr(resolver, params...)
+	if src.filter != "" {
+		expr, err := search.FilterData(src.filter).BuildExpr(resolver, src.params...)
 		if err != nil {
-			return false, fmt.Errorf("filter %q: %w", filter, err)
+			return false, fmt.Errorf("filter %q: %w", src.filter, err)
 		}
 		q.AndWhere(expr)
 	}
 	var fields []search.SortField
-	if sort != "" {
-		fields = search.ParseSortFromString(sort)
+	if src.sort != "" {
+		fields = search.ParseSortFromString(src.sort)
 	}
 	for _, f := range fields {
 		expr, err := f.BuildExpr(resolver)
 		if err != nil {
-			return false, fmt.Errorf("sort %q: %w", sort, err)
+			return false, fmt.Errorf("sort %q: %w", src.sort, err)
 		}
 		if expr != "" {
 			q.AndOrderBy(expr)
