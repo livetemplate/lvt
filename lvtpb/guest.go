@@ -53,7 +53,9 @@ func (p *Page) SignInGuest(ctx *livetemplate.Context) (Records, error) {
 	if err != nil {
 		return Records{}, fmt.Errorf("lvtpb: guest token: %w", err)
 	}
-	if err := ctx.SetCookie(s.authCookie(token, 0)); err != nil {
+	// The cookie lasts as long as the guest's token, so a visitor who
+	// closes the tab keeps their place; a user's cookie lasts the session.
+	if err := ctx.SetCookie(s.authCookie(token, int(col.AuthToken.Duration))); err != nil {
 		return Records{}, err
 	}
 	return Records{s: s, auth: guest, from: ctx.ConnectRequest()}, nil

@@ -1,12 +1,14 @@
 package e2e_test
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/chromedp/cdproto/emulation"
+	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 	e2etest "github.com/livetemplate/lvt/testing"
 )
@@ -71,6 +73,20 @@ func TestGuest_TakeNumber(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitTickets(t, ana, 2)
+	// The sign-in cookie outlives the tab: it lasts as long as the token.
+	var cookies []*network.Cookie
+	if err := chromedp.Run(ana.ctx, chromedp.ActionFunc(func(ctx context.Context) error {
+		var err error
+		cookies, err = network.GetCookies().Do(ctx)
+		return err
+	})); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cookies {
+		if c.Name == "pb_auth" && c.Session {
+			t.Error("a guest's sign-in cookie ends with the browser session")
+		}
+	}
 	if got := guestCount(t, s); got != 2 {
 		t.Errorf("%d guests, want 2: one per visitor", got)
 	}

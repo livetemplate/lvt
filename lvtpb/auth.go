@@ -26,7 +26,7 @@ func (s *server) lookupToken(_ context.Context, token string) (string, error) {
 		return "", err
 	}
 	if !s.signsIn(rec) {
-		return "", errors.New("token is not for the auth collection")
+		return "", errors.New("token is not for a collection that signs in")
 	}
 	if rec.Collection().Name == s.cfg.GuestCollection {
 		return s.guestPrefix() + rec.Id, nil
@@ -43,6 +43,8 @@ func (s *server) signsIn(rec *core.Record) bool {
 
 // guestPrefix starts the user ID of a guest, so an ID names its collection
 // and a user whose record ID equals a guest's can never stand in for them.
+// A user's ID is a bare record ID, which has no ":", so it never has the
+// prefix.
 func (s *server) guestPrefix() string { return s.cfg.GuestCollection + ":" }
 
 // authRecord returns the signed-in user or guest, or nil when nobody is
