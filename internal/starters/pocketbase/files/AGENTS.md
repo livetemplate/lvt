@@ -333,7 +333,7 @@ lvtpb.Register(app, lvtpb.Config{Pages: pages, Languages: []string{"de", "en"}, 
 
 Save that as `locales/de.json`, and `{"welcome": "Welcome"}` as `locales/en.json`. A page reads `{{.Text.welcome}}`, or `{{index .Text .status}}` for a key in a field. The sign-in pages and their messages come in English and German already; a file of yours can replace any of their texts by key.
 
-A visitor gets the language they chose with the switch in the layout, else the first one their browser asks for that you name, else your first. The switch is a plain form, so it works with JavaScript off. `.Lang` is the page's language.
+A visitor gets the language they chose with the switch in the layout, else the one their browser wants most that you name (`de-CH` counts as `de`), else your first. Each language you name needs its file, or the app does not start. The switch is a plain form, so it works with JavaScript off. `.Lang` is the page's language.
 
 ## Add a Go action
 

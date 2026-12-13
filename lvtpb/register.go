@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 
 	"ganigeorgiev.com/pocketbase/pocketbase"
@@ -90,6 +91,11 @@ func (c Config) withDefaults() Config {
 	if len(c.Languages) == 0 {
 		c.Languages = []string{"en"}
 	}
+	langs := make([]string, len(c.Languages))
+	for i, l := range c.Languages {
+		langs[i] = strings.ToLower(l)
+	}
+	c.Languages = langs
 	return c
 }
 
@@ -367,6 +373,7 @@ func (s *server) serve(key, page string, ctrl any) func(*core.RequestEvent) erro
 		if err != nil {
 			return err
 		}
+		s.varyByLanguage(e.Response)
 		h.ServeHTTP(e.Response, e.Request)
 		return nil
 	}
@@ -384,6 +391,7 @@ func (s *server) serveCollection(e *core.RequestEvent) error {
 		return e.NotFoundError("", nil)
 	}
 	key := "collection:" + name
+	s.varyByLanguage(e.Response)
 	if h := s.cached(key); h != nil {
 		h.ServeHTTP(e.Response, e.Request)
 		return nil

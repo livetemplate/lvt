@@ -1,6 +1,7 @@
 package lvtpb
 
 import (
+	"cmp"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
@@ -27,8 +29,9 @@ import (
 // the default language's text, then the key itself.
 //
 // The language is the visitor's choice from the switch in the layout (a
-// cookie), else the first of Accept-Language that Config.Languages has,
-// else the first of Config.Languages. The switch is a plain form that posts
+// cookie), else the most wanted of Accept-Language that Config.Languages
+// has (a region tag such as de-CH matches de), else the first of
+// Config.Languages. A language with no messages file is an error at start. The switch is a plain form that posts
 // to /lang, so it works with JavaScript off.
 //
 // lvtpb's messages from Go, such as "Wrong email or password.", are keyed
@@ -67,6 +70,9 @@ func loadMessages(languages []string, app fs.FS) (map[string]map[string]string, 
 				return nil, fmt.Errorf("lvtpb: %s.json: %w", lang, err)
 			}
 		}
+		if len(m) == 0 {
+			return nil, fmt.Errorf("lvtpb: Config.Languages names %q, but Config.Locales has no %s.json", lang, lang)
+		}
 		out[lang] = m
 	}
 	def := out[languages[0]]
@@ -90,13 +96,53 @@ func (s *server) language(r *http.Request) string {
 	if c := requestCookie(r, langCookie); s.speaks(c) {
 		return c
 	}
-	for _, part := range strings.Split(r.Header.Get("Accept-Language"), ",") {
-		tag := strings.TrimSpace(strings.SplitN(part, ";", 2)[0])
-		if base := strings.ToLower(strings.SplitN(tag, "-", 2)[0]); s.speaks(base) {
+	for _, tag := range acceptedLanguages(r.Header.Get("Accept-Language")) {
+		if s.speaks(tag) {
+			return tag
+		}
+		if base, _, _ := strings.Cut(tag, "-"); s.speaks(base) {
 			return base
 		}
 	}
 	return langs[0]
+}
+
+// acceptedLanguages are the tags of an Accept-Language header, lowercased,
+// the most wanted first by their q values; tags with q=0 are left out.
+func acceptedLanguages(header string) []string {
+	type tag struct {
+		name string
+		q    float64
+	}
+	var tags []tag
+	for _, part := range strings.Split(header, ",") {
+		name, params, _ := strings.Cut(part, ";")
+		name = strings.ToLower(strings.TrimSpace(name))
+		q := 1.0
+		if v, ok := strings.CutPrefix(strings.TrimSpace(params), "q="); ok {
+			if f, err := strconv.ParseFloat(v, 64); err == nil {
+				q = f
+			}
+		}
+		if name != "" && q > 0 {
+			tags = append(tags, tag{name, q})
+		}
+	}
+	slices.SortStableFunc(tags, func(a, b tag) int { return cmp.Compare(b.q, a.q) })
+	out := make([]string, len(tags))
+	for i, t := range tags {
+		out[i] = t.name
+	}
+	return out
+}
+
+// varyByLanguage tells caches that a page's language depends on the
+// visitor's cookie and Accept-Language.
+func (s *server) varyByLanguage(w http.ResponseWriter) {
+	if len(s.cfg.Languages) > 1 {
+		w.Header().Add("Vary", "Accept-Language")
+		w.Header().Add("Vary", "Cookie")
+	}
 }
 
 func (s *server) speaks(lang string) bool { return slices.Contains(s.cfg.Languages, lang) }
@@ -160,12 +206,12 @@ func (s *server) switchLanguage(e *core.RequestEvent) error {
 	if crossSite(e.Request) {
 		return e.ForbiddenError("", nil)
 	}
-	to := e.Request.FormValue("to")
+	to := e.Request.PostFormValue("to")
 	if !s.speaks(to) {
 		return e.BadRequestError("unknown language", nil)
 	}
 	http.SetCookie(e.Response, s.cookie(langCookie, to, "/", 365*24*3600))
-	return redirect(e, localPath(e.Request.FormValue("back")))
+	return redirect(e, localPath(e.Request.PostFormValue("back")))
 }
 
 // localPath returns back if it is a path on this site, and "/" otherwise,
