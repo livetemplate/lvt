@@ -71,7 +71,7 @@ func TestPathPage_Placeholders(t *testing.T) {
 func TestPathPage_BadNames(t *testing.T) {
 	for name, bad := range map[string]bool{
 		"{shop}/index": false, "{shop_2}/x": false,
-		"{my-shop}/index": true, "{rest...}/x": true,
+		"{my-shop}/index": true, "{rest...}/x": true, "{a}/x/{a}": true,
 	} {
 		if err := checkPageName(name); (err != nil) != bad {
 			t.Errorf("checkPageName(%q) = %v", name, err)

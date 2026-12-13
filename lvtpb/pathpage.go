@@ -125,10 +125,15 @@ var paramName = regexp.MustCompile(`^\w+$`)
 // checkPageName refuses a page whose path parameters a filter could not
 // read, such as {my-shop} or Go's {rest...}.
 func checkPageName(name string) error {
+	seen := map[string]bool{}
 	for _, p := range pageParams(name) {
 		if !paramName.MatchString(p) {
 			return fmt.Errorf("page %q: the path parameter {%s} must be letters, digits and _ only", name, p)
 		}
+		if seen[p] {
+			return fmt.Errorf("page %q: the path parameter {%s} appears twice", name, p)
+		}
+		seen[p] = true
 	}
 	return nil
 }

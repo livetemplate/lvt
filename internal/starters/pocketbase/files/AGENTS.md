@@ -401,7 +401,7 @@ A related record shows only to users that its collection's view rule lets see it
 
 ## Give each record its own page
 
-Pages can sit in folders, and a folder or file named `{name}` is a part of the path, as in Go's `ServeMux`. `pages/tasks/{id}.tmpl` serves `/tasks/abc123`. A query reads that part as `{:id}` in its filter. lvtpb passes it as a bound value, never as filter text. `Required()` makes the page a 404 when the query finds no row for the visitor, for a missing record and for one the list rule hides:
+Pages can sit in folders, and a folder or file named `{name}` is a part of the path, as in Go's `ServeMux`. `pages/tasks/{id}.tmpl` serves `/tasks/abc123`. A query reads that part as `{:id}` in its filter. lvtpb passes it as a bound value, never as filter text. `Required()` makes the page a 404 when the query finds no row for the visitor, for a missing record and for one the list rule hides. It is a check at page load, not an access rule: the list rule still decides what each visitor sees:
 
 ```go
 lvtpb.Register(app, lvtpb.Config{
