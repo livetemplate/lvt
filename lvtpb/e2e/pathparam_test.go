@@ -76,6 +76,23 @@ func TestPathParam_Routes(t *testing.T) {
 	if err := chromedp.Run(b.ctx, e2etest.WaitForText(`#coded`, "alpha renamed", 10*time.Second)); err != nil {
 		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
 	}
+	// Live: a new task for alpha joins the open page through the broker,
+	// and one for another code does not. The broker cannot bind {:code}, so
+	// the page's own recheck applies the filter. Codes are unique, so the
+	// old alpha task moves to another code first.
+	s.api(t, http.MethodPatch, "/api/collections/tasks/records/"+alpha, token, map[string]any{"code": "alpha-old"})
+	// The page drops the moved task live; wait for that before adding.
+	if err := chromedp.Run(b.ctx, e2etest.WaitForCount(`#coded li`, 0, 10*time.Second)); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+	}
+	s.addCodedTask(t, "gamma new", "gamma")
+	s.addCodedTask(t, "alpha new", "alpha")
+	if err := chromedp.Run(b.ctx, e2etest.WaitForText(`#coded`, "alpha new", 10*time.Second)); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+	}
+	if html := bodyHTML(t, b.ctx); strings.Contains(html, "gamma new") {
+		t.Fatalf("/alpha shows the gamma task:\n%s", html)
+	}
 	if err := chromedp.Run(b.ctx,
 		chromedp.Click(`#about`, chromedp.ByQuery),
 		e2etest.WaitForText(`#about-code`, "About alpha", 10*time.Second),

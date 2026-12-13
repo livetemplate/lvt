@@ -87,9 +87,15 @@ type source struct {
 
 // topic is the broker subscription of src. PocketBase's broker checks the
 // filter apart from the list rule for each record it sends.
+//
+// The broker cannot bind placeholder values, so a filter with values, such
+// as a page's {:shop}, would match no record there. Such a list subscribes
+// to every record the rule lets the user see, and the recheck of each one
+// applies the filter with its values. That costs one read per record the
+// rule allows, also for records the filter then drops.
 func (src source) topic() string {
 	topic := src.col.Name + "/*"
-	if src.filter == "" {
+	if src.filter == "" || len(placeholders(src.filter)) > 0 {
 		return topic
 	}
 	opts, _ := json.Marshal(subscriptions.SubscriptionOptions{Query: map[string]string{search.FilterQueryParam: src.filter}})
@@ -116,56 +122,54 @@ func pageQueries(text []byte, all Queries, own string) map[string]*QueryDef {
 	return found
 }
 
-// applyRule narrows q to the rows that rule lets info see, as PocketBase's
-// list API does. A nil rule allows only superusers.
-func (s *server) applyRule(q *dbx.SelectQuery, col *core.Collection, info *core.RequestInfo, rule *string) (allowed bool, err error) {
-	if info.HasSuperuserAuth() {
-		return true, nil
+// narrow narrows q to the rows that rule lets info see, then by a query's
+// own filter and sort, as PocketBase's list API does. A nil rule allows
+// only superusers. The filter is its own WHERE term, so a filter such as
+// "id = ” || id != ”" cannot reach past the rule, and like a client filter
+// it cannot read hidden fields.
+//
+// The rule and the filter share one resolver, so when both walk the same
+// relation, such as a rule on betrieb.owner and a filter on betrieb.slug,
+// the query joins it once. Two resolvers would each join it under the same
+// alias, and SQLite refuses the column as ambiguous.
+func (s *server) narrow(q *dbx.SelectQuery, src source, info *core.RequestInfo, rule *string) (allowed bool, err error) {
+	resolver := core.NewRecordFieldResolver(s.app, src.col, info, true)
+	if !info.HasSuperuserAuth() {
+		if rule == nil {
+			return false, nil
+		}
+		if *rule != "" {
+			expr, err := search.FilterData(*rule).BuildExpr(resolver)
+			if err != nil {
+				return false, err
+			}
+			q.AndWhere(expr)
+		}
 	}
-	if rule == nil {
-		return false, nil
-	}
-	if *rule == "" {
-		return true, nil
-	}
-	resolver := core.NewRecordFieldResolver(s.app, col, info, true)
-	expr, err := search.FilterData(*rule).BuildExpr(resolver)
-	if err != nil {
-		return false, err
-	}
-	q.AndWhere(expr)
-	return true, resolver.UpdateQuery(q)
-}
-
-// applyFilter narrows q by a query's own filter, in its own WHERE term, so
-// a filter such as "id = ” || id != ”" cannot reach past the rule. Like a
-// client filter in PocketBase's list API, it cannot read hidden fields.
-func (s *server) applyFilter(q *dbx.SelectQuery, col *core.Collection, info *core.RequestInfo, filter, sort string, params ...dbx.Params) error {
-	if filter == "" && sort == "" {
-		return nil
-	}
-	resolver := core.NewRecordFieldResolver(s.app, col, info, false)
-	if filter != "" {
-		expr, err := search.FilterData(filter).BuildExpr(resolver, params...)
+	// From here on the resolver refuses hidden fields: the rule above was
+	// built with them, the filter and sort below are not. Keep this order.
+	resolver.SetAllowHiddenFields(false)
+	if src.filter != "" {
+		expr, err := search.FilterData(src.filter).BuildExpr(resolver, src.params...)
 		if err != nil {
-			return fmt.Errorf("filter %q: %w", filter, err)
+			return false, fmt.Errorf("filter %q: %w", src.filter, err)
 		}
 		q.AndWhere(expr)
 	}
 	var fields []search.SortField
-	if sort != "" {
-		fields = search.ParseSortFromString(sort)
+	if src.sort != "" {
+		fields = search.ParseSortFromString(src.sort)
 	}
 	for _, f := range fields {
 		expr, err := f.BuildExpr(resolver)
 		if err != nil {
-			return fmt.Errorf("sort %q: %w", sort, err)
+			return false, fmt.Errorf("sort %q: %w", src.sort, err)
 		}
 		if expr != "" {
 			q.AndOrderBy(expr)
 		}
 	}
-	return resolver.UpdateQuery(q)
+	return true, resolver.UpdateQuery(q)
 }
 
 // maxExpandDepth is PocketBase's limit on relations in one expand path.

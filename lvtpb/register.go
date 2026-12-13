@@ -11,8 +11,10 @@ import (
 	"strings"
 	"sync"
 
+	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 	"github.com/livetemplate/livetemplate"
 )
 
@@ -217,7 +219,8 @@ func (s *server) checkQueries(pageNames []string) error {
 			continue
 		}
 		probe := s.app.RecordQuery(col)
-		if err := s.applyFilter(probe, col, requestInfo(nil), q.filter, q.sort, placeholders(q.filter)); err != nil {
+		src := source{col: col, filter: q.filter, sort: q.sort, params: []dbx.Params{placeholders(q.filter)}}
+		if _, err := s.narrow(probe, src, requestInfo(nil), types.Pointer("")); err != nil {
 			return fmt.Errorf("Config.Live %q: %w", name, err)
 		}
 		// A wrong expand path only logs a warning in PocketBase, and the
