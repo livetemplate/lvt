@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -55,6 +56,7 @@ func loadMessages(languages []string, app fs.FS) (map[string]map[string]string, 
 	out := map[string]map[string]string{}
 	for _, lang := range languages {
 		m := map[string]string{}
+		found := false
 		for _, src := range []fs.FS{own, app} {
 			if src == nil {
 				continue
@@ -69,8 +71,9 @@ func loadMessages(languages []string, app fs.FS) (map[string]map[string]string, 
 			if err := json.Unmarshal(b, &m); err != nil {
 				return nil, fmt.Errorf("lvtpb: %s.json: %w", lang, err)
 			}
+			found = true
 		}
-		if len(m) == 0 {
+		if !found {
 			return nil, fmt.Errorf("lvtpb: Config.Languages names %q, but Config.Locales has no %s.json", lang, lang)
 		}
 		out[lang] = m
@@ -120,9 +123,11 @@ func acceptedLanguages(header string) []string {
 		name = strings.ToLower(strings.TrimSpace(name))
 		q := 1.0
 		if v, ok := strings.CutPrefix(strings.TrimSpace(params), "q="); ok {
-			if f, err := strconv.ParseFloat(v, 64); err == nil {
-				q = f
+			f, err := strconv.ParseFloat(v, 64)
+			if err != nil || math.IsNaN(f) {
+				continue // a tag with a q nobody can read is left out
 			}
+			q = min(f, 1)
 		}
 		if name != "" && q > 0 {
 			tags = append(tags, tag{name, q})

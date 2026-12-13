@@ -161,10 +161,10 @@ func Register(app core.App, cfg Config) {
 // server holds one LiveHandler for each page. Handlers for the generic
 // collection page are made on first use.
 type server struct {
-	messages map[string]map[string]string // by language, then key
 	app      core.App
 	cfg      Config
 	pages    fs.FS
+	messages map[string]map[string]string // by language, then key
 	auth     *livetemplate.CookieAuthenticator
 
 	mu       sync.Mutex

@@ -31,6 +31,7 @@ type State struct {
 	// Guest says that Auth is a guest from Config.GuestCollection.
 	Guest bool
 	// Lang is the page's language, and Text its messages by key: .Text.<key>.
+	// Text is shared by every page of that language: read it, never write it.
 	Lang string
 	Text map[string]string
 	// Languages are Config.Languages when there is more than one, for the

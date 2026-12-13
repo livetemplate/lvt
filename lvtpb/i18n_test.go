@@ -147,6 +147,9 @@ func TestI18n_Language(t *testing.T) {
 		{"", "en;q=0.1, de;q=0.9", "de"},
 		{"", "de;q=0, en;q=0.5", "en"},
 		{"", "DE-CH", "de"},
+		{"", "*", "de"},
+		{"", "en;q=NaN, fr", "de"},
+		{"", ";;,en;q=abc,,de-AT;q=2", "de"},
 	} {
 		r, _ := http.NewRequest(http.MethodGet, "/", nil)
 		if c.cookie != "" {
@@ -225,5 +228,8 @@ func TestI18n_AppMessages(t *testing.T) {
 	}
 	if _, err := loadMessages([]string{"en", "fr"}, nil); err == nil {
 		t.Error("a language with no messages file loaded")
+	}
+	if _, err := loadMessages([]string{"en", "fr"}, fstest.MapFS{"fr.json": {Data: []byte(`{}`)}}); err != nil {
+		t.Errorf("an empty fr.json: %v", err)
 	}
 }
