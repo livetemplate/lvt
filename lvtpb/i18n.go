@@ -32,8 +32,10 @@ import (
 // The language is the visitor's choice from the switch in the layout (a
 // cookie), else the most wanted of Accept-Language that Config.Languages
 // has (a region tag such as de-CH matches de), else the first of
-// Config.Languages. A language with no messages file is an error at start. The switch is a plain form that posts
-// to /lang, so it works with JavaScript off.
+// Config.Languages. A language with no messages file is an error at
+// start. The switch is a plain form that posts to /lang, so it works with
+// JavaScript off. The lang cookie is set only when the visitor presses the
+// switch, to keep the choice they asked for.
 //
 // lvtpb's messages from Go, such as "Wrong email or password.", are keyed
 // by their English text, so a language file translates them by that text.
