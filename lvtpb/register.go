@@ -274,6 +274,9 @@ func (s *server) bindRoutes(se *core.ServeEvent) error {
 	collectionPages := true
 	inner := newInnerRoutes()
 	for _, name := range names {
+		if err := checkPageName(name); err != nil {
+			return err
+		}
 		ctrl, err := s.page(name, name, pageCollection(name))
 		if err != nil {
 			return err
@@ -283,7 +286,9 @@ func (s *server) bindRoutes(se *core.ServeEvent) error {
 			collectionPages = false
 		}
 		if startsWithParam(route) {
-			inner.add(route, s.serve(name, name, ctrl))
+			if err := inner.add(route, s.serve(name, name, ctrl)); err != nil {
+				return err
+			}
 			continue
 		}
 		se.Router.Any(route, s.serve(name, name, ctrl))
@@ -309,7 +314,9 @@ func (s *server) bindRoutes(se *core.ServeEvent) error {
 		se.Router.Any("/{collection}", s.serveCollection)
 	} else {
 		if collectionPages {
-			inner.add("/{collection}", s.serveCollection)
+			if err := inner.add("/{collection}", s.serveCollection); err != nil {
+				return err
+			}
 		}
 		// One catch-all hands these routes to lvtpb's own mux. Registered
 		// with PocketBase directly, a route such as /{shop}/orders would

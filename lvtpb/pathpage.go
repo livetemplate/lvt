@@ -2,10 +2,12 @@ package lvtpb
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"ganigeorgiev.com/pocketbase/dbx"
@@ -84,6 +86,21 @@ func isParam(seg string) bool {
 	return len(seg) > 2 && strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}")
 }
 
+// paramName is the form of a path parameter's name: the same as a filter
+// placeholder's, so {shop} in a path is {:shop} in a filter.
+var paramName = regexp.MustCompile(`^\w+$`)
+
+// checkPageName refuses a page whose path parameters a filter could not
+// read, such as {my-shop} or Go's {rest...}.
+func checkPageName(name string) error {
+	for _, p := range pageParams(name) {
+		if !paramName.MatchString(p) {
+			return fmt.Errorf("page %q: the path parameter {%s} must be letters, digits and _ only", name, p)
+		}
+	}
+	return nil
+}
+
 // pageParams are the path parameters of a page name, in order.
 func pageParams(name string) []string {
 	var params []string
@@ -132,7 +149,7 @@ func bind(src source, values map[string]string) source {
 	for k, v := range values {
 		params[k] = v
 	}
-	src.params = append(src.params, params)
+	src.params = append(slices.Clip(src.params), params) // never into a shared array
 	return src
 }
 
@@ -144,7 +161,7 @@ func bind(src source, values map[string]string) source {
 // TODO: a not-found error that Mount can return would let Mount answer the
 // 404 from the rows it reads anyway, without this extra read.
 func (s *server) missingRequired(p *Page, r *http.Request) (bool, error) {
-	if r.Method != http.MethodGet || r.Header.Get("Upgrade") != "" {
+	if (r.Method != http.MethodGet && r.Method != http.MethodHead) || r.Header.Get("Upgrade") != "" {
 		return false, nil
 	}
 	var required []source
@@ -206,13 +223,21 @@ func newInnerRoutes() *innerRoutes {
 	return in
 }
 
-func (in *innerRoutes) add(route string, h func(*core.RequestEvent) error) {
+// add registers route. Two pages whose routes clash, such as {a}/x and
+// {b}/x, are an error rather than ServeMux's panic.
+func (in *innerRoutes) add(route string, h func(*core.RequestEvent) error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("lvtpb: route %s: %v", route, r)
+		}
+	}()
 	in.used = true
 	in.mux.HandleFunc(route, func(_ http.ResponseWriter, r *http.Request) {
 		d := r.Context().Value(dispatchKey{}).(*dispatch)
 		d.e.Request = r // it carries the route's path values
 		d.err = h(d.e)
 	})
+	return nil
 }
 
 func (in *innerRoutes) empty() bool { return !in.used }

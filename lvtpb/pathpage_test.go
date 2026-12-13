@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"testing"
 	"testing/fstest"
+
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 )
 
 // TestPathPage_Names: page files in folders become routes, {name} parts
@@ -60,5 +63,37 @@ func TestPathPage_Placeholders(t *testing.T) {
 	got := placeholders("shop.slug = {:shop} && id = {:order} && note != '{x}'")
 	if len(got) != 2 || got["shop"] != "" || got["order"] != "" {
 		t.Fatalf("placeholders = %v, want shop and order", got)
+	}
+}
+
+// TestPathPage_BadNames: a parameter a filter cannot read, and two pages
+// whose routes clash, are errors at start, not panics.
+func TestPathPage_BadNames(t *testing.T) {
+	for name, bad := range map[string]bool{
+		"{shop}/index": false, "{shop_2}/x": false,
+		"{my-shop}/index": true, "{rest...}/x": true,
+	} {
+		if err := checkPageName(name); (err != nil) != bad {
+			t.Errorf("checkPageName(%q) = %v", name, err)
+		}
+	}
+	in := newInnerRoutes()
+	noop := func(*core.RequestEvent) error { return nil }
+	if err := in.add("/{a}/x", noop); err != nil {
+		t.Fatal(err)
+	}
+	if err := in.add("/{b}/x", noop); err == nil {
+		t.Error("two clashing routes registered without an error")
+	}
+}
+
+// TestPathPage_BindDoesNotAlias: binding values to a copy of a source never
+// writes into the original's params.
+func TestPathPage_BindDoesNotAlias(t *testing.T) {
+	src := source{params: make([]dbx.Params, 1, 4)}
+	a := bind(src, map[string]string{"shop": "a"})
+	b := bind(src, map[string]string{"shop": "b"})
+	if a.params[1]["shop"] != "a" || b.params[1]["shop"] != "b" {
+		t.Fatalf("bind aliased: %v %v", a.params, b.params)
 	}
 }
