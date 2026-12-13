@@ -189,8 +189,12 @@ func TestGuest_IDNamesItsCollection(t *testing.T) {
 func TestGuest_SignInErrors(t *testing.T) {
 	a, s, _ := guestApp(t)
 	ws := livetemplate.NewContext(context.Background(), "take-number", nil) // no request: a WebSocket action
-	if _, err := (&Page{s: s}).SignInGuest(ws); !errors.Is(err, ErrGuestNeedsHTTP) {
+	recs, err := (&Page{s: s}).SignInGuest(ws)
+	if !errors.Is(err, ErrGuestNeedsHTTP) {
 		t.Errorf("over the WebSocket: %v, want ErrGuestNeedsHTTP", err)
+	}
+	if me := recs.Me(); me != nil {
+		t.Errorf("Me of the Records returned with an error = %v, want nil", me)
 	}
 	off, err := newServer(a, Config{}.withDefaults())
 	if err != nil {

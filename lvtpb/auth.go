@@ -48,7 +48,10 @@ func (s *server) guestPrefix() string { return s.cfg.GuestCollection + ":" }
 // authRecord returns the signed-in user or guest, or nil when nobody is
 // signed in. Pages and their writes act as this record.
 func (s *server) authRecord(userID string) *core.Record {
-	if id, ok := strings.CutPrefix(userID, s.guestPrefix()); ok && s.cfg.GuestCollection != "" {
+	if s.cfg.GuestCollection == "" {
+		return s.userRecord(userID)
+	}
+	if id, ok := strings.CutPrefix(userID, s.guestPrefix()); ok {
 		rec, err := s.app.FindRecordById(s.cfg.GuestCollection, id)
 		if err != nil {
 			return nil

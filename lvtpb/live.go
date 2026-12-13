@@ -93,7 +93,7 @@ func (p *Page) sources() []source {
 func (p *Page) Mount(st State, ctx *livetemplate.Context) (State, error) {
 	auth := p.s.authRecord(ctx.UserID())
 	st.Auth = p.s.authRow(auth)
-	st.Guest = auth != nil && auth.Collection().Name == p.s.cfg.GuestCollection
+	st.Guest = auth != nil && p.s.cfg.GuestCollection != "" && auth.Collection().Name == p.s.cfg.GuestCollection
 	st.Live = map[string][]Row{}
 	for _, src := range p.sources() {
 		if err := p.show(ctx, &st, src, auth, p.s.window(src, st)); err != nil {

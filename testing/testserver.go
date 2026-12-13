@@ -68,7 +68,8 @@ func StartServer(t *testing.T, opts ServerOptions) *Server {
 	t.Helper()
 	s, err := startServer(t.Logf, opts)
 	for attempt := 1; attempt < 3 && opts.Port == 0 && portTaken(s, err); attempt++ {
-		t.Logf("port %d was taken before the server bound it, retrying", s.Port)
+		t.Logf("port %d was taken before the server bound it, retrying (attempt %d of 3)", s.Port, attempt+1)
+		s.Stop() // it has exited; Stop only waits for that
 		s, err = startServer(t.Logf, opts)
 	}
 	if s != nil {

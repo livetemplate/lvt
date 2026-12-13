@@ -59,8 +59,12 @@ func (p *Page) SignInGuest(ctx *livetemplate.Context) (Records, error) {
 	return Records{s: s, auth: guest, from: ctx.ConnectRequest()}, nil
 }
 
-// Me is the signed-in user or guest the Records act as, or nil.
+// Me is the signed-in user or guest the Records act as, or nil, also for
+// the empty Records that SignInGuest returns with an error.
 func (r Records) Me() Row {
+	if r.s == nil {
+		return nil
+	}
 	return r.s.authRow(r.auth)
 }
 
