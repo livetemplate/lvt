@@ -32,7 +32,7 @@ const (
 )
 
 // appBinary is the test app, built once so each test starts in under a second.
-var appBinary, pagesDir string
+var appBinary, pagesDir, localesDir string
 
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "lvtpb-e2e-bin-*")
@@ -47,6 +47,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	pagesDir, _ = filepath.Abs("testapp/pages")
+	localesDir, _ = filepath.Abs("testapp/locales")
 	e2etest.CleanupChromeContainers()
 	code := m.Run()
 	e2etest.CleanupChromeContainers()
@@ -72,6 +73,7 @@ func startServer(t *testing.T, env ...string) *server {
 		Env: append([]string{
 			"PB_DATA=" + t.TempDir(),
 			"PAGES=" + pagesDir,
+			"LOCALES=" + localesDir,
 			"SEED_USERS=" + alice + ":" + alicePw + "," + bob + ":" + bobPw,
 			"SEED_SUPERUSER=" + admin + ":" + adminPw,
 		}, env...),

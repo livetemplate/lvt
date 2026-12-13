@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 	e2etest "github.com/livetemplate/lvt/testing"
 )
@@ -489,6 +490,63 @@ func TestStarter_AgentsFileRecordPage(t *testing.T) {
 		if code != http.StatusNotFound {
 			t.Errorf("%s = %d, want 404", c.path, code)
 		}
+	}
+	if log := s.log.String(); strings.Contains(log, "lvtpb:") {
+		t.Errorf("the server log has lvtpb warnings:\n%s", log)
+	}
+}
+
+// TestStarter_AgentsFileLanguages follows the starter's AGENTS.md to a
+// German and English app: its embed line, its Register call and its message
+// file. A German browser sees the app's text and the sign-in page in German.
+func TestStarter_AgentsFileLanguages(t *testing.T) {
+	app := newStarter(t)
+	mainGo := filepath.Join(app, "main.go")
+	src, err := os.ReadFile(mainGo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(src)
+	const embed = "//go:embed pages\nvar embedded embed.FS"
+	const register = "lvtpb.Register(app, lvtpb.Config{Pages: pages})"
+	if !strings.Contains(text, embed) || !strings.Contains(text, register) {
+		t.Fatalf("main.go lacks %q or %q", embed, register)
+	}
+	text = strings.Replace(text, embed, strings.TrimSpace(agentsBlock(t, app, "go", "go:embed pages locales")), 1)
+	text = strings.Replace(text, register, strings.TrimSpace(agentsBlock(t, app, "go", "Languages:")), 1)
+	if err := os.WriteFile(mainGo, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(app, "locales"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"de.json": agentsBlock(t, app, "json", "Willkommen"),
+		"en.json": `{"welcome": "Welcome"}`,
+	} {
+		if err := os.WriteFile(filepath.Join(app, "locales", name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page := `{{define "title"}}Hello{{end}}{{define "page"}}<p id="welcome">{{.Text.welcome}}</p>{{end}}`
+	if err := os.WriteFile(filepath.Join(app, "pages", "hello.tmpl"), []byte(page), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	port, _ := e2etest.GetFreePort()
+	s := runApp(t, goCmd(t, app, "run", ".", "serve", fmt.Sprintf("--http=0.0.0.0:%d", port)), port)
+	b := newBrowser(t, startChrome(t))
+	if err := chromedp.Run(b.ctx,
+		network.SetExtraHTTPHeaders(network.Headers{"Accept-Language": "de-DE"}),
+		chromedp.Navigate(chromeURL(s, "/signin")),
+		e2etest.WaitForText(`h1`, "Anmelden", 10*time.Second),
+		chromedp.Navigate(chromeURL(s, "/hello")),
+		e2etest.WaitForText(`#welcome`, "Willkommen", 10*time.Second),
+		waitReady(),
+		chromedp.Click(`[data-testid="lang-en"]`, chromedp.ByQuery),
+		e2etest.WaitForText(`[data-testid="lang-en"][aria-pressed="true"]`, "en", 10*time.Second),
+		e2etest.WaitForText(`#welcome`, "Welcome", 10*time.Second),
+	); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
 	}
 	if log := s.log.String(); strings.Contains(log, "lvtpb:") {
 		t.Errorf("the server log has lvtpb warnings:\n%s", log)

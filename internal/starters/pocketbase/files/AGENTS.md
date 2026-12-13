@@ -308,6 +308,33 @@ The app starts only if `guests` is an auth collection whose email field is not r
 
 Every post without a sign-in cookie makes a new guest, so a script can make many. Pages refuse posts from other sites. Turn on PocketBase's rate limits in the dashboard settings too, and keep the nightly clean-up above.
 
+## Speak more than one language
+
+Name the languages in `main.go`, the default first, and put a file of messages for each in `locales/`:
+
+```go
+//go:embed pages locales
+var embedded embed.FS
+```
+
+```go
+locales, err := fs.Sub(embedded, "locales")
+if err != nil {
+	log.Fatal(err)
+}
+lvtpb.Register(app, lvtpb.Config{Pages: pages, Languages: []string{"de", "en"}, Locales: locales})
+```
+
+```json
+{
+  "welcome": "Willkommen"
+}
+```
+
+Save that as `locales/de.json`, and `{"welcome": "Welcome"}` as `locales/en.json`. A page reads `{{.Text.welcome}}`, or `{{index .Text .status}}` for a key in a field. The sign-in pages and their messages come in English and German already; a file of yours can replace any of their texts by key.
+
+A visitor gets the language they chose with the switch in the layout, else the one their browser wants most that you name (`de-CH` counts as `de`), else your first. Each language you name needs its file, or the app does not start. The switch is a plain form, so it works with JavaScript off. Its `lang` cookie is set only when the visitor presses the switch, and it holds only the language they picked. `.Lang` is the page's language.
+
 ## Add a Go action
 
 A button whose name matches no built-in action calls a Go method on the page's controller. The name can be kebab-case, camelCase or snake_case: `clear-done`, `clearDone` and `clear_done` all call `ClearDone`. The method's reads and writes go through the collection rules as the signed-in user:

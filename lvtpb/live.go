@@ -30,6 +30,14 @@ type State struct {
 	Auth Row
 	// Guest says that Auth is a guest from Config.GuestCollection.
 	Guest bool
+	// Lang is the page's language, and Text its messages by key: .Text.<key>.
+	// Text is shared by every page of that language: read it, never write it.
+	Lang string
+	Text map[string]string
+	// Languages are Config.Languages when there is more than one, for the
+	// language switch; Path is the page's own path, where it sends back to.
+	Languages []string
+	Path      string
 	// Live holds the rows of each live list, by collection or query name.
 	Live map[string][]Row
 	// Params holds the values of the page's path parameters, by name: for
@@ -98,6 +106,7 @@ func (p *Page) Mount(st State, ctx *livetemplate.Context) (State, error) {
 	auth := p.s.authRecord(ctx.UserID())
 	st.Auth = p.s.authRow(auth)
 	st.Guest = auth != nil && p.s.cfg.GuestCollection != "" && auth.Collection().Name == p.s.cfg.GuestCollection
+	p.s.setLanguage(&st, ctx.ConnectRequest())
 	st.Live = map[string][]Row{}
 	st.Params = p.pathParams(ctx.ConnectRequest())
 	for _, src := range p.sources() {

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 
 	"ganigeorgiev.com/pocketbase/pocketbase"
@@ -59,6 +60,15 @@ type Config struct {
 	// pointer to a struct that embeds Page.
 	Controllers map[string]any
 
+	// Languages are the languages pages can speak, the default first, such
+	// as []string{"de", "en"}. With more than one, the layout shows a switch.
+	// lvtpb's own pages speak English and German. Default: {"en"}.
+	Languages []string
+
+	// Locales holds a <lang>.json file of messages for each language, read
+	// by pages as .Text.<key>. See the package documentation on languages.
+	Locales fs.FS
+
 	// MaxRows is the most rows that one live list holds. It keeps the
 	// oldest rows: once a list is full, a new row is saved but does not
 	// show on the page, and the server log warns. Default: 500.
@@ -78,6 +88,14 @@ func (c Config) withDefaults() Config {
 	if c.MaxRows <= 0 {
 		c.MaxRows = DefaultMaxRows
 	}
+	if len(c.Languages) == 0 {
+		c.Languages = []string{"en"}
+	}
+	langs := make([]string, len(c.Languages))
+	for i, l := range c.Languages {
+		langs[i] = strings.ToLower(l)
+	}
+	c.Languages = langs
 	return c
 }
 
@@ -143,10 +161,11 @@ func Register(app core.App, cfg Config) {
 // server holds one LiveHandler for each page. Handlers for the generic
 // collection page are made on first use.
 type server struct {
-	app   core.App
-	cfg   Config
-	pages fs.FS
-	auth  *livetemplate.CookieAuthenticator
+	app      core.App
+	cfg      Config
+	pages    fs.FS
+	messages map[string]map[string]string // by language, then key
+	auth     *livetemplate.CookieAuthenticator
 
 	mu       sync.Mutex
 	handlers map[string]livetemplate.LiveHandler
@@ -242,7 +261,11 @@ func newServer(app core.App, cfg Config) (*server, error) {
 	if cfg.Pages != nil {
 		pages = overlayFS{top: cfg.Pages, bottom: pages}
 	}
-	s := &server{app: app, cfg: cfg, pages: pages, handlers: map[string]livetemplate.LiveHandler{}}
+	messages, err := loadMessages(cfg.Languages, cfg.Locales)
+	if err != nil {
+		return nil, err
+	}
+	s := &server{app: app, cfg: cfg, pages: pages, messages: messages, handlers: map[string]livetemplate.LiveHandler{}}
 	s.auth = livetemplate.NewCookieAuthenticator(cfg.CookieName, s.lookupToken)
 	return s, nil
 }
@@ -313,6 +336,7 @@ func (s *server) bindRoutes(se *core.ServeEvent) error {
 		se.Router.Any(p.route, h)
 	}
 	se.Router.POST("/signout", s.signOut)
+	se.Router.POST("/lang", s.switchLanguage)
 	se.Router.POST(oauth2Path+"/{provider}", s.startOAuth2)
 	se.Router.GET(oauth2ReturnPath, s.finishOAuth2)
 	se.Router.GET("/files/{collection}/{record}/{filename}", s.serveFile)
@@ -349,6 +373,7 @@ func (s *server) serve(key, page string, ctrl any) func(*core.RequestEvent) erro
 		if err != nil {
 			return err
 		}
+		s.varyByLanguage(e.Response)
 		h.ServeHTTP(e.Response, e.Request)
 		return nil
 	}
@@ -366,6 +391,7 @@ func (s *server) serveCollection(e *core.RequestEvent) error {
 		return e.NotFoundError("", nil)
 	}
 	key := "collection:" + name
+	s.varyByLanguage(e.Response)
 	if h := s.cached(key); h != nil {
 		h.ServeHTTP(e.Response, e.Request)
 		return nil

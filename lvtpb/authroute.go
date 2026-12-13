@@ -123,10 +123,10 @@ func (a routeAnswer) fieldErrors() error {
 
 // limited reports whether PocketBase's rate limit refused the step, and if
 // so says so on the page.
-func limited(ctx reply, ans routeAnswer) bool {
+func (s *server) limited(ctx reply, ans routeAnswer) bool {
 	if ans.Status != http.StatusTooManyRequests {
 		return false
 	}
-	ctx.SetFlash("error", errTooMany)
+	s.flash(ctx, "error", errTooMany)
 	return true
 }

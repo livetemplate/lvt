@@ -92,13 +92,13 @@ func (c *authController) RequestReset(st State, ctx *livetemplate.Context) (Stat
 	if err != nil {
 		return st, err
 	}
-	if limited(ctx, ans) {
+	if c.s.limited(ctx, ans) {
 		return st, nil
 	}
 	if err := ans.fieldErrors(); err != nil {
 		return st, err
 	}
-	ctx.SetFlash("success", "If that email has an account, a link to reset the password is on its way.")
+	c.s.flash(ctx, "success", "If that email has an account, a link to reset the password is on its way.")
 	return st, nil
 }
 
@@ -110,10 +110,10 @@ func (c *authController) RequestReset(st State, ctx *livetemplate.Context) (Stat
 func (c *authController) ResetPassword(st State, ctx *livetemplate.Context) (State, error) {
 	token := linkToken(ctx, resetLink)
 	if token == "" {
-		ctx.SetFlash("error", "Open the link in the email again.")
+		c.s.flash(ctx, "error", "Open the link in the email again.")
 		return st, nil
 	}
-	password, err := confirmedPassword(ctx)
+	password, err := c.s.confirmedPassword(ctx)
 	if err != nil {
 		return st, err
 	}
@@ -125,16 +125,16 @@ func (c *authController) ResetPassword(st State, ctx *livetemplate.Context) (Sta
 	if err != nil {
 		return st, err
 	}
-	if limited(ctx, ans) {
+	if c.s.limited(ctx, ans) {
 		return st, nil
 	}
 	switch {
 	case ans.Status == http.StatusNoContent:
 		_ = ctx.SetCookie(c.s.linkCookie(resetLink, "", -1))
-		ctx.SetFlash("success", "Your password is saved. Sign in with it.")
+		c.s.flash(ctx, "success", "Your password is saved. Sign in with it.")
 		return st, ctx.Redirect("/signin", http.StatusSeeOther)
 	case badField(ans, "token"):
-		ctx.SetFlash("error", "The link has expired. Ask for a new one.")
+		c.s.flash(ctx, "error", "The link has expired. Ask for a new one.")
 		return st, nil
 	}
 	if err := ans.fieldErrors(); err != nil {
@@ -155,17 +155,17 @@ func badField(ans routeAnswer, field string) bool {
 func (c *authController) SendVerification(st State, ctx *livetemplate.Context) (State, error) {
 	auth := c.s.userRecord(ctx.UserID())
 	if auth == nil {
-		ctx.SetFlash("error", "Sign in first.")
+		c.s.flash(ctx, "error", "Sign in first.")
 		return st, nil
 	}
-	return st, c.s.sendVerification(ctx, auth.Email(), "A verification link is on its way to "+auth.Email()+".")
+	return st, c.s.sendVerification(ctx, auth.Email(), c.s.trCtx(ctx, "A verification link is on its way to %s.", auth.Email()))
 }
 
 // sendVerification asks PocketBase's request-verification route to email
 // a verification link to email, and shows done.
 func (s *server) sendVerification(ctx *livetemplate.Context, email, done string) error {
 	ans, err := s.authRoute(ctx.Request(), "request-verification", nil, map[string]any{"email": email})
-	if err != nil || limited(ctx, ans) {
+	if err != nil || s.limited(ctx, ans) {
 		return err
 	}
 	if ans.Status != http.StatusNoContent {
@@ -180,27 +180,27 @@ func (s *server) sendVerification(ctx *livetemplate.Context, email, done string)
 func (c *authController) ConfirmVerification(st State, ctx *livetemplate.Context) (State, error) {
 	token := linkToken(ctx, verifyLink)
 	if token == "" {
-		ctx.SetFlash("error", "Open the link in the email again.")
+		c.s.flash(ctx, "error", "Open the link in the email again.")
 		return st, nil
 	}
 	ans, err := c.s.authRoute(ctx.Request(), "confirm-verification", nil, map[string]any{"token": token})
 	if err != nil {
 		return st, err
 	}
-	if limited(ctx, ans) {
+	if c.s.limited(ctx, ans) {
 		return st, nil
 	}
 	switch {
 	case ans.Status == http.StatusNoContent:
 		_ = ctx.SetCookie(c.s.linkCookie(verifyLink, "", -1))
 		if ctx.UserID() == "" { // verified before the first sign-in
-			ctx.SetFlash("success", "Your email is verified. Sign in.")
+			c.s.flash(ctx, "success", "Your email is verified. Sign in.")
 			return st, ctx.Redirect("/signin", http.StatusSeeOther)
 		}
-		ctx.SetFlash("success", "Your email is verified.")
+		c.s.flash(ctx, "success", "Your email is verified.")
 		return st, ctx.Redirect("/account", http.StatusSeeOther)
 	case badField(ans, "token"):
-		ctx.SetFlash("error", "The link has expired. Ask for a new one on your account page.")
+		c.s.flash(ctx, "error", "The link has expired. Ask for a new one on your account page.")
 		return st, nil
 	}
 	return st, fmt.Errorf("lvtpb: confirm-verification answered %d", ans.Status)
@@ -212,7 +212,7 @@ func (c *authController) ConfirmVerification(st State, ctx *livetemplate.Context
 func (c *authController) ChangeEmail(st State, ctx *livetemplate.Context) (State, error) {
 	auth := c.s.userRecord(ctx.UserID())
 	if auth == nil {
-		ctx.SetFlash("error", "Sign in first.")
+		c.s.flash(ctx, "error", "Sign in first.")
 		return st, nil
 	}
 	newEmail := strings.TrimSpace(ctx.GetString("newEmail"))
@@ -220,12 +220,12 @@ func (c *authController) ChangeEmail(st State, ctx *livetemplate.Context) (State
 	if err != nil {
 		return st, err
 	}
-	if limited(ctx, ans) {
+	if c.s.limited(ctx, ans) {
 		return st, nil
 	}
 	switch ans.Status {
 	case http.StatusNoContent:
-		ctx.SetFlash("success", "A link to confirm the change is on its way to "+newEmail+".")
+		c.s.flash(ctx, "success", "A link to confirm the change is on its way to %s.", newEmail)
 		return st, nil
 	}
 	if err := ans.fieldErrors(); err != nil {
@@ -241,7 +241,7 @@ func (c *authController) ChangeEmail(st State, ctx *livetemplate.Context) (State
 func (c *authController) ConfirmEmailChange(st State, ctx *livetemplate.Context) (State, error) {
 	token := linkToken(ctx, emailChangeLink)
 	if token == "" {
-		ctx.SetFlash("error", "Open the link in the email again.")
+		c.s.flash(ctx, "error", "Open the link in the email again.")
 		return st, nil
 	}
 	ans, err := c.s.authRoute(ctx.Request(), "confirm-email-change", nil, map[string]any{
@@ -251,20 +251,20 @@ func (c *authController) ConfirmEmailChange(st State, ctx *livetemplate.Context)
 	if err != nil {
 		return st, err
 	}
-	if limited(ctx, ans) {
+	if c.s.limited(ctx, ans) {
 		return st, nil
 	}
 	switch {
 	case ans.Status == http.StatusNoContent:
 		_ = ctx.SetCookie(c.s.linkCookie(emailChangeLink, "", -1))
 		_ = ctx.SetCookie(c.s.authCookie("", -1))
-		ctx.SetFlash("success", "Your email is changed. Sign in with the new one.")
+		c.s.flash(ctx, "success", "Your email is changed. Sign in with the new one.")
 		return st, ctx.Redirect("/signin", http.StatusSeeOther)
 	case badField(ans, "token"):
-		ctx.SetFlash("error", "The link has expired. Ask for a new one on your account page.")
+		c.s.flash(ctx, "error", "The link has expired. Ask for a new one on your account page.")
 		return st, nil
 	case badField(ans, "password"):
-		return st, livetemplate.NewFieldError("password", errors.New("Wrong password."))
+		return st, livetemplate.NewFieldError("password", errors.New(c.s.trCtx(ctx, "Wrong password.")))
 	}
 	return st, fmt.Errorf("lvtpb: confirm-email-change answered %d", ans.Status)
 }
