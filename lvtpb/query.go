@@ -87,9 +87,14 @@ type source struct {
 
 // topic is the broker subscription of src. PocketBase's broker checks the
 // filter apart from the list rule for each record it sends.
+//
+// The broker cannot bind placeholder values, so a filter with values, such
+// as a page's {:shop}, would match no record there. Such a list subscribes
+// to every record the rule lets the user see, and the recheck of each one
+// applies the filter with its values.
 func (src source) topic() string {
 	topic := src.col.Name + "/*"
-	if src.filter == "" {
+	if src.filter == "" || len(src.params) > 0 {
 		return topic
 	}
 	opts, _ := json.Marshal(subscriptions.SubscriptionOptions{Query: map[string]string{search.FilterQueryParam: src.filter}})

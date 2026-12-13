@@ -5,6 +5,7 @@ import (
 	"sort"
 	"testing"
 
+	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 )
@@ -200,4 +201,22 @@ func TestQuery_RuleAndFilterShareARelation(t *testing.T) {
 	if got := titlesOf(rows); len(got) != 1 || got[0] != "alice-work" {
 		t.Errorf("read as alice = %v, want [alice-work]", got)
 	}
+
+	// A new row reaches the open page through the broker's rule check and
+	// the same rule and filter, with the filter's placeholder value, which
+	// the broker itself cannot bind.
+	a.bindBroker(t)
+	page := openLive(t, s, source{name: "work", col: a.tasks, filter: "list.name = {:name}", params: []dbx.Params{{"name": "work"}}}, a.alice)
+	work, err := a.FindFirstRecordByData(lists, "name", "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := core.NewRecord(a.tasks)
+	task.Set("title", "alice-work-2")
+	task.Set("owner", a.alice.Id)
+	task.Set("list", work.Id)
+	if err := a.Save(task); err != nil {
+		t.Fatal(err)
+	}
+	page.waitTitles(t, "[alice-work alice-work-2]")
 }
