@@ -12,6 +12,9 @@
 //	PB_USERS_CREATE_RULE the create rule of the users collection
 //	PB_USERS_VIEW_RULE the view rule of the users collection
 //	PB_TASKS_LIST_RULE the list rule of the tasks collection
+//	PB_GUESTS       "true" adds the guests and tickets collections and sets
+//	                Config.GuestCollection; /tickets takes a number as a guest
+//	PB_GUEST_TOKEN_SECONDS how long a guest's sign-in lasts
 //	PB_MFA          "true" turns MFA on for users
 //	PB_OTP          "true" lets users sign in with an emailed code
 //	PB_OAUTH2       "true" turns on OAuth2 with a dummy Google provider
@@ -55,7 +58,8 @@ func main() {
 	})
 	lvtpb.Register(app, lvtpb.Config{
 		Pages:       os.DirFS(envOr("PAGES", "pages")),
-		Controllers: map[string]any{"tasks": &tasksController{}},
+		Controllers:     controllers(),
+		GuestCollection: guestCollection(),
 		Live: lvtpb.Queries{
 			"board": lvtpb.Query("tasks").Expand("owner"),
 			"paged": lvtpb.Query("tasks").Sort("title").PageSize(20),
@@ -193,6 +197,12 @@ func seed(app core.App) error {
 		}
 	}
 
+	if os.Getenv("PB_GUESTS") == "true" {
+		if err := seedGuests(app); err != nil {
+			return err
+		}
+	}
+
 	// task_titles: a view of each user's own task titles.
 	if _, err := app.FindCollectionByNameOrId("task_titles"); err != nil {
 		view := core.NewViewCollection("task_titles")
@@ -274,4 +284,68 @@ func envOr(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// controllers adds the tickets page's controller only with PB_GUESTS, so
+// a test that serves its own pages folder needs no tickets.tmpl.
+func controllers() map[string]any {
+	c := map[string]any{"tasks": &tasksController{}}
+	if os.Getenv("PB_GUESTS") == "true" {
+		c["tickets"] = &ticketsController{}
+	}
+	return c
+}
+
+// guestCollection is Config.GuestCollection: "guests" with PB_GUESTS.
+func guestCollection() string {
+	if os.Getenv("PB_GUESTS") == "true" {
+		return "guests"
+	}
+	return ""
+}
+
+// seedGuests adds guests, who have no email, and tickets, which each guest
+// takes and sees only for themselves.
+func seedGuests(app core.App) error {
+	if _, err := app.FindCollectionByNameOrId("guests"); err == nil {
+		return nil
+	}
+	guests := core.NewAuthCollection("guests")
+	guests.Fields.GetByName(core.FieldNameEmail).(*core.EmailField).Required = false
+	if secs, err := strconv.Atoi(os.Getenv("PB_GUEST_TOKEN_SECONDS")); err == nil {
+		guests.AuthToken.Duration = int64(secs)
+	}
+	if err := app.Save(guests); err != nil {
+		return err
+	}
+	tickets := core.NewBaseCollection("tickets")
+	tickets.ListRule = types.Pointer("guest = @request.auth.id")
+	tickets.CreateRule = types.Pointer("@request.auth.collectionName = 'guests' && guest = @request.auth.id")
+	tickets.Fields.Add(
+		&core.TextField{Name: "number"},
+		&core.RelationField{Name: "guest", CollectionId: guests.Id, MaxSelect: 1, Required: true},
+		&core.AutodateField{Name: "created", OnCreate: true},
+	)
+	return app.Save(tickets)
+}
+
+// ticketsController takes a number: it signs the visitor in as a guest and
+// creates their ticket as that guest, in one post.
+type ticketsController struct{ lvtpb.Page }
+
+func (c *ticketsController) TakeNumber(s lvtpb.State, ctx *livetemplate.Context) (lvtpb.State, error) {
+	recs, err := c.SignInGuest(ctx)
+	if err != nil {
+		return s, err
+	}
+	mine, err := recs.Find("tickets", "")
+	if err != nil {
+		return s, err
+	}
+	if _, err := recs.Create("tickets", map[string]any{
+		"guest": recs.Me()["id"], "number": fmt.Sprintf("A-%d", len(mine)+1),
+	}); err != nil {
+		return s, err
+	}
+	return s, ctx.Redirect("/tickets", http.StatusSeeOther)
 }

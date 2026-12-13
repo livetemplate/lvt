@@ -64,29 +64,50 @@ func (s *server) url(path string) string {
 }
 
 // startServer runs the test app against a fresh data dir, with alice, bob,
-// a superuser and the tasks collection.
+// a superuser and the tasks collection. A free port can be taken again
+// before the app binds it, so a start that finds its port taken retries on
+// a new one.
 func startServer(t *testing.T, env ...string) *server {
 	t.Helper()
-	port, err := e2etest.GetFreePort()
-	if err != nil {
-		t.Fatal(err)
+	data := t.TempDir()
+	for attempt := 0; attempt < 3; attempt++ {
+		port, err := e2etest.GetFreePort()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(appBinary)
+		cmd.Env = append(os.Environ(),
+			fmt.Sprintf("PORT=%d", port),
+			"APP_URL="+e2etest.GetChromeTestURL(port),
+			"PB_DATA="+data,
+			"PAGES="+pagesDir,
+			"LVT_DEV_MODE=true",
+			"SEED_USERS="+alice+":"+alicePw+","+bob+":"+bobPw,
+			"SEED_SUPERUSER="+admin+":"+adminPw,
+		)
+		cmd.Env = append(cmd.Env, env...)
+		if s := startApp(t, cmd, port); s != nil {
+			return s
+		}
+		t.Logf("port %d was taken before the app bound it, retrying", port)
 	}
-	cmd := exec.Command(appBinary)
-	cmd.Env = append(os.Environ(),
-		fmt.Sprintf("PORT=%d", port),
-		"APP_URL="+e2etest.GetChromeTestURL(port),
-		"PB_DATA="+t.TempDir(),
-		"PAGES="+pagesDir,
-		"LVT_DEV_MODE=true",
-		"SEED_USERS="+alice+":"+alicePw+","+bob+":"+bobPw,
-		"SEED_SUPERUSER="+admin+":"+adminPw,
-	)
-	cmd.Env = append(cmd.Env, env...)
-	return runApp(t, cmd, port)
+	t.Fatal("the app found its port taken three times")
+	return nil
 }
 
 // runApp starts cmd as a PocketBase app on port and waits until it serves.
 func runApp(t *testing.T, cmd *exec.Cmd, port int) *server {
+	t.Helper()
+	s := startApp(t, cmd, port)
+	if s == nil {
+		t.Fatalf("port %d was taken before the app bound it", port)
+	}
+	return s
+}
+
+// startApp starts cmd and waits until it serves on port. It returns nil
+// when the app exits because the port is taken, so the caller can retry.
+func startApp(t *testing.T, cmd *exec.Cmd, port int) *server {
 	t.Helper()
 	s := &server{port: port, log: e2etest.NewSafeBuffer()}
 	cmd.Stdout, cmd.Stderr = s.log, s.log
@@ -94,23 +115,40 @@ func runApp(t *testing.T, cmd *exec.Cmd, port int) *server {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		if t.Failed() {
-			t.Logf("--- server log ---\n%s\n--- end server log ---", s.log.String())
-		}
-	})
+	exited := make(chan struct{})
+	go func() {
+		_ = cmd.Wait() // the exit shows in the log and in exited
+		close(exited)
+	}()
+	stop := func() {
+		_ = cmd.Process.Kill() // it may have exited already
+		<-exited
+	}
 	client := &http.Client{Timeout: time.Second}
 	for deadline := time.Now().Add(3 * time.Minute); time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
+		select {
+		case <-exited:
+			if strings.Contains(s.log.String(), "address already in use") {
+				return nil
+			}
+			t.Fatalf("the app exited on start:\n%s", s.log.String())
+		default:
+		}
 		if resp, err := client.Get(s.url("/signin")); err == nil {
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
+				t.Cleanup(func() {
+					stop()
+					if t.Failed() {
+						t.Logf("--- server log ---\n%s\n--- end server log ---", s.log.String())
+					}
+				})
 				return s
 			}
 		}
 	}
-	t.Fatalf("server did not start on port %d", port)
+	stop()
+	t.Fatalf("server did not start on port %d\n%s", port, s.log.String())
 	return nil
 }
 
