@@ -1,6 +1,8 @@
 package e2e_test
 
 import (
+	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -98,5 +100,41 @@ func TestI18n_OneLanguageShowsNoSwitch(t *testing.T) {
 	}
 	if html := bodyHTML(t, b.ctx); strings.Contains(html, `data-testid="lang-`) {
 		t.Error("a one-language app shows a language switch")
+	}
+}
+
+// TestI18n_SwitchRefusesCrossSite: a form on another site cannot change a
+// visitor's language, and the switch never sends anyone off the site.
+func TestI18n_SwitchRefusesCrossSite(t *testing.T) {
+	s := startServer(t, "PB_LANGUAGES=de,en")
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for _, tc := range []struct {
+		name, origin, to, back string
+		want                   int
+		location               string
+	}{
+		{"other origin", "https://evil.example", "en", "/hello", http.StatusForbidden, ""},
+		{"same site", "", "en", "/hello", http.StatusSeeOther, "/hello"},
+		{"unknown language", "", "fr", "/hello", http.StatusBadRequest, ""},
+		{"back to another site", "", "en", "//evil.example", http.StatusSeeOther, "/"},
+		{"back with a backslash", "", "en", `/\evil.example`, http.StatusSeeOther, "/"},
+	} {
+		form := url.Values{"to": {tc.to}, "back": {tc.back}}
+		req, _ := http.NewRequest(http.MethodPost, s.url("/lang"), strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if tc.origin != "" {
+			req.Header.Set("Origin", tc.origin)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != tc.want {
+			t.Errorf("%s: status %d, want %d", tc.name, resp.StatusCode, tc.want)
+		}
+		if loc := resp.Header.Get("Location"); tc.location != "" && loc != tc.location {
+			t.Errorf("%s: Location %q, want %q", tc.name, loc, tc.location)
+		}
 	}
 }
