@@ -304,9 +304,9 @@ func (c *authController) sendCode(ctx *livetemplate.Context, col *core.Collectio
 		case mfaID != "" && len(oauth2Providers(col)) > 0:
 			return c.s.anotherStep(ctx, mfaID)
 		case mfaID != "":
-			ctx.SetFlash("error", "This app needs a second sign-in step, which these pages cannot do: it needs sign-in codes or another site turned on.")
+			c.s.flash(ctx, "error", "This app needs a second sign-in step, which these pages cannot do: it needs sign-in codes or another site turned on.")
 		default:
-			ctx.SetFlash("error", "Signing in with a code is turned off.")
+			c.s.flash(ctx, "error", "Signing in with a code is turned off.")
 		}
 		return nil
 	}
@@ -314,7 +314,7 @@ func (c *authController) sendCode(ctx *livetemplate.Context, col *core.Collectio
 	if err != nil {
 		return err
 	}
-	if limited(ctx, ans) {
+	if c.s.limited(ctx, ans) {
 		return nil
 	}
 	switch {
@@ -327,9 +327,9 @@ func (c *authController) sendCode(ctx *livetemplate.Context, col *core.Collectio
 	step := url.Values{"otp": {ans.str("otpId")}}
 	if mfaID != "" {
 		step.Set("mfa", mfaID)
-		ctx.SetFlash("success", "Enter the code we emailed you to finish signing in.")
+		c.s.flash(ctx, "success", "Enter the code we emailed you to finish signing in.")
 	} else {
-		ctx.SetFlash("success", "If that email has an account, a sign-in code is on its way.")
+		c.s.flash(ctx, "success", "If that email has an account, a sign-in code is on its way.")
 	}
 	if err := ctx.SetCookie(c.s.signInStepCookie(step, signInStepAge)); err != nil {
 		return err
@@ -347,7 +347,7 @@ func (c *authController) SignInCode(st State, ctx *livetemplate.Context) (State,
 	}
 	step := signInStep(ctx.Request())
 	if step.Get("otp") == "" {
-		ctx.SetFlash("error", "The code has expired. Ask for a new one.")
+		c.s.flash(ctx, "error", "The code has expired. Ask for a new one.")
 		return st, ctx.Redirect("/signin", http.StatusSeeOther)
 	}
 	body := map[string]any{"otpId": step.Get("otp"), "password": strings.TrimSpace(ctx.GetString("code"))}
@@ -362,7 +362,7 @@ func (c *authController) SignInCode(st State, ctx *livetemplate.Context) (State,
 		if err := ctx.SetCookie(c.s.signInStepCookie(url.Values{"mfa": {mfaID}}, signInStepAge)); err != nil {
 			return err
 		}
-		ctx.SetFlash("success", "Now enter your password to finish signing in.")
+		c.s.flash(ctx, "success", "Now enter your password to finish signing in.")
 		return ctx.Redirect("/signin", http.StatusSeeOther)
 	})
 }
@@ -372,7 +372,7 @@ func (c *authController) SignInCode(st State, ctx *livetemplate.Context) (State,
 // wrong is the message for wrong details. secondStep runs when MFA asks for
 // another method, with PocketBase's mfaId.
 func signedIn(ctx reply, s *server, col *core.Collection, method string, ans routeAnswer, wrong string, secondStep func(mfaID string) error) error {
-	if limited(ctx, ans) {
+	if s.limited(ctx, ans) {
 		return nil
 	}
 	switch ans.Status {
@@ -394,10 +394,10 @@ func signedIn(ctx reply, s *server, col *core.Collection, method string, ans rou
 		}
 		// A 401 without an mfaId is not a sign-in answer: report it.
 	case http.StatusBadRequest:
-		ctx.SetFlash("error", wrong)
+		s.flash(ctx, "error", wrong)
 		return nil
 	case http.StatusForbidden:
-		ctx.SetFlash("error", collectionRefusal(col, method))
+		s.flash(ctx, "error", collectionRefusal(col, method))
 		return nil
 	}
 	return fmt.Errorf("lvtpb: sign-in answered %d", ans.Status)
@@ -426,7 +426,7 @@ func signInStep(r *http.Request) url.Values {
 // start. It answers a second step that PocketBase refused: the first
 // step's mfaId has expired, or the second step was wrong.
 func (s *server) startOver(r reply) error {
-	r.SetFlash("error", "That did not work. Sign in again from the start.")
+	s.flash(r, "error", "That did not work. Sign in again from the start.")
 	return r.SetCookie(s.signInStepCookie(nil, -1))
 }
 
@@ -461,7 +461,7 @@ func (c *authController) SignUp(st State, ctx *livetemplate.Context) (State, err
 		case http.StatusBadRequest: // the create rule refused these details
 			msg = "This email cannot sign up here."
 		}
-		ctx.SetFlash("error", msg)
+		c.s.flash(ctx, "error", msg)
 		return st, nil
 	}
 	if err != nil {
@@ -478,10 +478,10 @@ func (c *authController) SignUp(st State, ctx *livetemplate.Context) (State, err
 		if sent, err := c.verifyFirst(ctx, col, ans, email, accountReady); sent || err != nil {
 			return st, err
 		}
-		ctx.SetFlash("success", accountReady+collectionRefusal(col, core.MFAMethodPassword))
+		ctx.SetFlash("success", c.s.trCtx(ctx, accountReady)+c.s.trCtx(ctx, collectionRefusal(col, core.MFAMethodPassword)))
 		return st, nil
 	}
-	return st, signedIn(ctx, c.s, col, core.MFAMethodPassword, ans, accountReady+"Sign in with it.", func(mfaID string) error {
+	return st, signedIn(ctx, c.s, col, core.MFAMethodPassword, ans, c.s.trCtx(ctx, accountReady)+c.s.trCtx(ctx, "Sign in with it."), func(mfaID string) error {
 		return c.sendCode(ctx, col, email, mfaID)
 	})
 }

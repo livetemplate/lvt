@@ -3,10 +3,12 @@ package lvtpb
 import (
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
@@ -31,6 +33,8 @@ import (
 //
 // lvtpb's messages from Go, such as "Wrong email or password.", are keyed
 // by their English text, so a language file translates them by that text.
+// They are translated before they become flashes, so a layout's FlashTag
+// shows them in the page language.
 
 //go:embed locales/*.json
 var builtinLocales embed.FS
@@ -41,23 +45,26 @@ const langCookie = "lang"
 // loadMessages builds the messages of each language: lvtpb's own, then the
 // app's on top, then the default language's for any key still missing.
 func loadMessages(languages []string, app fs.FS) (map[string]map[string]string, error) {
+	own, err := fs.Sub(builtinLocales, "locales")
+	if err != nil {
+		return nil, err
+	}
 	out := map[string]map[string]string{}
 	for _, lang := range languages {
 		m := map[string]string{}
-		for _, src := range []fs.FS{builtinLocales, app} {
+		for _, src := range []fs.FS{own, app} {
 			if src == nil {
 				continue
 			}
-			name := lang + ".json"
-			if src == fs.FS(builtinLocales) {
-				name = "locales/" + name
-			}
-			b, err := fs.ReadFile(src, name)
-			if err != nil {
+			b, err := fs.ReadFile(src, lang+".json")
+			if errors.Is(err, fs.ErrNotExist) {
 				continue // a language need not have a file in both
 			}
+			if err != nil {
+				return nil, fmt.Errorf("lvtpb: %s.json: %w", lang, err)
+			}
 			if err := json.Unmarshal(b, &m); err != nil {
-				return nil, fmt.Errorf("lvtpb: %s: %w", name, err)
+				return nil, fmt.Errorf("lvtpb: %s.json: %w", lang, err)
 			}
 		}
 		out[lang] = m
@@ -92,28 +99,13 @@ func (s *server) language(r *http.Request) string {
 	return langs[0]
 }
 
-func (s *server) speaks(lang string) bool {
-	for _, l := range s.cfg.Languages {
-		if l == lang {
-			return true
-		}
-	}
-	return false
-}
-
-// texts are the messages of lang.
-func (s *server) texts(lang string) map[string]string {
-	if m, ok := s.messages[lang]; ok {
-		return m
-	}
-	return s.messages[s.cfg.Languages[0]]
-}
+func (s *server) speaks(lang string) bool { return slices.Contains(s.cfg.Languages, lang) }
 
 // tr translates a message of lvtpb's Go code, keyed by its English text,
 // into the language of r, and fills in args as fmt.Sprintf does.
 func (s *server) tr(r *http.Request, english string, args ...any) string {
 	msg := english
-	if t, ok := s.texts(s.language(r))[english]; ok {
+	if t, ok := s.messages[s.language(r)][english]; ok {
 		msg = t
 	}
 	if len(args) > 0 {
@@ -125,17 +117,35 @@ func (s *server) tr(r *http.Request, english string, args ...any) string {
 // trCtx is tr for an action: its post, or the request that opened its
 // page or WebSocket.
 func (s *server) trCtx(ctx *livetemplate.Context, english string, args ...any) string {
-	r := ctx.Request()
-	if r == nil {
-		r = ctx.ConnectRequest()
+	return s.tr(replyRequest(ctx), english, args...)
+}
+
+// flash shows a message, keyed by its English text, in the visitor's
+// language. Every flash lvtpb shows goes through it, so a layout's
+// FlashTag shows it translated.
+func (s *server) flash(to reply, kind, english string, args ...any) {
+	to.SetFlash(kind, s.tr(replyRequest(to), english, args...))
+}
+
+// replyRequest is the request an answer goes to: an action's post, the
+// request that opened its page or WebSocket, or a plain route's request.
+func replyRequest(to reply) *http.Request {
+	switch v := to.(type) {
+	case *livetemplate.Context:
+		if r := v.Request(); r != nil {
+			return r
+		}
+		return v.ConnectRequest()
+	case *routeReply:
+		return v.e.Request
 	}
-	return s.tr(r, english, args...)
+	return nil
 }
 
 // setLanguage fills the language fields of a page's state.
 func (s *server) setLanguage(st *State, r *http.Request) {
 	st.Lang = s.language(r)
-	st.Text = s.texts(st.Lang)
+	st.Text = s.messages[st.Lang]
 	if len(s.cfg.Languages) > 1 {
 		st.Languages = s.cfg.Languages
 	}

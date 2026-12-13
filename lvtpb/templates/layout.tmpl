@@ -26,9 +26,8 @@
         </form></li>{{end}}
       </ul>
     </nav>
-    {{/* A flash shows in the page language: .Text holds lvtpb's messages by their English text. */}}
-    {{with .lvt.Flash "error"}}<output role="alert" data-flash="error">{{or (index $.Text .) .}}</output>{{end}}
-    {{with .lvt.Flash "success"}}<output role="status" data-flash="success">{{or (index $.Text .) .}}</output>{{end}}
+    {{.lvt.FlashTag "error"}}
+    {{.lvt.FlashTag "success"}}
     {{template "page" .}}
   </main>
 </body>

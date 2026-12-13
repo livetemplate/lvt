@@ -72,14 +72,14 @@ func (s *server) startOAuth2(e *core.RequestEvent) error {
 	}
 	name := e.Request.PathValue("provider")
 	if !slices.ContainsFunc(oauth2Providers(col), func(p OAuth2Provider) bool { return p.Name == name }) {
-		r.SetFlash("error", "Signing in with that site is turned off.")
+		s.flash(r, "error", "Signing in with that site is turned off.")
 		return r.send()
 	}
 	status, raw, err := s.serveRoute(e.Request, nil, http.MethodGet, s.authPath("auth-methods"), nil, "")
 	if err != nil {
 		return err
 	}
-	if limited(r, routeAnswer{Status: status}) {
+	if s.limited(r, routeAnswer{Status: status}) {
 		return r.send()
 	}
 	if status != http.StatusOK {
@@ -116,10 +116,10 @@ func (s *server) finishOAuth2(e *core.RequestEvent) error {
 	q := e.Request.URL.Query()
 	switch {
 	case saved.Get("state") == "" || !security.Equal(q.Get("state"), saved.Get("state")):
-		r.SetFlash("error", "That sign-in did not start in this browser, or it took too long. Try again.")
+		s.flash(r, "error", "That sign-in did not start in this browser, or it took too long. Try again.")
 		return r.send()
 	case q.Get("error") != "" || q.Get("code") == "":
-		r.SetFlash("error", "Signing in with that site did not finish. Try again.")
+		s.flash(r, "error", "Signing in with that site did not finish. Try again.")
 		return r.send()
 	}
 	col, err := s.authCollection()
@@ -166,7 +166,7 @@ func (s *server) anotherStep(r reply, mfaID string) error {
 	if err := r.SetCookie(s.signInStepCookie(url.Values{"mfa": {mfaID}}, signInStepAge)); err != nil {
 		return err
 	}
-	r.SetFlash("success", "One more step: sign in another way below to finish.")
+	s.flash(r, "success", "One more step: sign in another way below to finish.")
 	return r.Redirect("/signin", http.StatusSeeOther)
 }
 

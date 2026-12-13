@@ -14,7 +14,7 @@ import (
 )
 
 // visitorMessages are lvtpb's messages to visitors in its Go source: the
-// texts passed to SetFlash, tr and trCtx, the err* and accountReady
+// texts passed to SetFlash, flash, tr and trCtx, the err* and accountReady
 // constants, and what collectionRefusal and SignUp's msg say.
 func visitorMessages(t *testing.T) map[string]bool {
 	t.Helper()
@@ -53,6 +53,10 @@ func visitorMessages(t *testing.T) map[string]bool {
 				case "tr", "trCtx":
 					if len(n.Args) > 1 {
 						lit(n.Args[1])
+					}
+				case "flash":
+					if len(n.Args) > 2 {
+						lit(n.Args[2])
 					}
 				}
 			case *ast.ValueSpec:
