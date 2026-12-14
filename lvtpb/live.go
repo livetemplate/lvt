@@ -43,6 +43,11 @@ type State struct {
 	// Params holds the values of the page's path parameters, by name: for
 	// pages/{shop}/index.tmpl at /bakery, .Params.shop is "bakery".
 	Params map[string]string
+	// QueryParams holds the first value of each query parameter of the
+	// page's address, by name: at /tasks?q=milk, .QueryParams.q is "milk".
+	// It is read on the page load and again when the WebSocket connects,
+	// so a search box can show its words. An action may change it.
+	QueryParams map[string]string
 	// More says, by list name, whether a list has rows left to show: the
 	// show-more action shows the next page of a list with a PageSize.
 	More map[string]bool
@@ -109,6 +114,7 @@ func (p *Page) Mount(st State, ctx *livetemplate.Context) (State, error) {
 	p.s.setLanguage(&st, ctx.ConnectRequest())
 	st.Live = map[string][]Row{}
 	st.Params = p.pathParams(ctx.ConnectRequest())
+	st.QueryParams = queryParams(ctx.ConnectRequest())
 	for _, src := range p.sources() {
 		src = bind(src, st.Params)
 		if err := p.show(ctx, &st, src, auth, p.s.window(src, st)); err != nil {

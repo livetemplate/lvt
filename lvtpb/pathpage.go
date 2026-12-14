@@ -179,6 +179,18 @@ func (p *Page) pathParams(r *http.Request) map[string]string {
 	return values
 }
 
+// queryParams returns the first value of each query parameter of r's URL.
+func queryParams(r *http.Request) map[string]string {
+	if r == nil || r.URL.RawQuery == "" {
+		return nil
+	}
+	values := map[string]string{}
+	for name, vs := range r.URL.Query() {
+		values[name] = vs[0]
+	}
+	return values
+}
+
 // bind gives src the path parameter values as filter placeholders.
 func bind(src source, values map[string]string) source {
 	if len(values) == 0 {

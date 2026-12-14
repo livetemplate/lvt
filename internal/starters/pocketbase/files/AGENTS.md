@@ -446,7 +446,7 @@ lvtpb.Register(app, lvtpb.Config{
 {{end}}
 ```
 
-The page also reads each part of its path as `.Params.<name>`. `index.tmpl` in a folder serves the folder itself: `pages/{shop}/index.tmpl` serves `/bakery`. A folder named `{name}` at the top takes every one-word path, so the generic pages at `/<collection>` are then off; a file named after a collection still gives it a page.
+The page also reads each part of its path as `.Params.<name>`, and each query parameter of its address as `.QueryParams.<name>`: at `/tasks?q=milk`, `.QueryParams.q` is `milk`. `index.tmpl` in a folder serves the folder itself: `pages/{shop}/index.tmpl` serves `/bakery`. A folder named `{name}` at the top takes every one-word path, so the generic pages at `/<collection>` are then off; a file named after a collection still gives it a page.
 
 ## Check your work
 
