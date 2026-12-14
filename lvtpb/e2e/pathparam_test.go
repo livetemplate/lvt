@@ -134,7 +134,7 @@ func TestPathParam_NotFound(t *testing.T) {
 }
 
 // TestPathParam_QueryParams: a page shows a query parameter of its address
-// as .QueryParams.<name>, its first value only, escaped. It keeps it after
+// as .QueryParams.<name>, its first value only (even when empty), escaped. It keeps it after
 // the WebSocket connects, because the client opens the socket on the page's
 // own address with the query, and Mount reads it again there.
 func TestPathParam_QueryParams(t *testing.T) {
@@ -146,6 +146,7 @@ func TestPathParam_QueryParams(t *testing.T) {
 	}
 	for _, c := range []struct{ query, want string }{
 		{"?from=list&from=other", "list"},
+		{"?from=&from=other", ""},
 		{"?from=" + url.QueryEscape("<b>x</b>"), "<b>x</b>"},
 		{"", ""},
 	} {
