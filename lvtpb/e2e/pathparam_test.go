@@ -132,3 +132,38 @@ func TestPathParam_NotFound(t *testing.T) {
 		}
 	}
 }
+
+// TestPathParam_QueryParams: a page shows a query parameter of its address
+// as .QueryParams.<name>, its first value only, escaped. It keeps it after
+// the WebSocket connects, because the client opens the socket on the page's
+// own address with the query, and Mount reads it again there.
+func TestPathParam_QueryParams(t *testing.T) {
+	s := startPathServer(t)
+	s.addCodedTask(t, "alpha task", "alpha")
+	b := newBrowser(t, startChrome(t))
+	if err := signIn(b.ctx, s, alice, alicePw); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ query, want string }{
+		{"?from=list&from=other", "list"},
+		{"?from=" + url.QueryEscape("<b>x</b>"), "<b>x</b>"},
+		{"", ""},
+	} {
+		var bold int
+		if err := chromedp.Run(b.ctx,
+			chromedp.Navigate(chromeURL(s, "/alpha/about"+c.query)),
+			e2etest.WaitForText(`#about-code`, "About alpha", 10*time.Second),
+			waitReady(),
+			chromedp.Evaluate(`document.querySelectorAll('#from b').length`, &bold),
+		); err != nil {
+			t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+		}
+		var got string
+		if err := chromedp.Run(b.ctx, chromedp.Text(`#from`, &got, chromedp.ByQuery)); err != nil {
+			t.Fatal(err)
+		}
+		if got != c.want || bold != 0 {
+			t.Errorf("/alpha/about%s: #from = %q (%d <b>), want %q as text\n%s", c.query, got, bold, c.want, bodyHTML(t, b.ctx))
+		}
+	}
+}
