@@ -129,7 +129,7 @@ func pageQueries(text []byte, all Queries, own string) map[string]*QueryDef {
 // it cannot read hidden fields.
 //
 // The rule and the filter share one resolver, so when both walk the same
-// relation, such as a rule on betrieb.owner and a filter on betrieb.slug,
+// relation, such as a rule on team.owner and a filter on team.slug,
 // the query joins it once. Two resolvers would each join it under the same
 // alias, and SQLite refuses the column as ambiguous.
 func (s *server) narrow(q *dbx.SelectQuery, src source, info *core.RequestInfo, rule *string) (allowed bool, err error) {

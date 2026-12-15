@@ -371,7 +371,7 @@ func TestStarter_AgentsFile(t *testing.T) {
 // TestStarter_AgentsFileGuests follows the starter's AGENTS.md to let
 // visitors in without an account: its guests migration, its tickets
 // controller, its main.go config and its page. Two visitors take numbers
-// and each sees only their own (OhneTermin plan, Phase 1).
+// and each sees only their own.
 func TestStarter_AgentsFileGuests(t *testing.T) {
 	app := newStarter(t)
 	addMigration(t, app, "_guests.go")
@@ -427,7 +427,7 @@ func TestStarter_AgentsFileGuests(t *testing.T) {
 // TestStarter_AgentsFileRecordPage follows the starter's AGENTS.md to give
 // each task its own page at /tasks/{id}: its tasks migration, its Required
 // query and its page file. The owner sees the task there; another user and
-// a made-up id get a 404 (OhneTermin plan, Phase 1).
+// a made-up id get a 404.
 func TestStarter_AgentsFileRecordPage(t *testing.T) {
 	app := newStarter(t)
 	addMigration(t, app, "_tasks.go")
