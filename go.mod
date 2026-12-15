@@ -11,6 +11,8 @@ go 1.26.0
 // update_06: an item whose {{if}} flipped is a ["u"], not a whole-range resend).
 // v0.28.0 makes Bind convert a form value to the field's type, which
 // e2e/testing_helpers_browser_test.go asserts with a price typed as "9.50".
+// v0.34.0 sends a <title> built from data when it changes, which
+// e2e/live_title_test.go checks in Chrome.
 // internal/kits/go_mod_version_test.go keeps the kits' go.mod templates and
 // e2e/template-go.mod on this version.
 require github.com/livetemplate/livetemplate v0.34.0
