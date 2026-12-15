@@ -103,6 +103,7 @@ func TestCoreTabSync(t *testing.T) {
 	}
 
 	first := open("the first tab", chromeCtx.Context)
+	// A second tab of the same browser shares the session cookie.
 	secondCtx, cancelSecond := chromedp.NewContext(chromeCtx.Context)
 	defer cancelSecond()
 	second := open("the second tab", secondCtx)
