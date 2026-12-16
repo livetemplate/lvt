@@ -2,6 +2,7 @@ package e2e_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -105,35 +106,39 @@ func TestGuest_SignInOnPageLoad(t *testing.T) {
 	s := startServer(t, "PB_GUESTS=true")
 	alloc := startChrome(t)
 	for _, js := range []bool{true, false} {
-		b := newBrowser(t, alloc)
-		if !js {
-			if err := chromedp.Run(b.ctx, emulation.SetScriptExecutionDisabled(true)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		var url string
-		if err := chromedp.Run(b.ctx,
-			chromedp.Navigate(chromeURL(s, "/tickets?welcome=1")),
-			chromedp.WaitVisible(`#tickets`, chromedp.ByQuery),
-			chromedp.Location(&url),
-		); err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(url, "welcome") {
-			t.Errorf("js=%v: Mount did not redirect: at %s", js, url)
-		}
-		waitWho(t, b, "guests")
-		waitTickets(t, b, 1)
-
-		if err := chromedp.Run(b.ctx, chromedp.Navigate(chromeURL(s, "/tickets?welcome=1")), chromedp.WaitVisible(`#tickets`, chromedp.ByQuery)); err != nil {
-			t.Fatal(err)
-		}
-		waitWho(t, b, "guests")
-		waitTickets(t, b, 1)
+		t.Run(fmt.Sprintf("js=%v", js), func(t *testing.T) { signInOnPageLoad(t, s, newBrowser(t, alloc), js) })
 	}
 	if got := guestCount(t, s); got != 2 {
 		t.Errorf("%d guests, want 2: one per browser", got)
 	}
+}
+
+func signInOnPageLoad(t *testing.T, s *server, b *browser, js bool) {
+	t.Helper()
+	if !js {
+		if err := chromedp.Run(b.ctx, emulation.SetScriptExecutionDisabled(true)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var url string
+	if err := chromedp.Run(b.ctx,
+		chromedp.Navigate(chromeURL(s, "/tickets?welcome=1")),
+		chromedp.WaitVisible(`#tickets`, chromedp.ByQuery),
+		chromedp.Location(&url),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(url, "welcome") {
+		t.Errorf("js=%v: Mount did not redirect: at %s", js, url)
+	}
+	waitWho(t, b, "guests")
+	waitTickets(t, b, 1)
+
+	if err := chromedp.Run(b.ctx, chromedp.Navigate(chromeURL(s, "/tickets?welcome=1")), chromedp.WaitVisible(`#tickets`, chromedp.ByQuery)); err != nil {
+		t.Fatal(err)
+	}
+	waitWho(t, b, "guests")
+	waitTickets(t, b, 1)
 }
 
 // TestGuest_TakeNumberWithoutJS: the form posts and the cookie is set with
