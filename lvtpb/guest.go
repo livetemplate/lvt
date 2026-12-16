@@ -8,9 +8,10 @@ import (
 	"github.com/livetemplate/livetemplate"
 )
 
-// ErrGuestNeedsHTTP is SignInGuest called from an action that came over the
-// WebSocket. A WebSocket cannot set a cookie, so the form that signs a guest
-// in posts over HTTP: give it lvt-form:no-intercept.
+// ErrGuestNeedsHTTP is SignInGuest called where no HTTP response can carry
+// the cookie: an action that came over the WebSocket, or Mount on anything
+// but a page load. So sign a guest in from Mount on a page load, or from a
+// form that posts over HTTP: give it lvt-form:no-intercept.
 var ErrGuestNeedsHTTP = errors.New("lvtpb: SignInGuest sets the sign-in cookie, so its form must post over HTTP: add lvt-form:no-intercept to the form")
 
 // SignInGuest signs the visitor in as a guest: a record in
@@ -25,6 +26,11 @@ var ErrGuestNeedsHTTP = errors.New("lvtpb: SignInGuest sets the sign-in cookie, 
 //	if err != nil { return st, err }
 //	_, err = recs.Create("tickets", map[string]any{"guest": recs.Me()["id"]})
 //
+// Called from Mount on a page load (ctx.IsInitialMount()), it signs the
+// visitor in with no tap. The page still renders for who sent the request,
+// so redirect to the page with ctx.Redirect; the next load carries the
+// cookie and shows the guest's rows.
+//
 // Collection rules tell guests from users with @request.auth.collectionName.
 // Nothing deletes guests: the app does, for example in a cron job. Each post
 // without a sign-in cookie makes a new guest, so two posts sent at once
@@ -37,7 +43,7 @@ func (p *Page) SignInGuest(ctx *livetemplate.Context) (Records, error) {
 	if recs := p.As(ctx); recs.auth != nil {
 		return recs, nil
 	}
-	if ctx.Request() == nil {
+	if !ctx.IsHTTP() {
 		return Records{}, ErrGuestNeedsHTTP
 	}
 	col, err := s.app.FindCachedCollectionByNameOrId(s.cfg.GuestCollection)

@@ -266,6 +266,17 @@ func (c *ticketsController) TakeNumber(s lvtpb.State, ctx *livetemplate.Context)
 }
 ```
 
+To sign the visitor in from a link with no tap, for example a QR code, call it from `Mount` on a page load. The redirect makes the next load carry the cookie. Check that the visitor is not signed in yet, or each load redirects again:
+
+```go
+func (c *ticketsController) Mount(s lvtpb.State, ctx *livetemplate.Context) (lvtpb.State, error) {
+	if ctx.IsInitialMount() && c.As(ctx).Me() == nil {
+		return c.TakeNumber(s, ctx)
+	}
+	return c.Page.Mount(s, ctx)
+}
+```
+
 Name the guest collection and the controller in `main.go`, and delete guests older than a day every night. A ticket goes with its guest, because its relation has `CascadeDelete`:
 
 ```go
