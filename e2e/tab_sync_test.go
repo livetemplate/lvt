@@ -4,8 +4,10 @@ package e2e_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"testing"
 	"time"
@@ -32,6 +34,7 @@ func (c *TabSyncController) Increment(s TabSyncState, _ *livetemplate.Context) (
 // TestCoreTabSync opens one page in two tabs of one browser, clicks in the
 // first, and expects the second to show the new number.
 func TestCoreTabSync(t *testing.T) {
+	// slog.SetDefault is process-global, so this test must not run in parallel.
 	serverLog := e2etest.NewSafeBuffer()
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(serverLog, &slog.HandlerOptions{Level: slog.LevelWarn})))
@@ -54,12 +57,17 @@ func TestCoreTabSync(t *testing.T) {
 	mux.Handle("/", tmpl.Handle(&TabSyncController{}, livetemplate.AsState(&TabSyncState{})))
 	mux.HandleFunc("/client.js", e2etest.ServeClientLibrary)
 
-	port, err := e2etest.GetFreePort()
+	listener, err := net.Listen("tcp", "0.0.0.0:0")
 	if err != nil {
-		t.Fatalf("get a free port: %v", err)
+		t.Fatalf("listen: %v", err)
 	}
-	server := &http.Server{Addr: fmt.Sprintf(":%d", port), Handler: mux}
-	go func() { _ = server.ListenAndServe() }()
+	port := listener.Addr().(*net.TCPAddr).Port
+	server := &http.Server{Handler: mux}
+	go func() {
+		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			t.Errorf("serve: %v", err)
+		}
+	}()
 	e2etest.WaitForServer(t, fmt.Sprintf("http://localhost:%d", port), 10*time.Second)
 	defer func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
