@@ -356,6 +356,16 @@ func seedGuests(app core.App) error {
 // creates their ticket as that guest, in one post.
 type ticketsController struct{ lvtpb.Page }
 
+// Mount takes a number on a page load of /tickets?welcome=1 by a visitor
+// who is not signed in, as a link on a printed slip would, and redirects to
+// /tickets, which the cookie then shows signed in.
+func (c *ticketsController) Mount(s lvtpb.State, ctx *livetemplate.Context) (lvtpb.State, error) {
+	if ctx.IsInitialMount() && ctx.ConnectRequest().URL.Query().Get("welcome") != "" && c.As(ctx).Me() == nil {
+		return c.TakeNumber(s, ctx)
+	}
+	return c.Page.Mount(s, ctx)
+}
+
 func (c *ticketsController) TakeNumber(s lvtpb.State, ctx *livetemplate.Context) (lvtpb.State, error) {
 	recs, err := c.SignInGuest(ctx)
 	if err != nil {

@@ -15,7 +15,7 @@ go 1.26.0
 // e2e/live_title_test.go checks in Chrome.
 // internal/kits/go_mod_version_test.go keeps the kits' go.mod templates and
 // e2e/template-go.mod on this version.
-require github.com/livetemplate/livetemplate v0.34.0
+require github.com/livetemplate/livetemplate v0.36.0
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.41.1
