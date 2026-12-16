@@ -17,7 +17,7 @@ go 1.26.0
 // e2e/tab_sync_test.go checks in Chrome.
 // internal/kits/go_mod_version_test.go keeps the kits' go.mod templates and
 // e2e/template-go.mod on this version.
-require github.com/livetemplate/livetemplate v0.35.0
+require github.com/livetemplate/livetemplate v0.36.0
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.41.1
@@ -34,7 +34,7 @@ require (
 	github.com/gorilla/websocket v1.5.3
 	// Published, never a replace line (it breaks go install). release.sh
 	// moves it to the previous release's tag.
-	github.com/livetemplate/lvt/components v0.8.2
+	github.com/livetemplate/lvt/components v0.8.3
 	github.com/mattn/go-sqlite3 v1.14.32
 	github.com/pressly/goose/v3 v3.26.0
 	github.com/stretchr/testify v1.11.0

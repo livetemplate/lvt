@@ -266,6 +266,19 @@ func (c *ticketsController) TakeNumber(s lvtpb.State, ctx *livetemplate.Context)
 }
 ```
 
+To take a number from a link with no tap, for example a QR code, call `TakeNumber` from `Mount` on a page load. It signs the visitor in and takes their ticket, and its redirect makes the next load carry the cookie. Check that the visitor is not signed in yet, or each load redirects again. Gate it on the link, here `?welcome=1`, so that a plain visit to `/tickets` takes no number:
+
+```go
+func (c *ticketsController) Mount(s lvtpb.State, ctx *livetemplate.Context) (lvtpb.State, error) {
+	if ctx.IsInitialMount() && ctx.ConnectRequest().URL.Query().Get("welcome") != "" && c.As(ctx).Me() == nil {
+		return c.TakeNumber(s, ctx)
+	}
+	return c.Page.Mount(s, ctx)
+}
+```
+
+Crawlers, link previews and prefetches load links too, and keep no cookie, so each of their loads makes a guest and a ticket. Keep that work small, and delete old guests every night, as below.
+
 Name the guest collection and the controller in `main.go`, and delete guests older than a day every night. A ticket goes with its guest, because its relation has `CascadeDelete`:
 
 ```go

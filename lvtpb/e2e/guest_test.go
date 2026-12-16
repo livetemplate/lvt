@@ -2,6 +2,7 @@ package e2e_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -95,6 +96,49 @@ func TestGuest_TakeNumber(t *testing.T) {
 	if strings.Contains(html, `data-testid="auth-email"`) || !strings.Contains(html, `href="/signin"`) {
 		t.Error("the layout shows a guest as a signed-in user")
 	}
+}
+
+// TestGuest_SignInOnPageLoad: opening a link signs the visitor in from
+// Mount, with no tap, and the redirect shows their ticket. Opening it again
+// keeps the same guest and ticket. With JavaScript off it works the same,
+// because the sign-in is part of the page load.
+func TestGuest_SignInOnPageLoad(t *testing.T) {
+	s := startServer(t, "PB_GUESTS=true")
+	alloc := startChrome(t)
+	for _, js := range []bool{true, false} {
+		t.Run(fmt.Sprintf("js=%v", js), func(t *testing.T) { signInOnPageLoad(t, s, newBrowser(t, alloc), js) })
+	}
+	if got := guestCount(t, s); got != 2 {
+		t.Errorf("%d guests, want 2: one per browser", got)
+	}
+}
+
+func signInOnPageLoad(t *testing.T, s *server, b *browser, js bool) {
+	t.Helper()
+	if !js {
+		if err := chromedp.Run(b.ctx, emulation.SetScriptExecutionDisabled(true)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var url string
+	if err := chromedp.Run(b.ctx,
+		chromedp.Navigate(chromeURL(s, "/tickets?welcome=1")),
+		chromedp.WaitVisible(`#tickets`, chromedp.ByQuery),
+		chromedp.Location(&url),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(url, "welcome") {
+		t.Errorf("js=%v: Mount did not redirect: at %s", js, url)
+	}
+	waitWho(t, b, "guests")
+	waitTickets(t, b, 1)
+
+	if err := chromedp.Run(b.ctx, chromedp.Navigate(chromeURL(s, "/tickets?welcome=1")), chromedp.WaitVisible(`#tickets`, chromedp.ByQuery)); err != nil {
+		t.Fatal(err)
+	}
+	waitWho(t, b, "guests")
+	waitTickets(t, b, 1)
 }
 
 // TestGuest_TakeNumberWithoutJS: the form posts and the cookie is set with
