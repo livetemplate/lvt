@@ -5,6 +5,15 @@ All notable changes to the LVT CLI will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.9.1] - 2026-12-17
+
+### Changes
+
+- fix: core v0.36.1, a variable assigned in a range keeps its value (#399) (995cd94)
+- test(e2e): one user's tabs stay in step with no app code (2199366)
+
+
+
 ## [v0.9.0] - 2026-12-16
 
 ### Changes
