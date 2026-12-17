@@ -161,22 +161,10 @@ type browser struct {
 	events []string
 }
 
-// startChrome starts a Chrome container. A free port can be taken again
-// before docker binds it, so a failed start retries on a new port.
+// startChrome starts a Chrome container on a port that Docker picks.
 func startChrome(t *testing.T) context.Context {
 	t.Helper()
-	var debugPort int
-	var err error
-	for attempt := 0; attempt < 3; attempt++ {
-		if debugPort, err = e2etest.GetFreePort(); err != nil {
-			t.Fatal(err)
-		}
-		if err = e2etest.StartDockerChrome(t, debugPort); err == nil {
-			break
-		}
-		e2etest.StopDockerChrome(t, debugPort)
-		t.Logf("chrome start on port %d failed, retrying: %v", debugPort, err)
-	}
+	debugPort, err := e2etest.StartDockerChromeOnFreePort(t)
 	if err != nil {
 		t.Fatal(err)
 	}

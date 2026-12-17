@@ -64,17 +64,9 @@ func (p *ChromePool) startChrome(index int) *ChromeContainer {
 		p.t.Helper()
 	}
 
-	// Allocate unique port for this container
-	port, err := e2etest.GetFreePort()
+	// Docker picks the port, so no other process can take it first.
+	port, err := e2etest.StartDockerChromeOnFreePort(p.t)
 	if err != nil {
-		if p.t != nil {
-			p.t.Fatalf("Failed to allocate port for Chrome pool container %d: %v", index, err)
-		}
-		panic(fmt.Sprintf("Failed to allocate port for Chrome pool container %d: %v", index, err))
-	}
-
-	// Start Chrome container
-	if err := e2etest.StartDockerChrome(p.t, port); err != nil {
 		if p.t != nil {
 			p.t.Fatalf("Failed to start Chrome pool container %d: %v", index, err)
 		}
