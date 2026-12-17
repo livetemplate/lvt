@@ -348,12 +348,19 @@ func StartDockerChrome(t *testing.T, debugPort int) error {
 // container on a host port that Docker picks, and returns that port. Docker
 // picks and binds the port in one step, so no other process can take it in
 // between. Stop the container with StopDockerChrome(t, port).
+//
+// It can skip or fail the test (no Docker, or a failed image pull), so call it
+// from the test goroutine. To start several containers from other goroutines,
+// start one from the test goroutine first: the image is then present and the
+// later calls only log.
 func StartDockerChromeOnFreePort(t *testing.T) (int, error) {
 	t.Helper()
 	ensureChromeImage(t)
 
 	// The container name carries the port, and the port is not known until
 	// the container runs. Start under a temporary name, then rename.
+	// The temporary name keeps the prefix, so CleanupChromeContainers
+	// removes the container if this process dies before the rename.
 	pendingName := fmt.Sprintf("%spending-%d-%d", chromeContainerPrefix, os.Getpid(), time.Now().UnixNano())
 
 	t.Log("Starting Chrome headless Docker container...")
@@ -509,9 +516,11 @@ func waitForChrome(t *testing.T, containerName string, debugPort int) error {
 
 	t.Log("Waiting for Chrome to be ready...")
 	chromeURL := fmt.Sprintf("http://localhost:%d/json/version", debugPort)
+	// A request that hangs must not use up the 60 seconds.
+	client := &http.Client{Timeout: 2 * time.Second}
 	var lastErr error
 	for i := 0; i < 120; i++ { // 120 iterations × 500ms = 60 seconds
-		resp, err := http.Get(chromeURL)
+		resp, err := client.Get(chromeURL)
 		if err == nil {
 			resp.Body.Close()
 			t.Logf("✅ Chrome ready after %d attempts (%.1fs)", i+1, float64(i+1)*0.5)

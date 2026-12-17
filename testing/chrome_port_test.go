@@ -50,25 +50,35 @@ func TestStartDockerChromeOnFreePortConcurrent(t *testing.T) {
 	}
 	ensureChromeImage(t)
 
+	// ensureChromeImage ran above on the test goroutine, so the starts
+	// below only log. A skip or a fatal error from another goroutine is
+	// not allowed.
 	const n = 6
+	var mu sync.Mutex
 	ports := make([]int, n)
 	errs := make([]error, n)
-	var wg sync.WaitGroup
-	for i := 0; i < n; i++ {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			ports[i], errs[i] = StartDockerChromeOnFreePort(t)
-		}(i)
-	}
-	wg.Wait()
 	t.Cleanup(func() {
+		mu.Lock()
+		defer mu.Unlock()
 		for _, port := range ports {
 			if port != 0 {
 				StopDockerChrome(t, port)
 			}
 		}
 	})
+
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			port, err := StartDockerChromeOnFreePort(t)
+			mu.Lock()
+			defer mu.Unlock()
+			ports[i], errs[i] = port, err
+		}(i)
+	}
+	wg.Wait()
 
 	seen := map[int]bool{}
 	for i := 0; i < n; i++ {
