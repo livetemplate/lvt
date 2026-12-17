@@ -37,7 +37,8 @@
 // list stays live: a new row that sorts into it pushes the last one out,
 // and when a row leaves, the next one moves in. The number of rows shown is
 // kept with the session (lvt:"persist"), so the form also works as a plain
-// post with JavaScript off, and a reload keeps the rows shown.
+// post with JavaScript off, and a reload keeps the rows shown. The same
+// visitor's other tabs on the page show as many rows.
 //
 // A file field takes uploads from an <input type="file" name="<field>"> in
 // a form with enctype="multipart/form-data". The field's MaxSize, MimeTypes
