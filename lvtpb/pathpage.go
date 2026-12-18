@@ -226,7 +226,8 @@ func (s *server) missingRequired(p *Page, r *http.Request) (bool, error) {
 // requiredMissing reports whether a Required query of the page finds no
 // row for auth with the path values. A Required query whose collection does
 // not exist has no source and counts as finding none: the check fails
-// closed.
+// closed. This relies on sources() skipping a query only when its
+// collection does not exist.
 func (s *server) requiredMissing(p *Page, auth *core.Record, values map[string]string) (bool, error) {
 	want, found := 0, 0
 	for _, q := range p.queries {
@@ -260,7 +261,7 @@ func (s *server) actionGuard(p *Page) func(*livetemplate.Context) error {
 			return nil
 		}
 		missing, err := s.requiredMissing(p, s.authRecord(ctx.UserID()), p.pathParams(ctx.ConnectRequest()))
-		if err != nil {
+		if err != nil { // fail closed: an error refuses the action, and the log says why
 			s.app.Logger().Warn("lvtpb: check the page's required queries", "error", err)
 			return livetemplate.ErrNotFound
 		}

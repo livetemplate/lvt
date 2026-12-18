@@ -255,8 +255,21 @@ func TestRequired_GuardsActions(t *testing.T) {
 	if err := chromedp.Run(b.ctx, e2etest.WaitForCount(`#coded li`, 0, 10*time.Second)); err != nil {
 		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
 	}
+	// The refusal arrives as a frame with the general error; only then is
+	// "the action did not run" a fact and not a race.
+	before := len(b.framesReceived("tab1"))
 	touch("2")
-	time.Sleep(time.Second)
+	refused := false
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end) && !refused; time.Sleep(100 * time.Millisecond) {
+		for _, f := range b.framesReceived("tab1")[before:] {
+			if strings.Contains(f, `"_general"`) {
+				refused = true
+			}
+		}
+	}
+	if !refused {
+		t.Fatalf("no refusal frame after an action on a page whose row is gone\n%s", bodyHTML(t, b.ctx))
+	}
 	if n := s.touched(t, token); n != 1 {
 		t.Errorf("an action on a page whose row is gone ran: %d touched, want 1", n)
 	}
