@@ -13,7 +13,8 @@ go 1.26.0
 // e2e/testing_helpers_browser_test.go asserts with a price typed as "9.50".
 // v0.34.0 sends a <title> built from data when it changes, which
 // e2e/live_title_test.go checks in Chrome.
-// v0.35.0 makes a persist field follow the session's other tabs, which
+// v0.37.0 makes a field tagged lvt:"persist,sync" follow the session's other
+// tabs, and keeps a plain persist field in its tab, which
 // e2e/tab_sync_test.go checks in Chrome.
 // internal/kits/go_mod_version_test.go keeps the kits' go.mod templates and
 // e2e/template-go.mod on this version.

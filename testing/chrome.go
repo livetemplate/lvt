@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -302,17 +303,43 @@ func CleanupAllTestContainers() {
 	CleanupTestContainers()
 }
 
-// GetFreePort asks the kernel for a free open port that is ready to use
-func GetFreePort() (port int, err error) {
-	var a *net.TCPAddr
-	if a, err = net.ResolveTCPAddr("tcp", "localhost:0"); err == nil {
-		var l *net.TCPListener
-		if l, err = net.ListenTCP("tcp", a); err == nil {
-			defer l.Close()
-			return l.Addr().(*net.TCPAddr).Port, nil
+// portClaimAge is how long a port stays claimed: longer than a caller takes
+// to build its server and bind the port.
+const portClaimAge = 10 * time.Minute
+
+// GetFreePort asks the kernel for a port that is free on every address, not
+// only on localhost, because a test server can listen on all of them. The
+// port is not bound when it returns, so the kernel can hand it out again.
+// Test packages run at the same time, so each port is also claimed with a
+// file, and no other call gets it while the caller builds its server.
+func GetFreePort() (int, error) {
+	dir := filepath.Join(os.TempDir(), "lvt-test-ports")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return 0, err
+	}
+	for range 100 {
+		l, err := net.Listen("tcp", ":0")
+		if err != nil {
+			return 0, err
+		}
+		port := l.Addr().(*net.TCPAddr).Port
+		l.Close()
+		if claimPort(filepath.Join(dir, strconv.Itoa(port))) {
+			return port, nil
 		}
 	}
-	return
+	return 0, fmt.Errorf("no free port that another test has not claimed in %s", dir)
+}
+
+func claimPort(path string) bool {
+	if info, err := os.Stat(path); err == nil && time.Since(info.ModTime()) > portClaimAge {
+		_ = os.Remove(path)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return false
+	}
+	return f.Close() == nil
 }
 
 // GetChromeTestURL returns the URL for Chrome (in Docker) to access the test server
@@ -379,6 +406,9 @@ func StartDockerChrome(t *testing.T, debugPort int) error {
 	// Chrome's tab backgrounding heuristics — in headless mode the renderer
 	// is never visible, so default Chrome treats every tab as backgrounded
 	// and applies aggressive WS/timer throttling.
+	//
+	// --disable-gpu: the container has no GPU, and Chrome's software one can
+	// freeze a page for about 4.5s, longer than many waits.
 	cmd := exec.Command("docker", "run", "-d",
 		"--rm",
 		"--memory", "512m",
@@ -387,6 +417,7 @@ func StartDockerChrome(t *testing.T, debugPort int) error {
 		"--name", containerName,
 		"--add-host", "host.docker.internal:host-gateway",
 		dockerImage,
+		"--disable-gpu",
 		"--disable-background-timer-throttling",
 		"--disable-renderer-backgrounding",
 		"--disable-backgrounding-occluded-windows",

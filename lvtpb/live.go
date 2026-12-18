@@ -53,8 +53,9 @@ type State struct {
 	More map[string]bool
 	// Shown is how many rows each list with a PageSize shows now. It is
 	// kept across page loads, so "Show more" also works as a plain form
-	// post with JavaScript off, and a reload keeps the rows shown.
-	Shown map[string]int `lvt:"persist"`
+	// post with JavaScript off, and a reload keeps the rows shown. The
+	// visitor's other tabs on the page follow it.
+	Shown map[string]int `lvt:"persist,sync"`
 	// CodeSignIn is true on the account pages when the auth collection lets
 	// users sign in with a code sent by email.
 	CodeSignIn bool

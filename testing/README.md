@@ -70,6 +70,24 @@ Because `go run` starts the compiled server as a child process, killing
 itself, named `lvt-test-server`, so `pgrep -f lvt-test-server` after a test
 run should find nothing.
 
+### Two tabs of one visitor
+
+The tabs of one browser share their cookies, so they are one session.
+`AppInTwoTabs` builds and starts your server and opens the page in two
+connected tabs. When the test fails, each tab prints its console, its
+WebSocket messages and its HTML.
+
+```go
+first, second := lvttest.AppInTwoTabs(t, "./cmd")
+
+first.Click(t, `button[name="increment"]`)
+second.WaitText(t, "h1", "Counter: 1")
+```
+
+To test against a server that already runs, use `TwoTabs(t, url)`. For one tab
+at a time, use `NewBrowser(t)` and `OpenTab(t, browser, url)`. These functions
+start Chrome from your `PATH`, not from Docker.
+
 ### Loggers
 ```go
 // Browser console logs

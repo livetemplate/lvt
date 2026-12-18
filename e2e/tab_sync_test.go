@@ -14,14 +14,15 @@ import (
 
 	"github.com/chromedp/chromedp"
 	"github.com/livetemplate/livetemplate"
-	"github.com/livetemplate/lvt/e2e"
 	e2etest "github.com/livetemplate/lvt/testing"
 )
 
-// TabSyncState has one field that survives a reload. The app has no
-// Subscribe, no Publish and no action for its other tabs.
+// TabSyncState has a field that follows the session's other tabs, and one that
+// only survives a reload. The app has no Subscribe, no Publish and no action
+// for its other tabs.
 type TabSyncState struct {
-	Counter int `lvt:"persist"`
+	Counter int    `lvt:"persist,sync"`
+	Search  string `lvt:"persist"`
 }
 
 type TabSyncController struct{}
@@ -31,8 +32,14 @@ func (c *TabSyncController) Increment(s TabSyncState, _ *livetemplate.Context) (
 	return s, nil
 }
 
+func (c *TabSyncController) Find(s TabSyncState, ctx *livetemplate.Context) (TabSyncState, error) {
+	s.Search = ctx.GetString("q")
+	return s, nil
+}
+
 // TestCoreTabSync opens one page in two tabs of one browser, clicks in the
-// first, and expects the second to show the new number.
+// first, and expects the second to show the new number and to keep its own
+// search.
 func TestCoreTabSync(t *testing.T) {
 	// slog.SetDefault is process-global, so this test must not run in parallel.
 	serverLog := e2etest.NewSafeBuffer()
@@ -47,6 +54,8 @@ func TestCoreTabSync(t *testing.T) {
 <body>
 	<h1 id="counter">Counter: {{.Counter}}</h1>
 	<form method="POST"><button name="increment" id="inc">+1</button></form>
+	<p id="search">Search: {{.Search}}</p>
+	<form method="POST"><input name="q" id="q"><button name="find" id="find">Find</button></form>
 	<script src="/client.js"></script>
 </body>
 </html>`); err != nil {
@@ -79,85 +88,50 @@ func TestCoreTabSync(t *testing.T) {
 	defer cleanup()
 	pageURL := e2etest.GetChromeTestURL(port)
 
-	type tab struct {
-		name    string
-		ctx     context.Context
-		console *e2etest.ConsoleLogger
-		frames  *e2etest.WSMessageLogger
-	}
-	open := func(name string, ctx context.Context) *tab {
+	first := e2etest.OpenTab(t, chromeCtx.Context, pageURL)
+	first.WaitConnected(t)
+	second := e2etest.OpenTab(t, chromeCtx.Context, pageURL)
+	second.WaitConnected(t)
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("server log:\n%s", serverLog.String())
+		}
+	})
+	find := func(tab *e2etest.Tab, text string) {
 		t.Helper()
-		tb := &tab{name: name, ctx: ctx, console: e2etest.NewConsoleLogger(), frames: e2etest.RecordWSFrames(ctx)}
-		tb.console.Start(ctx)
-		if err := chromedp.Run(ctx,
-			chromedp.Navigate(pageURL),
-			chromedp.WaitVisible(`#inc`, chromedp.ByID),
-			e2etest.WaitFor(`(() => {
-				const w = document.querySelector('[data-lvt-id]');
-				return w && !w.hasAttribute('data-lvt-loading');
-			})()`, 10*time.Second),
-		); err != nil {
-			t.Fatalf("open %s: %v", name, err)
-		}
-		return tb
-	}
-	// shows polls from the test. A tab in the background does not run the
-	// animation frames that a wait inside the page needs.
-	shows := func(tb *tab, want string) {
-		t.Helper()
-		e2e.PollUntil(t, tb.ctx,
-			fmt.Sprintf(`document.querySelector('#counter').textContent.trim() === %q`, want),
-			10*time.Second, tb.name+" to show "+want, nil)
+		tab.Run(t, "search", chromedp.SetValue(`#q`, text, chromedp.ByID))
+		tab.Click(t, "#find")
+		tab.WaitText(t, "#search", "Search: "+text)
 	}
 
-	first := open("the first tab", chromeCtx.Context)
-	// A second tab of the same browser shares the session cookie.
-	secondCtx, cancelSecond := chromedp.NewContext(chromeCtx.Context)
-	defer cancelSecond()
-	second := open("the second tab", secondCtx)
+	first.WaitText(t, "#counter", "Counter: 0")
+	second.WaitText(t, "#counter", "Counter: 0")
 
-	defer func() {
-		if !t.Failed() {
-			return
-		}
-		for _, tb := range []*tab{first, second} {
-			var html string
-			_ = chromedp.Run(tb.ctx, chromedp.OuterHTML(`html`, &html, chromedp.ByQuery))
-			for _, entry := range tb.console.GetLogs() {
-				t.Logf("%s console [%s] %s", tb.name, entry.Type, entry.Message)
-			}
-			for _, frame := range tb.frames.GetMessages() {
-				t.Logf("%s WebSocket %s: %s", tb.name, frame.Direction, frame.Data)
-			}
-			t.Logf("%s HTML:\n%s", tb.name, html)
-		}
-		t.Logf("server log:\n%s", serverLog.String())
-	}()
-
-	shows(first, "Counter: 0")
-	shows(second, "Counter: 0")
+	// Each tab has its own search, and the clicks below must not change that.
+	find(first, "milk")
+	find(second, "bread")
 
 	for i := 1; i <= 2; i++ {
-		if err := chromedp.Run(first.ctx, chromedp.Click(`#inc`, chromedp.ByID)); err != nil {
-			t.Fatalf("click %d: %v", i, err)
-		}
-		shows(first, fmt.Sprintf("Counter: %d", i))
-		shows(second, fmt.Sprintf("Counter: %d", i))
+		first.Click(t, "#inc")
+		first.WaitText(t, "#counter", fmt.Sprintf("Counter: %d", i))
+		second.WaitText(t, "#counter", fmt.Sprintf("Counter: %d", i))
 	}
 
 	// The second tab is a peer too: a click there reaches the first.
-	if err := chromedp.Run(second.ctx, chromedp.Click(`#inc`, chromedp.ByID)); err != nil {
-		t.Fatalf("click in the second tab: %v", err)
-	}
-	shows(second, "Counter: 3")
-	shows(first, "Counter: 3")
+	second.Click(t, "#inc")
+	second.WaitText(t, "#counter", "Counter: 3")
+	first.WaitText(t, "#counter", "Counter: 3")
+	first.WaitText(t, "#search", "Search: milk")
+	second.WaitText(t, "#search", "Search: bread")
+
+	// A reload keeps the search: the one the last active tab saved.
+	second.Run(t, "reload", chromedp.Reload(), chromedp.WaitVisible(`#inc`, chromedp.ByID))
+	second.WaitText(t, "#search", "Search: bread")
+	second.WaitText(t, "#counter", "Counter: 3")
 
 	if out := serverLog.String(); out != "" {
 		t.Errorf("the server logged at WARN or above:\n%s", out)
 	}
-	for _, tb := range []*tab{first, second} {
-		for _, entry := range tb.console.GetErrors() {
-			t.Errorf("%s console error: %s", tb.name, entry.Message)
-		}
-	}
+	first.NoConsoleErrors(t)
+	second.NoConsoleErrors(t)
 }
