@@ -68,9 +68,13 @@ func (q QueryDef) Expand(paths ...string) *QueryDef {
 func (q QueryDef) PageSize(n int) *QueryDef { q.pageSize = max(n, 1); return &q }
 
 // Required makes a page that shows the query a 404 when the query finds no
-// row for the visitor, such as a shop page for a slug no shop has. It is
-// checked when the page loads; it is not an access rule. The collection's
-// list rule decides what each visitor sees, on load and live.
+// row for the visitor, such as a shop page for a slug no shop has, or a
+// staff page for a visitor who is not staff. It is checked on every
+// request (a page load, a posted action, the WebSocket upgrade) and again
+// before each action sent over an open WebSocket, so a visitor who cannot
+// load the page cannot act on it either. A query on a collection that does
+// not exist counts as finding no row. The collection's list rule still
+// decides what each visitor sees, on load and live.
 func (q QueryDef) Required() *QueryDef { q.required = true; return &q }
 
 // source is one live list on a page: a collection, or a named query on one.

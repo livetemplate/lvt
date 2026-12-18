@@ -89,6 +89,16 @@ type Page struct {
 
 func (p *Page) lvtpbPage() *Page { return p }
 
+// hasRequired reports whether a query of the page is Required.
+func (p *Page) hasRequired() bool {
+	for _, q := range p.queries {
+		if q.required {
+			return true
+		}
+	}
+	return false
+}
+
 // sources lists the live lists of the page: its collection, then its named
 // queries. A collection or query that does not exist yet is skipped.
 func (p *Page) sources() []source {
