@@ -2,6 +2,7 @@ package testing
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -130,17 +131,25 @@ func (b *Tab) WaitFor(t *testing.T, condition string) {
 	b.Run(t, "wait", WaitFor(condition, 10*time.Second))
 }
 
+// jsString writes s as a JavaScript string literal. Go's %q is not one: it
+// writes a character it cannot print as \U0010ffff, which JavaScript reads as
+// the letter U and eight more characters.
+func jsString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
 // WaitValue waits until the JavaScript expression gives the string want.
 func (b *Tab) WaitValue(t *testing.T, expr, want string) {
 	t.Helper()
-	b.WaitFor(t, fmt.Sprintf(`(%s) === %q`, expr, want))
+	b.WaitFor(t, fmt.Sprintf(`(%s) === %s`, expr, jsString(want)))
 }
 
 // WaitText waits until the first element that matches the CSS selector holds
 // the text, and nothing else but spaces around it.
 func (b *Tab) WaitText(t *testing.T, selector, want string) {
 	t.Helper()
-	b.WaitValue(t, fmt.Sprintf(`(document.querySelector(%q) || {textContent: ''}).textContent.trim()`, selector), want)
+	b.WaitValue(t, fmt.Sprintf(`(document.querySelector(%s) || {textContent: ''}).textContent.trim()`, jsString(selector)), want)
 }
 
 // Unchanged runs act, which uses another tab, and fails the test if this tab
