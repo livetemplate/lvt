@@ -6,7 +6,8 @@ require (
 	ganigeorgiev.com/pocketbase/pocketbase v0.42.3
 	github.com/chromedp/cdproto v0.0.0-20250803210736-d308e07a266d
 	github.com/chromedp/chromedp v0.14.2
-	github.com/livetemplate/livetemplate v0.36.1
+	github.com/gorilla/websocket v1.5.3
+	github.com/livetemplate/livetemplate v0.37.0
 	github.com/livetemplate/lvt v0.0.0
 	github.com/livetemplate/lvt/lvtpb v0.0.0
 )
@@ -34,7 +35,6 @@ require (
 	github.com/gobwas/ws v1.4.0 // indirect
 	github.com/golang-jwt/jwt/v5 v5.3.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect
-	github.com/gorilla/websocket v1.5.3 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
 	github.com/leodido/go-urn v1.4.0 // indirect
