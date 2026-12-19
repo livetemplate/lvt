@@ -12,6 +12,13 @@
 // the signed-in user: the collection's list rule applies on the first read
 // and on every change.
 //
+// A browser that opens a page that does not exist gets not-found.tmpl in
+// the layout, with status 404: for a path no page matches, a Required
+// query that finds no row, or a controller's Mount that returns
+// livetemplate.ErrNotFound. A not-found.tmpl in Config.Pages replaces it.
+// The page is static, so the client does not connect. Requests that do not
+// ask for HTML, and everything under /api/, get a plain 404.
+//
 // A page named after a collection gets three actions for its forms:
 // create, update and delete. They go through PocketBase's own record
 // routes, so the collection's write rules, field validation and request

@@ -63,6 +63,7 @@ func main() {
 		controllers["tasks"] = &tasksController{}
 	} else {
 		controllers["{code}/index"] = &codeController{}
+		controllers["{code}/about"] = &aboutController{}
 	}
 	guestCollection := ""
 	if guestsOn {
@@ -268,6 +269,17 @@ func (c *codeController) Touch(s lvtpb.State, ctx *livetemplate.Context) (lvtpb.
 	}
 	_, err := recs.Create("tasks", map[string]any{"title": "touched", "owner": me["id"], "code": "touched-" + ctx.GetString("n")})
 	return s, err
+}
+
+// aboutController answers ?gone=1 with ErrNotFound from Mount, so a test
+// sees the not-found page a Go controller's 404 gets.
+type aboutController struct{ lvtpb.Page }
+
+func (c *aboutController) Mount(s lvtpb.State, ctx *livetemplate.Context) (lvtpb.State, error) {
+	if ctx.ConnectRequest().URL.Query().Get("gone") == "1" {
+		return s, livetemplate.ErrNotFound
+	}
+	return c.Page.Mount(s, ctx)
 }
 
 // serveFakeOIDC serves a fake OpenID provider that signs in as sub with

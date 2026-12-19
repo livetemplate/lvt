@@ -7,7 +7,7 @@ require (
 	ganigeorgiev.com/pocketbase/ozzo-validation/v4 v4.4.1
 	ganigeorgiev.com/pocketbase/pocketbase v0.42.3
 	github.com/gorilla/websocket v1.5.3
-	github.com/livetemplate/livetemplate v0.38.0
+	github.com/livetemplate/livetemplate v0.39.0
 	github.com/spf13/cobra v1.10.2
 )
 

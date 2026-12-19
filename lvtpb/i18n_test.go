@@ -237,4 +237,11 @@ func TestI18n_AppMessages(t *testing.T) {
 	if _, err := loadMessages([]string{"en", "fr"}, fstest.MapFS{"fr.json": {Data: []byte(`{}`)}}); err != nil {
 		t.Errorf("an empty fr.json: %v", err)
 	}
+	m, err = loadMessages([]string{"fr"}, fstest.MapFS{"fr.json": {Data: []byte(`{"signin_title": "Connexion"}`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m["fr"]["signin_title"] != "Connexion" || m["fr"]["not_found_title"] != "Page not found" {
+		t.Errorf("fr = %q, %q, want its own title and lvtpb's English for a key it lacks", m["fr"]["signin_title"], m["fr"]["not_found_title"])
+	}
 }

@@ -295,12 +295,12 @@ type dispatch struct {
 
 type dispatchKey struct{}
 
-func newInnerRoutes() *innerRoutes {
+// newInnerRoutes answers a path that no inner route matches with notFound.
+func newInnerRoutes(notFound func(*core.RequestEvent) error) *innerRoutes {
 	in := &innerRoutes{mux: http.NewServeMux()}
-	// A path that no inner route matches is PocketBase's usual 404.
 	in.mux.HandleFunc("/", func(_ http.ResponseWriter, r *http.Request) {
 		d := r.Context().Value(dispatchKey{}).(*dispatch)
-		d.err = d.e.NotFoundError("", nil)
+		d.err = notFound(d.e)
 	})
 	return in
 }
