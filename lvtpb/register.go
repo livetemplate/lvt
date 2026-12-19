@@ -425,7 +425,11 @@ func (s *server) handler(key, page string, ctrl any) (livetemplate.LiveHandler, 
 	if err != nil {
 		return nil, fmt.Errorf("page %s: %w", page, err)
 	}
-	h := tmpl.Handle(ctrl, livetemplate.AsState(&State{}))
+	var hopts []livetemplate.HandleOption
+	if pg, ok := ctrl.(pager); ok && pg.lvtpbPage().hasRequired() {
+		hopts = append(hopts, livetemplate.WithActionGuard(s.actionGuard(pg.lvtpbPage())))
+	}
+	h := tmpl.Handle(ctrl, livetemplate.AsState(&State{}), hopts...)
 	s.handlers[key] = h
 	return h, nil
 }

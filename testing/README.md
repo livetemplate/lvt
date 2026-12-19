@@ -263,7 +263,6 @@ See `examples/testing/` for complete examples:
 // ~100 lines of boilerplate
 func TestManual(t *testing.T) {
     serverPort, _ := e2etest.GetFreePort()
-    chromePort, _ := e2etest.GetFreePort()
 
     // Leaks: go run starts the server as a child process, and Kill
     // stops only go run.
@@ -274,8 +273,9 @@ func TestManual(t *testing.T) {
 
     time.Sleep(2 * time.Second)
 
-    chromeCmd := e2etest.StartDockerChrome(t, chromePort)
-    defer e2etest.StopDockerChrome(t, chromeCmd, chromePort)
+    // Docker picks the Chrome port, so no other process can take it first.
+    chromePort, _ := e2etest.StartDockerChromeOnFreePort(t)
+    defer e2etest.StopDockerChrome(t, chromePort)
 
     allocCtx, allocCancel := chromedp.NewRemoteAllocator(...)
     defer allocCancel()

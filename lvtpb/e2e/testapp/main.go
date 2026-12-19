@@ -61,6 +61,8 @@ func main() {
 	controllers := map[string]any{}
 	if !pathPagesOn { // pathpages/ has no tasks page
 		controllers["tasks"] = &tasksController{}
+	} else {
+		controllers["{code}/index"] = &codeController{}
 	}
 	guestCollection := ""
 	if guestsOn {
@@ -254,6 +256,20 @@ func (c *tasksController) ClearDone(s lvtpb.State, ctx *livetemplate.Context) (l
 	return s, nil
 }
 
+// codeController adds an action to the {code} page: Touch adds a task
+// titled "touched", so a test sees whether the action ran.
+type codeController struct{ lvtpb.Page }
+
+func (c *codeController) Touch(s lvtpb.State, ctx *livetemplate.Context) (lvtpb.State, error) {
+	recs := c.As(ctx)
+	me := recs.Me()
+	if me == nil {
+		return s, fmt.Errorf("sign in to touch")
+	}
+	_, err := recs.Create("tasks", map[string]any{"title": "touched", "owner": me["id"], "code": "touched-" + ctx.GetString("n")})
+	return s, err
+}
+
 // serveFakeOIDC serves a fake OpenID provider that signs in as sub with
 // "email:name", outside PocketBase's router, which refuses the provider's
 // Authorization headers. It returns the port.
@@ -304,7 +320,12 @@ func envOr(key, def string) string {
 // pathpages/, whose pages sit in a {code} folder, and adds their query.
 func liveQueries() lvtpb.Queries {
 	if pathPagesOn {
-		return lvtpb.Queries{"coded": lvtpb.Query("tasks").Filter("code = {:code}").Required()}
+		return lvtpb.Queries{
+			"coded": lvtpb.Query("tasks").Filter("code = {:code}").Required(),
+			// A Required query on a collection that does not exist: its
+			// page answers 404.
+			"ghost": lvtpb.Query("no_such_collection").Required(),
+		}
 	}
 	return lvtpb.Queries{
 		"board": lvtpb.Query("tasks").Expand("owner"),

@@ -94,10 +94,8 @@ func Setup(t *testing.T, opts *SetupOptions) *E2ETest {
 		}
 	}
 
-	chromePort, err := GetFreePort()
-	if err != nil {
-		t.Fatalf("Failed to allocate Chrome port: %v", err)
-	}
+	// Docker picks the Chrome port. ChromeLocal and ChromeShared use no port.
+	var chromePort int
 
 	// Start server
 	var serverCmd *exec.Cmd
@@ -116,7 +114,8 @@ func Setup(t *testing.T, opts *SetupOptions) *E2ETest {
 
 	switch opts.ChromeMode {
 	case ChromeDocker:
-		if err := StartDockerChrome(t, chromePort); err != nil {
+		var err error
+		if chromePort, err = StartDockerChromeOnFreePort(t); err != nil {
 			t.Fatalf("Failed to start Docker Chrome: %v", err)
 		}
 		chromeURL := fmt.Sprintf("http://localhost:%d", chromePort)
@@ -274,12 +273,8 @@ type DockerChromeContext struct {
 func SetupDockerChrome(t *testing.T, timeout time.Duration) (*DockerChromeContext, func()) {
 	t.Helper()
 
-	chromePort, err := GetFreePort()
+	chromePort, err := StartDockerChromeOnFreePort(t)
 	if err != nil {
-		t.Fatalf("Failed to allocate Chrome port: %v", err)
-	}
-
-	if err := StartDockerChrome(t, chromePort); err != nil {
 		t.Fatalf("Failed to start Docker Chrome: %v", err)
 	}
 

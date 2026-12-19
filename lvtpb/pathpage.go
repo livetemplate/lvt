@@ -12,6 +12,7 @@ import (
 
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"github.com/livetemplate/livetemplate"
 )
 
 // Pages can sit in folders. A page's name is its path under Config.Pages
@@ -205,31 +206,40 @@ func bind(src source, values map[string]string) source {
 }
 
 // missingRequired reports whether a Required query of the page finds no row
-// for the visitor of r, which makes the page a 404. It checks a page load
-// only: an action post and the WebSocket follow a load that already
-// answered, and the list rules still decide what each shows.
+// for the visitor of r, which makes the request a 404. It checks every
+// request, a page load, a posted action and the WebSocket upgrade, so a
+// visitor who could not load the page cannot act on it either.
 //
 // TODO: a not-found error that Mount can return would let Mount answer the
 // 404 from the rows it reads anyway, without this extra read.
 func (s *server) missingRequired(p *Page, r *http.Request) (bool, error) {
-	if (r.Method != http.MethodGet && r.Method != http.MethodHead) || r.Header.Get("Upgrade") != "" {
-		return false, nil
-	}
-	var required []source
-	for _, src := range p.sources() {
-		if src.required {
-			required = append(required, src)
-		}
-	}
-	if len(required) == 0 {
+	if !p.hasRequired() {
 		return false, nil
 	}
 	id, err := s.auth.Identify(r)
 	if err != nil {
 		return false, err
 	}
-	auth, values := s.authRecord(id), p.pathParams(r)
-	for _, src := range required {
+	return s.requiredMissing(p, s.authRecord(id), p.pathParams(r))
+}
+
+// requiredMissing reports whether a Required query of the page finds no
+// row for auth with the path values. A Required query whose collection does
+// not exist has no source and counts as finding none: the check fails
+// closed. This relies on sources() skipping a query only when its
+// collection does not exist.
+func (s *server) requiredMissing(p *Page, auth *core.Record, values map[string]string) (bool, error) {
+	want, found := 0, 0
+	for _, q := range p.queries {
+		if q.required {
+			want++
+		}
+	}
+	for _, src := range p.sources() {
+		if !src.required {
+			continue
+		}
+		found++
 		rows, err := s.find(bind(src, values), auth, 1)
 		if err != nil {
 			return false, err
@@ -238,7 +248,28 @@ func (s *server) missingRequired(p *Page, r *http.Request) (bool, error) {
 			return true, nil
 		}
 	}
-	return false, nil
+	return found < want, nil
+}
+
+// actionGuard checks the page's Required queries again before each action
+// a client sends over the WebSocket, so a visitor who loses access while
+// the page is open cannot act on it any more. An HTTP request was checked
+// when it arrived (serve), so the guard passes it.
+func (s *server) actionGuard(p *Page) func(*livetemplate.Context) error {
+	return func(ctx *livetemplate.Context) error {
+		if ctx.IsHTTP() {
+			return nil
+		}
+		missing, err := s.requiredMissing(p, s.authRecord(ctx.UserID()), p.pathParams(ctx.ConnectRequest()))
+		if err != nil { // fail closed: an error refuses the action, and the log says why
+			s.app.Logger().Warn("lvtpb: check the page's required queries", "error", err)
+			return livetemplate.ErrNotFound
+		}
+		if missing {
+			return livetemplate.ErrNotFound
+		}
+		return nil
+	}
 }
 
 // startsWithParam reports whether a route's first segment is a path

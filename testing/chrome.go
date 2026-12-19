@@ -349,46 +349,151 @@ func GetChromeTestURL(port int) string {
 	return "http://host.docker.internal:" + portStr
 }
 
-// StartDockerChrome starts the chromedp headless-shell Docker container
-// Returns an error if the container fails to start or Chrome fails to become ready
+// StartDockerChrome starts the chromedp headless-shell Docker container on
+// debugPort. It returns an error if the container fails to start or Chrome
+// fails to become ready.
+//
+// The caller picks debugPort, usually with GetFreePort. Another process can
+// take that port before Docker binds it, so prefer StartDockerChromeOnFreePort,
+// which has no such gap.
 func StartDockerChrome(t *testing.T, debugPort int) error {
 	t.Helper()
+	ensureChromeImage(t)
 
-	// Check if Docker is available
+	containerName := chromeContainerName(debugPort)
+	cleanupContainerByName(t, containerName)
+
+	t.Log("Starting Chrome headless Docker container...")
+	if err := runChromeContainer(containerName, fmt.Sprintf("%d:9222", debugPort)); err != nil {
+		return err
+	}
+	return waitForChrome(t, containerName, debugPort)
+}
+
+// StartDockerChromeOnFreePort starts the chromedp headless-shell Docker
+// container on a host port that Docker picks, and returns that port. Docker
+// picks and binds the port in one step, so no other process can take it in
+// between. Stop the container with StopDockerChrome(t, port).
+//
+// It can skip or fail the test (no Docker, or a failed image pull), so call it
+// from the test goroutine. To start several containers from other goroutines,
+// start one from the test goroutine first: the image is then present and the
+// later calls only log.
+func StartDockerChromeOnFreePort(t *testing.T) (int, error) {
+	t.Helper()
+	ensureChromeImage(t)
+
+	// The container name carries the port, and the port is not known until
+	// the container runs. Start under a temporary name, then rename.
+	// The temporary name keeps the prefix, so CleanupChromeContainers
+	// removes the container if this process dies before the rename.
+	pendingName := fmt.Sprintf("%spending-%d-%d", chromeContainerPrefix, os.Getpid(), time.Now().UnixNano())
+
+	t.Log("Starting Chrome headless Docker container...")
+	if err := runChromeContainer(pendingName, "9222"); err != nil {
+		return 0, err
+	}
+	remove := func(name string) {
+		_, _ = exec.Command("docker", "rm", "-f", name).CombinedOutput()
+	}
+
+	out, err := exec.Command("docker", "port", pendingName, "9222/tcp").CombinedOutput()
+	if err != nil {
+		remove(pendingName)
+		return 0, fmt.Errorf("failed to read the Chrome container's host port: %w (output: %s)", err, out)
+	}
+	port, err := parseDockerPort(string(out))
+	if err != nil {
+		remove(pendingName)
+		return 0, err
+	}
+
+	containerName := chromeContainerName(port)
+	// A running container with this name would hold the port, so only a
+	// stopped leftover can be in the way.
+	cleanupContainerByName(t, containerName)
+	if out, err := exec.Command("docker", "rename", pendingName, containerName).CombinedOutput(); err != nil {
+		remove(pendingName)
+		return 0, fmt.Errorf("failed to rename the Chrome container: %w (output: %s)", err, out)
+	}
+
+	if err := waitForChrome(t, containerName, port); err != nil {
+		return 0, err
+	}
+	return port, nil
+}
+
+// chromeContainerName is the name of the Chrome container that serves
+// debugPort. StopDockerChrome finds the container by this name.
+func chromeContainerName(debugPort int) string {
+	return fmt.Sprintf("%s%d", chromeContainerPrefix, debugPort)
+}
+
+// parseDockerPort reads the host port from the output of `docker port`, which
+// has one "address:port" line for each address family, for example
+// "0.0.0.0:32768" and "[::]:32768". It prefers the IPv4 line.
+func parseDockerPort(output string) (int, error) {
+	var fallback int
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		_, portStr, err := net.SplitHostPort(line)
+		if err != nil {
+			continue
+		}
+		port, err := strconv.Atoi(portStr)
+		if err != nil || port <= 0 {
+			continue
+		}
+		if !strings.HasPrefix(line, "[") {
+			return port, nil
+		}
+		if fallback == 0 {
+			fallback = port
+		}
+	}
+	if fallback != 0 {
+		return fallback, nil
+	}
+	return 0, fmt.Errorf("no host port in `docker port` output: %q", output)
+}
+
+// ensureChromeImage skips the test when Docker is not available, and pulls
+// the Chrome image when it is not present.
+func ensureChromeImage(t *testing.T) {
+	t.Helper()
+
 	if _, err := exec.Command("docker", "version").CombinedOutput(); err != nil {
 		t.Skip("Docker not available, skipping E2E test")
 	}
 
-	containerName := fmt.Sprintf("%s%d", chromeContainerPrefix, debugPort)
-	cleanupContainerByName(t, containerName)
-
-	// Check if image exists, if not try to pull it (with timeout)
 	checkCmd := exec.Command("docker", "image", "inspect", dockerImage)
-	if _, err := checkCmd.CombinedOutput(); err != nil {
-		// Image doesn't exist, try to pull with timeout
-		t.Log("Pulling chromedp/headless-shell Docker image...")
-
-		// Use a context with timeout for the pull operation
-		pullCtx, pullCancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer pullCancel()
-
-		pullCmd := exec.CommandContext(pullCtx, "docker", "pull", dockerImage)
-		// Use Output() to properly close pipes and avoid I/O wait
-		if output, err := pullCmd.CombinedOutput(); err != nil {
-			if pullCtx.Err() == context.DeadlineExceeded {
-				t.Fatal("Docker pull timed out after 60 seconds")
-			}
-			t.Fatalf("Failed to pull Docker image: %v\nOutput: %s", err, output)
-		}
-		t.Log("✅ Docker image pulled successfully")
-	} else {
+	if _, err := checkCmd.CombinedOutput(); err == nil {
 		t.Log("✅ Docker image already exists, skipping pull")
+		return
 	}
 
-	// Start the container in detached mode to avoid I/O wait issues
-	t.Log("Starting Chrome headless Docker container...")
-	portMapping := fmt.Sprintf("%d:9222", debugPort)
+	t.Log("Pulling chromedp/headless-shell Docker image...")
+	pullCtx, pullCancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer pullCancel()
 
+	pullCmd := exec.CommandContext(pullCtx, "docker", "pull", dockerImage)
+	// CombinedOutput closes the pipes, which avoids an I/O wait.
+	if output, err := pullCmd.CombinedOutput(); err != nil {
+		if pullCtx.Err() == context.DeadlineExceeded {
+			t.Fatal("Docker pull timed out after 60 seconds")
+		}
+		t.Fatalf("Failed to pull Docker image: %v\nOutput: %s", err, output)
+	}
+	t.Log("✅ Docker image pulled successfully")
+}
+
+// runChromeContainer starts a detached Chrome container. portMapping is the
+// value of docker's -p flag: "<host>:9222" for a fixed host port, or "9222"
+// to let Docker pick the host port.
+func runChromeContainer(containerName, portMapping string) error {
 	// Run in detached mode (-d) to avoid I/O wait, --rm for auto-cleanup.
 	//
 	// Resource limits: --memory 512m guards runaway containers; --shm-size
@@ -424,46 +529,45 @@ func StartDockerChrome(t *testing.T, debugPort int) error {
 		"--disable-features=IntensiveWakeUpThrottling",
 	)
 
-	// Use Output() instead of Run() to properly close pipes and avoid I/O wait
-	if _, err := cmd.Output(); err != nil {
-		return fmt.Errorf("failed to start Chrome Docker container: %w", err)
+	// CombinedOutput closes the pipes, which avoids an I/O wait. Docker
+	// writes the reason for a failed start (for example a port that is
+	// already allocated) to stderr, so the error carries the output.
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("failed to start Chrome Docker container: %w (output: %s)", err, strings.TrimSpace(string(out)))
 	}
+	return nil
+}
 
-	// Container runs independently in detached mode
+// waitForChrome waits up to 60 seconds for Chrome in containerName to answer
+// on debugPort. On a timeout it logs the container's output and removes the
+// container.
+func waitForChrome(t *testing.T, containerName string, debugPort int) error {
+	t.Helper()
 
-	// Wait for Chrome to be ready (increased timeout for slower systems)
 	t.Log("Waiting for Chrome to be ready...")
 	chromeURL := fmt.Sprintf("http://localhost:%d/json/version", debugPort)
-	ready := false
+	// A request that hangs must not use up the 60 seconds.
+	client := &http.Client{Timeout: 2 * time.Second}
 	var lastErr error
 	for i := 0; i < 120; i++ { // 120 iterations × 500ms = 60 seconds
-		resp, err := http.Get(chromeURL)
+		resp, err := client.Get(chromeURL)
 		if err == nil {
 			resp.Body.Close()
-			ready = true
 			t.Logf("✅ Chrome ready after %d attempts (%.1fs)", i+1, float64(i+1)*0.5)
-			break
+			t.Log("✅ Chrome headless Docker container ready")
+			return nil
 		}
 		lastErr = err
 		time.Sleep(500 * time.Millisecond)
 	}
 
-	if !ready {
-		t.Logf("Chrome failed to start within 60 seconds. Last error: %v", lastErr)
-
-		// Try to get container logs for debugging
-		logsCmd := exec.Command("docker", "logs", "--tail", "50", containerName)
-		if output, err := logsCmd.CombinedOutput(); err == nil && len(output) > 0 {
-			t.Logf("Chrome container logs:\n%s", string(output))
-		}
-
-		// Clean up the container since Chrome didn't start properly
-		_, _ = exec.Command("docker", "rm", "-f", containerName).CombinedOutput()
-		return fmt.Errorf("chrome failed to start within 60 seconds: %w", lastErr)
+	t.Logf("Chrome failed to start within 60 seconds. Last error: %v", lastErr)
+	logsCmd := exec.Command("docker", "logs", "--tail", "50", containerName)
+	if output, err := logsCmd.CombinedOutput(); err == nil && len(output) > 0 {
+		t.Logf("Chrome container logs:\n%s", string(output))
 	}
-
-	t.Log("✅ Chrome headless Docker container ready")
-	return nil
+	_, _ = exec.Command("docker", "rm", "-f", containerName).CombinedOutput()
+	return fmt.Errorf("chrome failed to start within 60 seconds: %w", lastErr)
 }
 
 // StopDockerChrome stops and removes the Chrome Docker container
@@ -476,7 +580,7 @@ func StopDockerChrome(t *testing.T, debugPort int) {
 		log.Println("Stopping Chrome Docker container...")
 	}
 
-	containerName := fmt.Sprintf("chrome-e2e-test-%d", debugPort)
+	containerName := chromeContainerName(debugPort)
 
 	// docker rm -f will stop and remove the container in one command
 	// The -f flag forces removal even if the container is running
