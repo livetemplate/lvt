@@ -2,7 +2,9 @@ package e2e_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -190,4 +192,97 @@ func TestGuest_SignInExpires(t *testing.T) {
 	}
 	waitWho(t, b, "nobody")
 	waitTickets(t, b, 0)
+}
+
+// openTicket opens ticket A-1's address and returns where the browser ends
+// up.
+func openTicket(t *testing.T, s *server, b *browser, query string) string {
+	t.Helper()
+	var at string
+	if err := chromedp.Run(b.ctx,
+		chromedp.Navigate(chromeURL(s, "/tickets?open=A-1"+query)),
+		chromedp.WaitVisible(`#tickets`, chromedp.ByQuery),
+		chromedp.Location(&at),
+	); err != nil {
+		t.Fatal(err)
+	}
+	return at
+}
+
+// TestGuest_ClaimLink: opening a ticket's address makes it the visitor's and
+// leaves the address as it was, so it can be kept. A second phone takes the
+// ticket over, the first gets it back, and a user claims nothing. An address
+// kept with the claim's mark in it works too.
+func TestGuest_ClaimLink(t *testing.T) {
+	s := startServer(t, "PB_GUESTS=true")
+	alloc := startChrome(t)
+	first, second, staff := newBrowser(t, alloc), newBrowser(t, alloc), newBrowser(t, alloc)
+	takeNumber(t, s, first)
+	waitTickets(t, first, 1)
+
+	claimed := func(b *browser, query string) {
+		t.Helper()
+		if at := openTicket(t, s, b, query); !strings.HasSuffix(at, "/tickets?open=A-1") {
+			t.Errorf("the address is now %s", at)
+		}
+		waitWho(t, b, "guests")
+		waitTickets(t, b, 1)
+	}
+	claimed(first, "")
+	claimed(second, "")
+	if err := chromedp.Run(first.ctx, chromedp.Reload()); err != nil {
+		t.Fatal(err)
+	}
+	waitTickets(t, first, 1) // the address claims it back
+	if err := chromedp.Run(second.ctx, chromedp.Navigate(chromeURL(s, "/tickets")), chromedp.WaitVisible(`#tickets`, chromedp.ByQuery)); err != nil {
+		t.Fatal(err)
+	}
+	waitTickets(t, second, 0)
+	claimed(second, "&claimed=1")
+	if got := guestCount(t, s); got != 2 {
+		t.Errorf("%d guests, want 2: one per phone", got)
+	}
+
+	if err := signIn(staff.ctx, s, alice, alicePw); err != nil {
+		t.Fatal(err)
+	}
+	openTicket(t, s, staff, "")
+	waitWho(t, staff, "users")
+	if err := chromedp.Run(second.ctx, chromedp.Navigate(chromeURL(s, "/tickets")), chromedp.WaitVisible(`#tickets`, chromedp.ByQuery)); err != nil {
+		t.Fatal(err)
+	}
+	waitTickets(t, second, 1) // a user's visit took nothing
+}
+
+// TestGuest_ClaimLinkWithoutCookies: a browser that keeps no cookie is
+// redirected once and gets the page, signed out. The ticket stays with the
+// visitor who has it, so a messenger's link preview takes it from nobody.
+func TestGuest_ClaimLinkWithoutCookies(t *testing.T) {
+	s := startServer(t, "PB_GUESTS=true")
+	holder := newBrowser(t, startChrome(t))
+	takeNumber(t, s, holder)
+	waitTickets(t, holder, 1)
+	redirects := 0
+	c := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(_ *http.Request, via []*http.Request) error {
+		if redirects = len(via); redirects > 3 {
+			return errors.New("redirected again and again")
+		}
+		return nil
+	}}
+	res, err := c.Get(s.url("/tickets?open=A-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if redirects != 1 || res.StatusCode != http.StatusOK || !strings.Contains(string(body), "nobody") {
+		t.Errorf("%d redirects, status %d, want 1 and 200, signed out:\n%s", redirects, res.StatusCode, body)
+	}
+	if err := chromedp.Run(holder.ctx, chromedp.Navigate(chromeURL(s, "/tickets")), chromedp.WaitVisible(`#tickets`, chromedp.ByQuery)); err != nil {
+		t.Fatal(err)
+	}
+	waitTickets(t, holder, 1)
 }

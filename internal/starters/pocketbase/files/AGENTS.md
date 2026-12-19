@@ -279,6 +279,27 @@ func (c *ticketsController) Mount(s lvtpb.State, ctx *livetemplate.Context) (lvt
 
 Crawlers, link previews and prefetches load links too, and keep no cookie, so each of their loads makes a guest and a ticket. Keep that work small, and delete old guests every night, as below.
 
+To hand a record that exists already to whoever opens its address, such as an order behind the QR code on its slip, call `ClaimLink` from that page's `Mount`. Put a long random code in the address, because the address is the only key. Here the page is `pages/orders/{code}.tmpl`, and the controller has the app in a field:
+
+```go
+func (c *orderController) Mount(s lvtpb.State, ctx *livetemplate.Context) (lvtpb.State, error) {
+	s, err := c.Page.Mount(s, ctx)
+	if err != nil || !ctx.IsInitialMount() {
+		return s, err
+	}
+	order, err := c.app.FindFirstRecordByData("orders", "code", s.Params["code"])
+	if err != nil {
+		return s, livetemplate.ErrNotFound
+	}
+	return s, c.ClaimLink(ctx, order.GetString("guest"), func(guest lvtpb.Records) error {
+		order.Set("guest", guest.Me()["id"])
+		return c.app.Save(order)
+	})
+}
+```
+
+It signs the visitor in as a guest and redirects, so the next load shows them the order. A second phone that opens the address takes the order over, and a guest whose sign-in ran out gets it back. A signed-in user claims nothing. A browser that keeps no cookie claims nothing and gets the page signed out, so let the page say that it needs cookies. The link previews of messengers keep none either, so sending someone the address takes the order from nobody. If the order outlives its guest, leave `CascadeDelete` off the `guest` relation.
+
 Name the guest collection and the controller in `main.go`, and delete guests older than a day every night. A ticket goes with its guest, because its relation has `CascadeDelete`:
 
 ```go

@@ -56,6 +56,10 @@ import (
 )
 
 func main() {
+	app := pocketbase.NewWithConfig(pocketbase.Config{
+		DefaultDataDir:  os.Getenv("PB_DATA"),
+		HideStartBanner: true,
+	})
 	// PB_GUESTS adds the tickets page's controller and the guest collection;
 	// a test that serves its own pages folder then needs no tickets.tmpl.
 	controllers := map[string]any{}
@@ -67,13 +71,9 @@ func main() {
 	}
 	guestCollection := ""
 	if guestsOn {
-		controllers["tickets"] = &ticketsController{}
+		controllers["tickets"] = &ticketsController{app: app}
 		guestCollection = "guests"
 	}
-	app := pocketbase.NewWithConfig(pocketbase.Config{
-		DefaultDataDir:  os.Getenv("PB_DATA"),
-		HideStartBanner: true,
-	})
 	lvtpb.Register(app, lvtpb.Config{
 		Pages:           os.DirFS(envOr("PAGES", "pages")),
 		Controllers:     controllers,
@@ -387,16 +387,35 @@ func seedGuests(app core.App) error {
 
 // ticketsController takes a number: it signs the visitor in as a guest and
 // creates their ticket as that guest, in one post.
-type ticketsController struct{ lvtpb.Page }
+type ticketsController struct {
+	lvtpb.Page
+	app core.App
+}
 
 // Mount takes a number on a page load of /tickets?welcome=1 by a visitor
 // who is not signed in, as a link on a printed slip would, and redirects to
-// /tickets, which the cookie then shows signed in.
+// /tickets, which the cookie then shows signed in. /tickets?open=A-1 hands
+// ticket A-1 to whoever opens it.
 func (c *ticketsController) Mount(s lvtpb.State, ctx *livetemplate.Context) (lvtpb.State, error) {
 	if ctx.IsInitialMount() && ctx.ConnectRequest().URL.Query().Get("welcome") != "" && c.As(ctx).Me() == nil {
 		return c.TakeNumber(s, ctx)
 	}
-	return c.Page.Mount(s, ctx)
+	s, err := c.Page.Mount(s, ctx)
+	if err != nil || !ctx.IsInitialMount() {
+		return s, err
+	}
+	number := ctx.ConnectRequest().URL.Query().Get("open")
+	if number == "" {
+		return s, nil
+	}
+	ticket, err := c.app.FindFirstRecordByData("tickets", "number", number)
+	if err != nil {
+		return s, livetemplate.ErrNotFound
+	}
+	return s, c.ClaimLink(ctx, ticket.GetString("guest"), func(guest lvtpb.Records) error {
+		ticket.Set("guest", guest.Me()["id"])
+		return c.app.Save(ticket)
+	})
 }
 
 func (c *ticketsController) TakeNumber(s lvtpb.State, ctx *livetemplate.Context) (lvtpb.State, error) {
