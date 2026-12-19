@@ -37,5 +37,8 @@
   "email_change_title": "Confirm your new email",
   "email_change_hint": "Enter your password to change your account's email to the address this link was sent to.",
   "index_runs": "Your app runs. Add a page in",
-  "index_or": "or open a collection at"
+  "index_or": "or open a collection at",
+  "not_found_title": "Page not found",
+  "not_found_body": "There is no page at this address.",
+  "not_found_home": "Go to the start page"
 }

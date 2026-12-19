@@ -77,7 +77,7 @@ func TestPathPage_BadNames(t *testing.T) {
 			t.Errorf("checkPageName(%q) = %v", name, err)
 		}
 	}
-	in := newInnerRoutes()
+	in := newInnerRoutes(func(e *core.RequestEvent) error { return e.NotFoundError("", nil) })
 	noop := func(*core.RequestEvent) error { return nil }
 	if err := in.add("/{a}/x", noop); err != nil {
 		t.Fatal(err)

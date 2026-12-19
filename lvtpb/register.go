@@ -28,7 +28,9 @@ type Config struct {
 	// file with the name of a default template (index.tmpl, layout.tmpl,
 	// signin.tmpl, signin-code.tmpl, signup.tmpl, collection.tmpl, forgot-password.tmpl,
 	// reset-password.tmpl, account.tmpl, confirm-verification.tmpl,
-	// confirm-email-change.tmpl) replaces the default; index.tmpl serves /.
+	// confirm-email-change.tmpl, not-found.tmpl) replaces the default;
+	// index.tmpl serves /. not-found.tmpl is the page a browser gets, in the
+	// layout and with status 404, for a page that does not exist.
 	Pages fs.FS
 
 	// AuthCollection is the auth collection that users sign in to.
@@ -102,8 +104,9 @@ func (c Config) withDefaults() Config {
 }
 
 // builtinPages are the pages lvtpb serves itself. Pages marked auth sign
-// users in and out, so their forms run over HTTP. layout.tmpl and
-// collection.tmpl are templates without a route of their own.
+// users in and out, so their forms run over HTTP. layout.tmpl,
+// collection.tmpl and not-found.tmpl are templates without a route of
+// their own.
 var builtinPages = []struct {
 	name, route string
 	auth        bool
@@ -120,7 +123,7 @@ var builtinPages = []struct {
 }
 
 func isBuiltin(name string) bool {
-	if name == "layout" || name == "collection" {
+	if name == "layout" || name == "collection" || name == "not-found" {
 		return true
 	}
 	for _, p := range builtinPages {
@@ -171,6 +174,9 @@ type server struct {
 
 	mu       sync.Mutex
 	handlers map[string]livetemplate.LiveHandler
+	// notFoundPage returns not-found.tmpl in the layout. It parses once, on
+	// first use, and keeps an error too.
+	notFoundPage func() (*livetemplate.Template, error)
 
 	// srv serves the app; page writes go through its handler.
 	srv *http.Server
@@ -270,6 +276,7 @@ func newServer(app core.App, cfg Config) (*server, error) {
 	}
 	s := &server{app: app, cfg: cfg, pages: pages, messages: messages, handlers: map[string]livetemplate.LiveHandler{}}
 	s.auth = livetemplate.NewCookieAuthenticator(cfg.CookieName, s.lookupToken)
+	s.notFoundPage = sync.OnceValues(s.parseNotFoundPage)
 	return s, nil
 }
 
@@ -301,7 +308,7 @@ func (s *server) bindRoutes(se *core.ServeEvent) error {
 		return err
 	}
 	collectionPages := true
-	inner := newInnerRoutes()
+	inner := newInnerRoutes(s.notFound)
 	for _, name := range names {
 		if err := checkPageName(name); err != nil {
 			return err
@@ -345,6 +352,10 @@ func (s *server) bindRoutes(se *core.ServeEvent) error {
 	se.Router.GET("/files/{collection}/{record}/{filename}", s.serveFile)
 	if inner.empty() {
 		se.Router.Any("/{collection}", s.serveCollection)
+		// PocketBase adds a "/" route of its own when nothing has one.
+		if !se.Router.HasRoute("", "/") {
+			se.Router.Any("/", s.notFound)
+		}
 	} else {
 		if collectionPages {
 			if err := inner.add("/{collection}", s.serveCollection); err != nil {
@@ -369,7 +380,7 @@ func (s *server) serve(key, page string, ctrl any) func(*core.RequestEvent) erro
 				return err
 			}
 			if missing {
-				return e.NotFoundError("", nil)
+				return s.notFound(e)
 			}
 		}
 		h, err := s.handler(key, page, ctrl)
@@ -391,7 +402,7 @@ func (s *server) serveCollection(e *core.RequestEvent) error {
 	// in to these pages, so a locked collection is a 404 like a missing one:
 	// the page does not tell visitors that it exists.
 	if err != nil || col.System || col.IsView() || col.Name != name || col.ListRule == nil {
-		return e.NotFoundError("", nil)
+		return s.notFound(e)
 	}
 	key := "collection:" + name
 	s.varyByLanguage(e.Response)
@@ -425,7 +436,7 @@ func (s *server) handler(key, page string, ctrl any) (livetemplate.LiveHandler, 
 	if err != nil {
 		return nil, fmt.Errorf("page %s: %w", page, err)
 	}
-	var hopts []livetemplate.HandleOption
+	hopts := []livetemplate.HandleOption{livetemplate.WithNotFoundHandler(http.HandlerFunc(s.mountNotFound))}
 	if pg, ok := ctrl.(pager); ok && pg.lvtpbPage().hasRequired() {
 		hopts = append(hopts, livetemplate.WithActionGuard(s.actionGuard(pg.lvtpbPage())))
 	}

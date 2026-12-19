@@ -49,7 +49,8 @@ var builtinLocales embed.FS
 const langCookie = "lang"
 
 // loadMessages builds the messages of each language: lvtpb's own, then the
-// app's on top, then the default language's for any key still missing.
+// app's on top, then the default language's for any key still missing, then
+// lvtpb's English.
 func loadMessages(languages []string, app fs.FS) (map[string]map[string]string, error) {
 	own, err := fs.Sub(builtinLocales, "locales")
 	if err != nil {
@@ -86,11 +87,21 @@ func loadMessages(languages []string, app fs.FS) (map[string]map[string]string, 
 		}
 		out[lang] = m
 	}
+	english := map[string]string{}
+	b, err := fs.ReadFile(own, "en.json")
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(b, &english); err != nil {
+		return nil, fmt.Errorf("lvtpb: en.json: %w", err)
+	}
 	def := out[languages[0]]
-	for _, m := range out {
-		for k, v := range def {
-			if _, ok := m[k]; !ok {
-				m[k] = v
+	for _, fallback := range []map[string]string{def, english} {
+		for _, m := range out {
+			for k, v := range fallback {
+				if _, ok := m[k]; !ok {
+					m[k] = v
+				}
 			}
 		}
 	}
