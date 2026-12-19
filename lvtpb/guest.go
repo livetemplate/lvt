@@ -3,6 +3,10 @@ package lvtpb
 import (
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+	"time"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"github.com/livetemplate/livetemplate"
@@ -67,6 +71,89 @@ func (p *Page) SignInGuest(ctx *livetemplate.Context) (Records, error) {
 		return Records{}, err
 	}
 	return Records{s: s, auth: guest, from: ctx.ConnectRequest()}, nil
+}
+
+// ClaimLink adds a mark to the address, with the time, on each of its two
+// redirects: claimMark when it signed the visitor in, claimedMark when it
+// handed the record over. A browser that keeps no cookie comes back with the
+// first, and the mark stops it from being redirected for ever; the second
+// does the same for a claim that did not take. A mark counts for claimTime
+// only, so an address saved or shared with one still works.
+const (
+	claimMark   = "claim"
+	claimedMark = "claimed"
+	claimTime   = time.Minute
+)
+
+// ClaimLink makes the record that a page's address leads to the visitor's,
+// with no tap: an order behind the QR code on its slip, or a place on a
+// waiting list. Call it from Mount, after Page.Mount. holder is the ID of
+// the guest that holds the record now, "" for none. On a page load by
+// anyone else it signs the visitor in as a guest, if they are not one yet,
+// and calls claim, which writes the new holder:
+//
+//	err := p.ClaimLink(ctx, order.GetString("guest"), func(guest lvtpb.Records) error {
+//		order.Set("guest", guest.Me()["id"])
+//		return app.Save(order)
+//	})
+//
+// Then it redirects, so the next load's rules show the guest the record.
+// The address has to be the secret: whoever opens it last holds the record,
+// so a second phone takes it over, and a guest whose sign-in ran out gets it
+// back as a new guest.
+//
+// It claims only for a browser that came back with the sign-in cookie.
+// Crawlers and the link previews of messengers keep none, so sending someone
+// the address takes the record from nobody.
+//
+// A signed-in user claims nothing, so staff can open the address too. A
+// browser that keeps no cookie gets the page signed out after one redirect;
+// let the page say why it shows nothing. An error from claim comes back as
+// it is, without a redirect.
+func (p *Page) ClaimLink(ctx *livetemplate.Context, holder string, claim func(guest Records) error) error {
+	if !ctx.IsInitialMount() {
+		return nil
+	}
+	here := *ctx.ConnectRequest().URL
+	query := here.Query()
+	marked := func(mark string) bool {
+		at, err := strconv.ParseInt(query.Get(mark), 10, 64)
+		return err == nil && time.Since(time.Unix(at, 0)).Abs() < claimTime
+	}
+	redirect := func(mark string) error {
+		query.Del(claimMark)
+		query.Del(claimedMark)
+		if mark != "" {
+			query.Set(mark, strconv.FormatInt(time.Now().Unix(), 10))
+		}
+		to := url.URL{Path: here.Path, RawPath: here.RawPath, RawQuery: query.Encode()}
+		return ctx.Redirect(to.String(), http.StatusSeeOther)
+	}
+
+	visitor := p.As(ctx)
+	switch me := visitor.auth; {
+	case me == nil:
+		if marked(claimMark) {
+			return nil
+		}
+		if _, err := p.SignInGuest(ctx); err != nil {
+			return err
+		}
+		return redirect(claimMark)
+	case me.Collection().Name != p.s.cfg.GuestCollection:
+		return nil
+	case me.Id == holder:
+		if !query.Has(claimMark) && !query.Has(claimedMark) {
+			return nil
+		}
+		return redirect("")
+	case marked(claimedMark):
+		return nil
+	}
+	if err := claim(visitor); err != nil {
+		return err
+	}
+	return redirect(claimedMark)
 }
 
 // Me is the signed-in user or guest the Records act as, or nil, also for
