@@ -7,7 +7,7 @@ require (
 	github.com/chromedp/cdproto v0.0.0-20250803210736-d308e07a266d
 	github.com/chromedp/chromedp v0.14.2
 	github.com/gorilla/websocket v1.5.3
-	github.com/livetemplate/livetemplate v0.37.0
+	github.com/livetemplate/livetemplate v0.38.0
 	github.com/livetemplate/lvt v0.0.0
 	github.com/livetemplate/lvt/lvtpb v0.0.0
 )

@@ -1,6 +1,7 @@
 package e2e_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/emulation"
+	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 	e2etest "github.com/livetemplate/lvt/testing"
 )
@@ -61,6 +63,45 @@ func TestPaging_ShowMore(t *testing.T) {
 	}
 	if log := s.log.String(); strings.Contains(log, "lvtpb:") {
 		t.Errorf("the server log has lvtpb warnings:\n%s", log)
+	}
+}
+
+// TestPaging_ShowMoreInTwoTabs: "Show more" in one tab shows as many rows in
+// the visitor's other tab, with no reload.
+func TestPaging_ShowMoreInTwoTabs(t *testing.T) {
+	s := startServer(t)
+	tok, id := s.signInAPI(t, "users", alice, alicePw)
+	for i := 1; i <= 25; i++ {
+		s.api(t, http.MethodPost, "/api/collections/tasks/records", tok,
+			map[string]any{"title": fmt.Sprintf("t%02d", i), "owner": id})
+	}
+	b := newBrowser(t, startChrome(t))
+	if err := signIn(b.ctx, s, alice, alicePw); err != nil {
+		t.Fatal(err)
+	}
+	second, cancel := chromedp.NewContext(b.ctx)
+	defer cancel()
+	b.listen(second, "tab2")
+	count := func(want int) chromedp.Action {
+		return e2etest.WaitFor(fmt.Sprintf(`document.querySelectorAll("#paged li").length === %d`, want), 10*time.Second)
+	}
+	for _, tab := range []context.Context{b.ctx, second} {
+		if err := chromedp.Run(tab, network.Enable(), chromedp.Navigate(chromeURL(s, "/paged")), waitReady(), count(20)); err != nil {
+			t.Fatalf("%v\n%s", err, bodyHTML(t, tab))
+		}
+	}
+	if err := chromedp.Run(b.ctx, chromedp.Click(`button[name="show-more"]`, chromedp.ByQuery), count(25)); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+	}
+	if err := chromedp.Run(second, count(25)); err != nil {
+		t.Fatalf("the second tab did not follow: %v\n%s", err, bodyHTML(t, second))
+	}
+	// The second tab's list is still live after it followed.
+	s.api(t, http.MethodPost, "/api/collections/tasks/records", tok, map[string]any{"title": "t26", "owner": id})
+	for _, tab := range []context.Context{b.ctx, second} {
+		if err := chromedp.Run(tab, count(26)); err != nil {
+			t.Fatalf("a new row did not arrive: %v\n%s", err, bodyHTML(t, tab))
+		}
 	}
 }
 

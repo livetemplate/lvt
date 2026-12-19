@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -104,5 +105,36 @@ func TestStartServerWrappers(t *testing.T) {
 			t.Fatalf("port %d: %v", p, err)
 		}
 		resp.Body.Close()
+	}
+}
+
+func TestClaimPortOncePerRun(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "40000")
+	if !claimPort(path) {
+		t.Fatal("the first claim of a port failed")
+	}
+	if claimPort(path) {
+		t.Error("a second call claimed a port that is still claimed")
+	}
+	old := time.Now().Add(-2 * portClaimAge)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if !claimPort(path) {
+		t.Error("a claim older than portClaimAge still holds the port")
+	}
+}
+
+func TestGetFreePortGivesEachCallerItsOwnPort(t *testing.T) {
+	seen := map[int]bool{}
+	for range 50 {
+		port, err := GetFreePort()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if seen[port] {
+			t.Fatalf("GetFreePort gave port %d twice", port)
+		}
+		seen[port] = true
 	}
 }

@@ -156,8 +156,11 @@ func startServer(logf func(string, ...any), opts ServerOptions) (*Server, error)
 	go func() {
 		// Pdeathsig fires when the thread that started the process exits,
 		// not the whole test process. Holding this thread until the server
-		// exits keeps the signal for the case it is meant for.
+		// exits keeps the signal for the case it is meant for. Without the
+		// unlock, Go ends the thread with this goroutine, which kills any
+		// other process that the thread started, such as a test's browser.
 		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
 		if err := s.Cmd.Start(); err != nil {
 			started <- err
 			close(s.done)
