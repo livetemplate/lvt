@@ -8,7 +8,14 @@
 // /account, where a user verifies their email or changes it. The links in
 // PocketBase's reset, verification and email change emails open these
 // pages, and opening a link changes nothing until the user presses its
-// button. A page shows what PocketBase's REST API would show
+// button. PocketBase's code email also gets a sign-in link,
+// which works in any browser and names the account with a signature. A
+// custom code email keeps its text, and its link
+// {APP_URL}/signin/code?otp={OTP_ID}&code={OTP}, written exactly so, gets
+// the signature. The
+// pages move a link's
+// token or code into a cookie and out of the address before PocketBase's
+// request log records it. A page shows what PocketBase's REST API would show
 // the signed-in user: the collection's list rule applies on the first read
 // and on every change.
 //

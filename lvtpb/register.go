@@ -289,6 +289,7 @@ func (s *server) appPages() ([]string, error) {
 }
 
 func (s *server) bindRoutes(se *core.ServeEvent) error {
+	se.Router.BindFunc(hideSecrets)
 	names, err := s.appPages()
 	if err != nil {
 		se.App.Logger().Error("lvtpb: list pages", "error", err)
@@ -339,11 +340,7 @@ func (s *server) bindRoutes(se *core.ServeEvent) error {
 		} else if ctrl, err = s.page(p.name, p.name, ""); err != nil {
 			return err
 		}
-		h := s.serve(p.name, p.name, ctrl)
-		if l, ok := emailLinkFor(p.name); ok {
-			h = s.openLink(l, h)
-		}
-		se.Router.Any(p.route, h)
+		se.Router.Any(p.route, s.opensLinks(p.name, s.serve(p.name, p.name, ctrl)))
 	}
 	se.Router.POST("/signout", s.signOut)
 	se.Router.POST("/lang", s.switchLanguage)

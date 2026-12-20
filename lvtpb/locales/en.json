@@ -31,6 +31,7 @@
   "code_title": "Enter your code",
   "code_hint": "Check your email for a sign-in code. It works for a few minutes.",
   "code": "Code",
+  "code_for": "Sign in to the account of",
   "start_again": "Start again",
   "verify_title": "Verify your email",
   "verify_button": "Verify my email",

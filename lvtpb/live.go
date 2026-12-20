@@ -59,6 +59,9 @@ type State struct {
 	// CodeSignIn is true on the account pages when the auth collection lets
 	// users sign in with a code sent by email.
 	CodeSignIn bool
+	// CodeFor is the email of the account on the code page that a sign-in
+	// link opened. The page then needs only a button, not the code.
+	CodeFor string
 	// OAuth2 lists the sites that the sign-in page offers to sign in with.
 	OAuth2 []OAuth2Provider
 	// Collection and Fields describe the collection of the generic page.

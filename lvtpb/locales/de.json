@@ -31,6 +31,7 @@
   "code_title": "Code eingeben",
   "code_hint": "In Ihrer E-Mail ist ein Anmeldecode. Er gilt ein paar Minuten.",
   "code": "Code",
+  "code_for": "Anmelden beim Konto von",
   "start_again": "Von vorn beginnen",
   "verify_title": "E-Mail bestätigen",
   "verify_button": "Meine E-Mail bestätigen",

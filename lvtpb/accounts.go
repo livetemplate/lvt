@@ -3,7 +3,9 @@ package lvtpb
 import (
 	"errors"
 	"fmt"
+	"html"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
@@ -30,20 +32,48 @@ var (
 	emailLinks = []emailLink{resetLink, verifyLink, emailChangeLink}
 )
 
-// emailLinkFor returns the email link that opens page, if any.
-func emailLinkFor(page string) (emailLink, bool) {
+// opensLinks wraps the route of page so that it opens the emailed links
+// that point at it.
+func (s *server) opensLinks(page string, h func(*core.RequestEvent) error) func(*core.RequestEvent) error {
+	if page == "signin-code" {
+		return s.openCodeLink(h)
+	}
 	for _, l := range emailLinks {
 		if l.page == page {
-			return l, true
+			return s.openLink(l, h)
 		}
 	}
-	return emailLink{}, false
+	return h
 }
 
 // bindAccountHooks points the links in PocketBase's reset, verification
-// and email change emails at lvtpb's pages. A custom email template keeps
-// its own links.
+// and email change emails at lvtpb's pages, and adds a sign-in link to its
+// code email. A custom email template keeps its own text; in a custom code
+// email, the link {APP_URL}/signin/code?otp={OTP_ID}&code={OTP} gets the
+// signature that names the account.
 func (s *server) bindAccountHooks() {
+	s.app.OnMailerRecordOTPSend(s.cfg.AuthCollection).BindFunc(func(e *core.MailerRecordEvent) error {
+		id, _ := e.Meta["otpId"].(string)
+		code, _ := e.Meta["password"].(string)
+		if id == "" {
+			return e.Next()
+		}
+		signed := html.EscapeString(s.appURL(codeLinkPath(e.Record, id, code)))
+		if e.Record.Collection().OTP.EmailTemplate == defaultOTPTemplate {
+			line := strings.ReplaceAll(pbOTPLine, core.EmailPlaceholderOTP, code)
+			if !strings.Contains(e.Message.HTML, line) {
+				e.App.Logger().Warn("lvtpb: PocketBase's code email changed, so it gets no sign-in link")
+			}
+			e.Message.HTML = strings.Replace(e.Message.HTML, line, line+
+				"\n<p><a class=\"btn\" href=\""+signed+"\" target=\"_blank\" rel=\"noopener\">Sign in</a></p>", 1)
+		} else {
+			plain := s.appURL("/signin/code?otp=" + id + "&code=" + code)
+			for _, p := range []string{html.EscapeString(plain), plain} {
+				e.Message.HTML = strings.ReplaceAll(e.Message.HTML, p, signed)
+			}
+		}
+		return e.Next()
+	})
 	for _, l := range emailLinks {
 		l.mailHook(s.app, s.cfg.AuthCollection).BindFunc(func(e *core.MailerRecordEvent) error {
 			if token, _ := e.Meta["token"].(string); token != "" {
@@ -53,6 +83,22 @@ func (s *server) bindAccountHooks() {
 			return e.Next()
 		})
 	}
+}
+
+// pbOTPLine is the line of PocketBase's default code email that holds the
+// code. The sign-in link goes after it.
+const pbOTPLine = "<p>Your one-time password is: <strong>" + core.EmailPlaceholderOTP + "</strong></p>"
+
+// defaultOTPTemplate is the code email of a new auth collection. PocketBase
+// keeps it unexported.
+var defaultOTPTemplate = core.NewAuthCollection("lvtpb").OTP.EmailTemplate
+
+// codeLinkPath opens /signin/code with an emailed code for rec, and the
+// signed email that the page names.
+func codeLinkPath(rec *core.Record, otpID, code string) string {
+	return "/signin/code?" + url.Values{
+		"otp": {otpID}, "code": {code}, "for": {rec.Email()}, "sig": {linkSignature(rec, otpID, rec.Email())},
+	}.Encode()
 }
 
 // openLink moves the token of an emailed link into a short-lived cookie
@@ -68,6 +114,26 @@ func (s *server) openLink(l emailLink, page func(*core.RequestEvent) error) func
 		http.SetCookie(e.Response, s.linkCookie(l, token, 30*60))
 		return redirect(e, "/"+l.page)
 	}
+}
+
+// secretParams are the query parameters of the links that the account
+// pages open: email links, sign-in links and the OAuth2 return.
+var secretParams = []string{"token", "code", "otp", "state", "for", "sig"}
+
+// hideSecrets removes secretParams from the address of each request after
+// its route ran. PocketBase's request log, written after the route, then
+// keeps no token or code. It acts on every route on purpose, PocketBase's
+// own included: a code or a state in an address is a secret on any route.
+// Only the log's copy changes, because the route has already run.
+func hideSecrets(e *core.RequestEvent) error {
+	err := e.Next()
+	if q := e.Request.URL.Query(); len(q) > 0 {
+		for _, p := range secretParams {
+			q.Del(p)
+		}
+		e.Request.URL.RawQuery = q.Encode()
+	}
+	return err
 }
 
 // linkCookie holds the token of l for its page only, or deletes it when

@@ -2,6 +2,9 @@ package lvtpb
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -177,7 +180,62 @@ func (c *authController) Mount(st State, ctx *livetemplate.Context) (State, erro
 		st.CodeSignIn = col.OTP.Enabled
 		st.OAuth2 = oauth2Providers(col)
 	}
+	if r := ctx.ConnectRequest(); ctx.Action() == "" && r != nil && r.URL.Path == "/signin/code" {
+		if step := signInStep(r); step.Get("code") != "" {
+			st.CodeFor = c.s.linkAccount(step)
+		}
+	}
 	return st, nil
+}
+
+// openCodeLink moves the values of an emailed sign-in link into the
+// sign-in cookie and reloads /signin/code without them. Opening the link
+// signs nobody in: mail scanners open links, so the page names the account
+// and has a button. The page checks no code: PocketBase's auth-with-otp
+// route does, with its own limit on wrong codes. A link from another
+// browser works too; an MFA step that this browser started stays when the
+// link is for its code.
+func (s *server) openCodeLink(page func(*core.RequestEvent) error) func(*core.RequestEvent) error {
+	return func(e *core.RequestEvent) error {
+		q := e.Request.URL.Query()
+		if e.Request.Method != http.MethodGet || q.Get("otp") == "" || q.Get("code") == "" {
+			return page(e)
+		}
+		step := url.Values{}
+		for _, k := range []string{"otp", "code", "for", "sig"} {
+			step.Set(k, q.Get(k))
+		}
+		if old := signInStep(e.Request); old.Get("otp") == q.Get("otp") && old.Get("mfa") != "" {
+			step.Set("mfa", old.Get("mfa"))
+		}
+		http.SetCookie(e.Response, s.signInStepCookie(step, signInStepAge))
+		return redirect(e, "/signin/code")
+	}
+}
+
+// linkSignature signs the email that a sign-in link names, for the OTP
+// otpID, with the account's tokenKey. Only the server can make it, so a
+// link that someone else built names no account; a new password or email
+// changes the tokenKey and ends it.
+func linkSignature(rec *core.Record, otpID, email string) string {
+	mac := hmac.New(sha256.New, []byte(rec.TokenKey()))
+	mac.Write([]byte(otpID + "\n" + email))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// linkAccount returns the email that the sign-in link in step names, when
+// its signature holds, or "".
+func (s *server) linkAccount(step url.Values) string {
+	email := step.Get("for")
+	col, err := s.authCollection()
+	if err != nil || email == "" {
+		return ""
+	}
+	rec, err := s.app.FindAuthRecordByEmail(col, email)
+	if err != nil || !hmac.Equal([]byte(step.Get("sig")), []byte(linkSignature(rec, step.Get("otp"), email))) {
+		return ""
+	}
+	return email
 }
 
 // errTooMany is the message for a sign-in step that PocketBase's rate
@@ -350,13 +408,27 @@ func (c *authController) SignInCode(st State, ctx *livetemplate.Context) (State,
 		c.s.flash(ctx, "error", "The code has expired. Ask for a new one.")
 		return st, ctx.Redirect("/signin", http.StatusSeeOther)
 	}
-	body := map[string]any{"otpId": step.Get("otp"), "password": strings.TrimSpace(ctx.GetString("code"))}
+	code := strings.TrimSpace(ctx.GetString("code"))
+	fromLink := code == ""
+	if fromLink {
+		code = step.Get("code")
+	}
+	body := map[string]any{"otpId": step.Get("otp"), "password": code}
 	if mfa := step.Get("mfa"); mfa != "" {
 		body["mfaId"] = mfa
 	}
 	ans, err := c.s.authRoute(ctx.Request(), "auth-with-otp", nil, body)
 	if err != nil {
 		return st, err
+	}
+	if fromLink && ans.Status == http.StatusBadRequest {
+		// The link's code was refused: show the code field again.
+		for _, k := range []string{"code", "for", "sig"} {
+			step.Del(k)
+		}
+		if err := ctx.SetCookie(c.s.signInStepCookie(step, signInStepAge)); err != nil {
+			return st, err
+		}
 	}
 	return st, signedIn(ctx, c.s, col, core.MFAMethodOTP, ans, "That code is wrong or has expired.", func(mfaID string) error {
 		if err := ctx.SetCookie(c.s.signInStepCookie(url.Values{"mfa": {mfaID}}, signInStepAge)); err != nil {
