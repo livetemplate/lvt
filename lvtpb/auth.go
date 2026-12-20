@@ -185,7 +185,7 @@ func (c *authController) Mount(st State, ctx *livetemplate.Context) (State, erro
 			st.CodeFor = c.s.linkAccount(step)
 		}
 	}
-	return st, nil
+	return c.s.mount(st, ctx.ConnectRequest()), nil
 }
 
 // openCodeLink moves the values of an emailed sign-in link into the

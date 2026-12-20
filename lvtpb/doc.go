@@ -38,6 +38,11 @@
 // shown at .Live.<name> in the same way. The filter is checked apart from
 // the list rule, so it can narrow what a user sees but never widen it.
 //
+// Config.Mount adds values to the State of every page, lvtpb's own pages
+// and the not-found page included, for example a notice in the layout:
+// st.Live["notice"] = []lvtpb.Row{{"text": "Test server"}}. It gets the
+// request that opened the page, so it can also read a cookie.
+//
 // A named query can expand relation fields, as ?expand= does in the REST
 // API: with Query("tasks").Expand("owner"), a row shows its owner's name as
 // {{with .expand}}{{with .owner}}{{.name}}{{end}}{{end}}. A related record

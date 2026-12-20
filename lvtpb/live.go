@@ -139,7 +139,18 @@ func (p *Page) Mount(st State, ctx *livetemplate.Context) (State, error) {
 			st.Fields = fieldNames(src.col)
 		}
 	}
-	return st, nil
+	return p.s.mount(st, ctx.ConnectRequest()), nil
+}
+
+// mount runs Config.Mount on st, when the app has one.
+func (s *server) mount(st State, r *http.Request) State {
+	if s.cfg.Mount == nil {
+		return st
+	}
+	if st.Live == nil {
+		st.Live = map[string][]Row{}
+	}
+	return s.cfg.Mount(st, r)
 }
 
 // show reads the first n rows of src into st and keeps them live: it

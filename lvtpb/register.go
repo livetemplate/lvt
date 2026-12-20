@@ -77,6 +77,14 @@ type Config struct {
 	// oldest rows: once a list is full, a new row is saved but does not
 	// show on the page, and the server log warns. Default: 500.
 	MaxRows int
+
+	// Mount adds to the State of every page after lvtpb fills it: the
+	// app's pages, lvtpb's own pages, such as /signin, and the not-found
+	// page. r is the request that opened the page; it can be nil. A layout
+	// or a page file then shows what Mount adds, such as rows in
+	// State.Live. Mount runs on each page load and WebSocket connect, so
+	// it must be fast. Default: nil.
+	Mount func(st State, r *http.Request) State
 }
 
 // DefaultMaxRows is the default of Config.MaxRows.
