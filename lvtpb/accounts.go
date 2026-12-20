@@ -59,8 +59,11 @@ func (s *server) bindAccountHooks() {
 			return e.Next()
 		}
 		signed := html.EscapeString(s.appURL(codeLinkPath(e.Record, id, code)))
-		if e.Record.Collection().OTP.EmailTemplate == defaultOTPTemplate() {
+		if e.Record.Collection().OTP.EmailTemplate == defaultOTPTemplate {
 			line := strings.ReplaceAll(pbOTPLine, core.EmailPlaceholderOTP, code)
+			if !strings.Contains(e.Message.HTML, line) {
+				e.App.Logger().Warn("lvtpb: PocketBase's code email changed, so it gets no sign-in link")
+			}
 			e.Message.HTML = strings.Replace(e.Message.HTML, line, line+
 				"\n<p><a class=\"btn\" href=\""+signed+"\" target=\"_blank\" rel=\"noopener\">Sign in</a></p>", 1)
 		} else {
@@ -88,9 +91,7 @@ const pbOTPLine = "<p>Your one-time password is: <strong>" + core.EmailPlacehold
 
 // defaultOTPTemplate is the code email of a new auth collection. PocketBase
 // keeps it unexported.
-func defaultOTPTemplate() core.EmailTemplate {
-	return core.NewAuthCollection("lvtpb").OTP.EmailTemplate
-}
+var defaultOTPTemplate = core.NewAuthCollection("lvtpb").OTP.EmailTemplate
 
 // codeLinkPath opens /signin/code with an emailed code for rec, and the
 // signed email that the page names.
@@ -121,7 +122,9 @@ var secretParams = []string{"token", "code", "otp", "state", "for", "sig"}
 
 // hideSecrets removes secretParams from the address of each request after
 // its route ran. PocketBase's request log, written after the route, then
-// keeps no token or code.
+// keeps no token or code. It acts on every route on purpose, PocketBase's
+// own included: a code or a state in an address is a secret on any route.
+// Only the log's copy changes, because the route has already run.
 func hideSecrets(e *core.RequestEvent) error {
 	err := e.Next()
 	if q := e.Request.URL.Query(); len(q) > 0 {

@@ -70,7 +70,7 @@ func TestAudit_OTPMail(t *testing.T) {
 	})
 
 	t.Run("the default email holds the code line", func(t *testing.T) {
-		if body := defaultOTPTemplate().Body; !strings.Contains(body, pbOTPLine) {
+		if body := defaultOTPTemplate.Body; !strings.Contains(body, pbOTPLine) {
 			t.Errorf("PocketBase's default code email no longer holds %q, so it gets no sign-in link:\n%s", pbOTPLine, body)
 		}
 	})

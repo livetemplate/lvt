@@ -11,7 +11,8 @@
 // button. PocketBase's code email also gets a sign-in link,
 // which works in any browser and names the account with a signature. A
 // custom code email keeps its text, and its link
-// {APP_URL}/signin/code?otp={OTP_ID}&code={OTP} gets the signature. The
+// {APP_URL}/signin/code?otp={OTP_ID}&code={OTP}, written exactly so, gets
+// the signature. The
 // pages move a link's
 // token or code into a cookie and out of the address before PocketBase's
 // request log records it. A page shows what PocketBase's REST API would show
