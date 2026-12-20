@@ -177,7 +177,63 @@ func (c *authController) Mount(st State, ctx *livetemplate.Context) (State, erro
 		st.CodeSignIn = col.OTP.Enabled
 		st.OAuth2 = oauth2Providers(col)
 	}
+	if r := ctx.ConnectRequest(); ctx.Action() == "" && r != nil && r.URL.Path == "/signin/code" {
+		if step := signInStep(r); step.Get("code") != "" {
+			st.CodeFor = c.s.codeFor(step.Get("otp"))
+		}
+	}
 	return st, nil
+}
+
+// openCodeLink moves the otpId and the code of an emailed sign-in link
+// into the sign-in cookie and reloads /signin/code without them. Opening
+// the link signs nobody in: mail scanners open links, so the page names
+// the account and has a button. A link from another browser works too; an
+// MFA step that this browser started stays when the link is for its code.
+func (s *server) openCodeLink(page func(*core.RequestEvent) error) func(*core.RequestEvent) error {
+	return func(e *core.RequestEvent) error {
+		q := e.Request.URL.Query()
+		otpID, code := q.Get("otp"), q.Get("code")
+		if e.Request.Method != http.MethodGet || otpID == "" || code == "" {
+			return page(e)
+		}
+		r := newRouteReply(e)
+		if s.codeFor(otpID) == "" {
+			s.flash(r, "error", "The code has expired. Ask for a new one.")
+			return r.send()
+		}
+		step := url.Values{"otp": {otpID}, "code": {code}}
+		if old := signInStep(e.Request); old.Get("otp") == otpID && old.Get("mfa") != "" {
+			step.Set("mfa", old.Get("mfa"))
+		}
+		_ = r.Redirect("/signin/code", http.StatusSeeOther)
+		if err := r.SetCookie(s.signInStepCookie(step, signInStepAge)); err != nil {
+			return err
+		}
+		return r.send()
+	}
+}
+
+// codeFor returns the email that the live code otpID of the auth
+// collection went to, or the account's email, or "". It needs no code: the otpId is only
+// in the email and in the cookie of the browser that asked for it.
+func (s *server) codeFor(otpID string) string {
+	col, err := s.authCollection()
+	if err != nil {
+		return ""
+	}
+	otp, err := s.app.FindOTPById(otpID)
+	if err != nil || otp.CollectionRef() != col.Id || otp.HasExpired(col.OTP.DurationTime()) {
+		return ""
+	}
+	if to := otp.SentTo(); to != "" {
+		return to
+	}
+	rec, err := s.app.FindRecordById(col, otp.RecordRef())
+	if err != nil {
+		return ""
+	}
+	return rec.Email()
 }
 
 // errTooMany is the message for a sign-in step that PocketBase's rate
@@ -350,13 +406,25 @@ func (c *authController) SignInCode(st State, ctx *livetemplate.Context) (State,
 		c.s.flash(ctx, "error", "The code has expired. Ask for a new one.")
 		return st, ctx.Redirect("/signin", http.StatusSeeOther)
 	}
-	body := map[string]any{"otpId": step.Get("otp"), "password": strings.TrimSpace(ctx.GetString("code"))}
+	code := strings.TrimSpace(ctx.GetString("code"))
+	fromLink := code == ""
+	if fromLink {
+		code = step.Get("code")
+	}
+	body := map[string]any{"otpId": step.Get("otp"), "password": code}
 	if mfa := step.Get("mfa"); mfa != "" {
 		body["mfaId"] = mfa
 	}
 	ans, err := c.s.authRoute(ctx.Request(), "auth-with-otp", nil, body)
 	if err != nil {
 		return st, err
+	}
+	if fromLink && ans.Status == http.StatusBadRequest {
+		// The link's code was refused: show the code field again.
+		step.Del("code")
+		if err := ctx.SetCookie(c.s.signInStepCookie(step, signInStepAge)); err != nil {
+			return st, err
+		}
 	}
 	return st, signedIn(ctx, c.s, col, core.MFAMethodOTP, ans, "That code is wrong or has expired.", func(mfaID string) error {
 		if err := ctx.SetCookie(c.s.signInStepCookie(url.Values{"mfa": {mfaID}}, signInStepAge)); err != nil {

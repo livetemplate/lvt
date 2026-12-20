@@ -38,9 +38,9 @@ func (s *server) user(t *testing.T, email string) map[string]any {
 	return items[0].(map[string]any)
 }
 
-// openOnly sends a plain GET for link, as a mail scanner does, and follows
-// no redirect.
-func openOnly(t *testing.T, s *server, link string) {
+// openOnly sends a plain GET for link, as a mail scanner does, follows no
+// redirect, and returns the status and the Location header.
+func openOnly(t *testing.T, s *server, link string) (int, string) {
 	t.Helper()
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Get(s.url(link))
@@ -48,6 +48,7 @@ func openOnly(t *testing.T, s *server, link string) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
+	return resp.StatusCode, resp.Header.Get("Location")
 }
 
 // TestAccounts_VerifyBeforeFirstSignIn: with the auth rule

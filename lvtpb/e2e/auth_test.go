@@ -86,13 +86,20 @@ func TestAuth_StaleMFAStepStartsOver(t *testing.T) {
 // otpCode is the code in the last code email to email, from the server log.
 func otpCode(t *testing.T, s *server, email string, after int) string {
 	t.Helper()
-	re := regexp.MustCompile(`(?s)MAIL to=` + regexp.QuoteMeta(email) + ` subject="OTP[^"]*" html=.*?<strong>(\d+)</strong>`)
+	return codeMail(t, s, email, after, `<strong>(\d+)</strong>`)
+}
+
+// codeMail waits for the code email number after+1 to email, from the
+// server log, and returns the first group of capture in its html.
+func codeMail(t *testing.T, s *server, email string, after int, capture string) string {
+	t.Helper()
+	re := regexp.MustCompile(`(?s)MAIL to=` + regexp.QuoteMeta(email) + ` subject="OTP[^"]*" html=.*?` + capture)
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		if m := re.FindAllStringSubmatch(s.log.String(), -1); len(m) > after {
 			return m[len(m)-1][1]
 		}
 	}
-	t.Fatalf("no code email to %s:\n%s", email, s.log.String())
+	t.Fatalf("no code email to %s with %s:\n%s", email, capture, s.log.String())
 	return ""
 }
 

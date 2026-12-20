@@ -55,7 +55,12 @@ func oauth2Providers(col *core.Collection) []OAuth2Provider {
 // from the app URL in PocketBase's settings, not from the request, because
 // the provider accepts only the URL registered with it.
 func (s *server) oauth2ReturnURL() string {
-	return strings.TrimSuffix(s.app.Settings().Meta.AppURL, "/") + oauth2ReturnPath
+	return s.appURL(oauth2ReturnPath)
+}
+
+// appURL is path on the app URL of PocketBase's settings.
+func (s *server) appURL(path string) string {
+	return strings.TrimSuffix(s.app.Settings().Meta.AppURL, "/") + path
 }
 
 // startOAuth2 sends the browser to the provider's sign-in page. It asks
