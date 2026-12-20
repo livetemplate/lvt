@@ -40,33 +40,45 @@ func clickSignIn() chromedp.Action {
 
 // TestSignInLink_OpensOnce: the link in the code email opens a page that
 // names the account, its button signs in, and the used link is refused.
+// For an account that was not verified, the sign-in gives it a new
+// password and so a new tokenKey: the used link then names no account.
 func TestSignInLink_OpensOnce(t *testing.T) {
-	s := startServer(t, "PB_OTP=true", "PB_MAIL_LOG=true")
-	b := newBrowser(t, startChrome(t))
-	if err := chromedp.Run(b.ctx, askCode(s, alice)); err != nil {
-		t.Fatal(err)
-	}
-	link, _, _ := codeLink(t, s, alice)
-	var html string
-	if err := chromedp.Run(b.ctx, openCodeLink(link),
-		chromedp.OuterHTML(`article`, &html, chromedp.ByQuery)); err != nil {
-		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
-	}
-	if !strings.Contains(html, alice) || strings.Contains(html, `name="code"`) {
-		t.Errorf("the page does not name the account with one button:\n%s", html)
-	}
-	if err := chromedp.Run(b.ctx, clickSignIn(),
-		e2etest.WaitForText(`[data-testid="auth-email"]`, alice, 10*time.Second)); err != nil {
-		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
-	}
+	for _, verified := range []bool{false, true} {
+		t.Run(fmt.Sprint("verified=", verified), func(t *testing.T) {
+			s := startServer(t, "PB_OTP=true", "PB_MAIL_LOG=true", fmt.Sprint("SEED_VERIFIED=", verified))
+			alloc := startChrome(t)
+			b := newBrowser(t, alloc)
+			if err := chromedp.Run(b.ctx, askCode(s, alice)); err != nil {
+				t.Fatal(err)
+			}
+			link, _, _ := codeLink(t, s, alice)
+			var html string
+			if err := chromedp.Run(b.ctx, openCodeLink(link),
+				chromedp.OuterHTML(`article`, &html, chromedp.ByQuery)); err != nil {
+				t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+			}
+			if !strings.Contains(html, alice) || strings.Contains(html, `name="code"`) {
+				t.Errorf("the page does not name the account with one button:\n%s", html)
+			}
+			if err := chromedp.Run(b.ctx, clickSignIn(),
+				e2etest.WaitForText(`[data-testid="auth-email"]`, alice, 10*time.Second)); err != nil {
+				t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+			}
 
-	again := newBrowser(t, startChrome(t))
-	if err := chromedp.Run(again.ctx, chromedp.Navigate(link),
-		e2etest.WaitForText(`body`, "The code has expired. Ask for a new one.", 10*time.Second)); err != nil {
-		t.Fatalf("a used link was not refused: %v\n%s", err, bodyHTML(t, again.ctx))
-	}
-	if html := bodyHTML(t, again.ctx); strings.Contains(html, `data-testid="auth-email"`) {
-		t.Errorf("a used link signed in:\n%s", html)
+			again := newBrowser(t, alloc)
+			used := chromedp.Tasks{chromedp.Navigate(link), chromedp.WaitVisible(`input[name="code"]`, chromedp.ByQuery)}
+			if verified {
+				used = chromedp.Tasks{openCodeLink(link), clickSignIn(),
+					e2etest.WaitForText(`body`, "That code is wrong or has expired.", 10*time.Second),
+					chromedp.WaitVisible(`input[name="code"]`, chromedp.ByQuery)}
+			}
+			if err := chromedp.Run(again.ctx, used); err != nil {
+				t.Fatalf("a used link was not refused: %v\n%s", err, bodyHTML(t, again.ctx))
+			}
+			if html := bodyHTML(t, again.ctx); strings.Contains(html, `data-testid="auth-email"`) || strings.Contains(html, "Sign in to the account of") {
+				t.Errorf("a used link signed in or names the account:\n%s", html)
+			}
+		})
 	}
 }
 
@@ -121,22 +133,41 @@ func TestSignInLink_OtherBrowser(t *testing.T) {
 	}
 }
 
-// TestSignInLink_SameAnswer: a link answers alike for an email with an
-// account and a wrong code, and for an email without one, whose otpId
-// PocketBase makes up. So a link never tells which emails have accounts.
-// A wrong code ends the code, and a forged cookie names no account.
-func TestSignInLink_SameAnswer(t *testing.T) {
+// TestSignInLink_OnlyOwnLinkNamesAccount: only a link from the server
+// names an account. A link that someone built, for an email without an
+// account or with another email in it, and a forged cookie, show the code
+// field. The page checks no code, so none of them uses up the right one.
+func TestSignInLink_OnlyOwnLinkNamesAccount(t *testing.T) {
 	s := startServer(t, "PB_OTP=true", "PB_MAIL_LOG=true")
-	b := newBrowser(t, startChrome(t))
+	alloc := startChrome(t)
+	b := newBrowser(t, alloc)
 	if err := chromedp.Run(b.ctx, askCode(s, alice)); err != nil {
 		t.Fatal(err)
 	}
-	link, path, code := codeLink(t, s, alice)
-	otpID := regexp.MustCompile(`otp=([^&]+)`).FindStringSubmatch(path)[1]
+	link, path, _ := codeLink(t, s, alice)
+	q, _ := url.ParseQuery(path[strings.Index(path, "?")+1:])
+	unknown := s.api(t, http.MethodPost, "/api/collections/users/request-otp", "", map[string]string{"email": "nobody@example.com"})
 
-	// A cookie that holds a wrong code names no account.
+	built := func(otp, email, sig string) string {
+		return "/signin/code?" + url.Values{"otp": {otp}, "code": {"12345678"}, "for": {email}, "sig": {sig}}.Encode()
+	}
+	for name, p := range map[string]string{
+		"unknown email": built(unknown["otpId"].(string), "nobody@example.com", q.Get("sig")),
+		"other email":   built(q.Get("otp"), bob, q.Get("sig")),
+		"no signature":  built(q.Get("otp"), alice, ""),
+	} {
+		other := newBrowser(t, alloc)
+		if err := chromedp.Run(other.ctx, chromedp.Navigate(chromeURL(s, p)),
+			chromedp.WaitVisible(`input[name="code"]`, chromedp.ByQuery)); err != nil {
+			t.Fatalf("%s: %v\n%s", name, err, bodyHTML(t, other.ctx))
+		}
+		if html := bodyHTML(t, other.ctx); strings.Contains(html, "Sign in to the account of") {
+			t.Errorf("%s: a built link names an account:\n%s", name, html)
+		}
+	}
+
 	req, _ := http.NewRequest(http.MethodGet, s.url("/signin/code"), nil)
-	req.AddCookie(&http.Cookie{Name: "lvtpb_signin", Value: "otp=" + otpID + "&code=00000000"})
+	req.AddCookie(&http.Cookie{Name: "lvtpb_signin", Value: url.Values{"otp": {q.Get("otp")}, "code": {"1"}, "for": {alice}, "sig": {"00"}}.Encode()})
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -144,30 +175,12 @@ func TestSignInLink_SameAnswer(t *testing.T) {
 	page, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if strings.Contains(string(page), alice) {
-		t.Errorf("a forged cookie named the account:\n%s", page)
+		t.Errorf("a forged cookie names the account:\n%s", page)
 	}
 
-	unknown := s.api(t, http.MethodPost, "/api/collections/users/request-otp", "", map[string]string{"email": "nobody@example.com"})
-	answers := map[string]string{}
-	for name, p := range map[string]string{
-		"wrong code":    "/signin/code?otp=" + otpID + "&code=00000000",
-		"unknown email": "/signin/code?otp=" + unknown["otpId"].(string) + "&code=00000000",
-	} {
-		status, to := openOnly(t, s, p)
-		answers[name] = fmt.Sprint(status, " ", to)
-	}
-	if answers["wrong code"] != answers["unknown email"] || answers["wrong code"] != "303 /signin" {
-		t.Errorf("the links answer %v, want 303 /signin for both", answers)
-	}
-
-	// The wrong guesses ended the code, so even the right link is refused.
-	if err := chromedp.Run(b.ctx, chromedp.Navigate(link),
-		e2etest.WaitForText(`body`, "The code has expired. Ask for a new one.", 10*time.Second)); err != nil {
-		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
-	}
-	if err := chromedp.Run(b.ctx, askCode(s, alice), enterCode(code),
-		e2etest.WaitForText(`body`, "That code is wrong or has expired.", 10*time.Second)); err != nil {
-		t.Fatalf("a guessed code still works: %v\n%s", err, bodyHTML(t, b.ctx))
+	if err := chromedp.Run(b.ctx, openCodeLink(link), clickSignIn(),
+		e2etest.WaitForText(`[data-testid="auth-email"]`, alice, 10*time.Second)); err != nil {
+		t.Fatalf("the right link stopped working: %v\n%s", err, bodyHTML(t, b.ctx))
 	}
 }
 

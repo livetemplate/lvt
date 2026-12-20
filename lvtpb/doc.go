@@ -9,9 +9,8 @@
 // PocketBase's reset, verification and email change emails open these
 // pages, and opening a link changes nothing until the user presses its
 // button. PocketBase's code email also gets a sign-in link,
-// /signin/code?otp=<otpId>&code=<code>, which works in any browser; a
-// custom code email can hold it as
-// {APP_URL}/signin/code?otp={OTP_ID}&code={OTP}. The pages move a link's
+// which works in any browser and names the account with a signature; a
+// custom code email keeps its text. The pages move a link's
 // token or code into a cookie and out of the address before PocketBase's
 // request log records it. A page shows what PocketBase's REST API would show
 // the signed-in user: the collection's list rule applies on the first read

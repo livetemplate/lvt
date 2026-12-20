@@ -56,7 +56,7 @@ func (s *server) bindAccountHooks() {
 		if id != "" && e.Record.Collection().OTP.EmailTemplate == defaultOTPTemplate() {
 			line := strings.ReplaceAll(pbOTPLine, core.EmailPlaceholderOTP, code)
 			e.Message.HTML = strings.Replace(e.Message.HTML, line, line+
-				"\n<p><a class=\"btn\" href=\""+html.EscapeString(s.appURL(codeLinkPath(id, code)))+"\" target=\"_blank\" rel=\"noopener\">Sign in</a></p>", 1)
+				"\n<p><a class=\"btn\" href=\""+html.EscapeString(s.appURL(codeLinkPath(e.Record, id, code)))+"\" target=\"_blank\" rel=\"noopener\">Sign in</a></p>", 1)
 		}
 		return e.Next()
 	})
@@ -81,10 +81,12 @@ func defaultOTPTemplate() core.EmailTemplate {
 	return core.NewAuthCollection("lvtpb").OTP.EmailTemplate
 }
 
-// codeLinkPath opens /signin/code with an emailed code. A custom code email
-// can hold the same link as {APP_URL}/signin/code?otp={OTP_ID}&code={OTP}.
-func codeLinkPath(otpID, code string) string {
-	return "/signin/code?" + url.Values{"otp": {otpID}, "code": {code}}.Encode()
+// codeLinkPath opens /signin/code with an emailed code for rec, and the
+// signed email that the page names.
+func codeLinkPath(rec *core.Record, otpID, code string) string {
+	return "/signin/code?" + url.Values{
+		"otp": {otpID}, "code": {code}, "for": {rec.Email()}, "sig": {linkSignature(rec, otpID, rec.Email())},
+	}.Encode()
 }
 
 // openLink moves the token of an emailed link into a short-lived cookie
@@ -104,7 +106,7 @@ func (s *server) openLink(l emailLink, page func(*core.RequestEvent) error) func
 
 // secretParams are the query parameters of the links that the account
 // pages open: email links, sign-in links and the OAuth2 return.
-var secretParams = []string{"token", "code", "otp", "state"}
+var secretParams = []string{"token", "code", "otp", "state", "for", "sig"}
 
 // hideSecrets removes secretParams from the address of each request after
 // its route ran. PocketBase's request log, written after the route, then
