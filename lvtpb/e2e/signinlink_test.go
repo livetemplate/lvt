@@ -1,6 +1,8 @@
 package e2e_test
 
 import (
+	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -119,22 +121,53 @@ func TestSignInLink_OtherBrowser(t *testing.T) {
 	}
 }
 
-// TestSignInLink_WrongCode: a link whose code PocketBase refuses shows the
-// error and the code field, and a typed code then signs in.
-func TestSignInLink_WrongCode(t *testing.T) {
+// TestSignInLink_SameAnswer: a link answers alike for an email with an
+// account and a wrong code, and for an email without one, whose otpId
+// PocketBase makes up. So a link never tells which emails have accounts.
+// A wrong code ends the code, and a forged cookie names no account.
+func TestSignInLink_SameAnswer(t *testing.T) {
 	s := startServer(t, "PB_OTP=true", "PB_MAIL_LOG=true")
 	b := newBrowser(t, startChrome(t))
 	if err := chromedp.Run(b.ctx, askCode(s, alice)); err != nil {
 		t.Fatal(err)
 	}
-	link, _, code := codeLink(t, s, alice)
-	wrong := regexp.MustCompile(`code=\d+`).ReplaceAllString(link, "code=00000000")
-	if err := chromedp.Run(b.ctx, openCodeLink(wrong), clickSignIn(),
-		e2etest.WaitForText(`body`, "That code is wrong or has expired.", 10*time.Second),
-		chromedp.WaitVisible(`input[name="code"]`, chromedp.ByQuery),
-		enterCode(code),
-		e2etest.WaitForText(`[data-testid="auth-email"]`, alice, 10*time.Second)); err != nil {
+	link, path, code := codeLink(t, s, alice)
+	otpID := regexp.MustCompile(`otp=([^&]+)`).FindStringSubmatch(path)[1]
+
+	// A cookie that holds a wrong code names no account.
+	req, _ := http.NewRequest(http.MethodGet, s.url("/signin/code"), nil)
+	req.AddCookie(&http.Cookie{Name: "lvtpb_signin", Value: "otp=" + otpID + "&code=00000000"})
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if strings.Contains(string(page), alice) {
+		t.Errorf("a forged cookie named the account:\n%s", page)
+	}
+
+	unknown := s.api(t, http.MethodPost, "/api/collections/users/request-otp", "", map[string]string{"email": "nobody@example.com"})
+	answers := map[string]string{}
+	for name, p := range map[string]string{
+		"wrong code":    "/signin/code?otp=" + otpID + "&code=00000000",
+		"unknown email": "/signin/code?otp=" + unknown["otpId"].(string) + "&code=00000000",
+	} {
+		status, to := openOnly(t, s, p)
+		answers[name] = fmt.Sprint(status, " ", to)
+	}
+	if answers["wrong code"] != answers["unknown email"] || answers["wrong code"] != "303 /signin" {
+		t.Errorf("the links answer %v, want 303 /signin for both", answers)
+	}
+
+	// The wrong guesses ended the code, so even the right link is refused.
+	if err := chromedp.Run(b.ctx, chromedp.Navigate(link),
+		e2etest.WaitForText(`body`, "The code has expired. Ask for a new one.", 10*time.Second)); err != nil {
 		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+	}
+	if err := chromedp.Run(b.ctx, askCode(s, alice), enterCode(code),
+		e2etest.WaitForText(`body`, "That code is wrong or has expired.", 10*time.Second)); err != nil {
+		t.Fatalf("a guessed code still works: %v\n%s", err, bodyHTML(t, b.ctx))
 	}
 }
 

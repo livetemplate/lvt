@@ -179,7 +179,7 @@ func (c *authController) Mount(st State, ctx *livetemplate.Context) (State, erro
 	}
 	if r := ctx.ConnectRequest(); ctx.Action() == "" && r != nil && r.URL.Path == "/signin/code" {
 		if step := signInStep(r); step.Get("code") != "" {
-			st.CodeFor = c.s.codeFor(step.Get("otp"))
+			st.CodeFor = c.s.linkAccount(step.Get("otp"), step.Get("code"))
 		}
 	}
 	return st, nil
@@ -198,7 +198,7 @@ func (s *server) openCodeLink(page func(*core.RequestEvent) error) func(*core.Re
 			return page(e)
 		}
 		r := newRouteReply(e)
-		if s.codeFor(otpID) == "" {
+		if s.linkAccount(otpID, code) == "" {
 			s.flash(r, "error", "The code has expired. Ask for a new one.")
 			return r.send()
 		}
@@ -214,16 +214,24 @@ func (s *server) openCodeLink(page func(*core.RequestEvent) error) func(*core.Re
 	}
 }
 
-// codeFor returns the email that the live code otpID of the auth
-// collection went to, or the account's email, or "". It needs no code: the otpId is only
-// in the email and in the cookie of the browser that asked for it.
-func (s *server) codeFor(otpID string) string {
+// linkAccount returns the email of the account that a sign-in link with
+// otpID and code signs in, or "". It answers alike for an unknown otpId,
+// an expired code and a wrong code, because request-otp gives anyone an
+// otpId for any email. A wrong code deletes the OTP: PocketBase limits
+// wrong codes only in its own route, so each code gets one guess here.
+func (s *server) linkAccount(otpID, code string) string {
 	col, err := s.authCollection()
 	if err != nil {
 		return ""
 	}
 	otp, err := s.app.FindOTPById(otpID)
 	if err != nil || otp.CollectionRef() != col.Id || otp.HasExpired(col.OTP.DurationTime()) {
+		return ""
+	}
+	if !otp.ValidatePassword(code) {
+		if err := s.app.Delete(otp); err != nil {
+			s.app.Logger().Error("lvtpb: delete a guessed OTP", "error", err)
+		}
 		return ""
 	}
 	if to := otp.SentTo(); to != "" {
