@@ -48,15 +48,26 @@ func (s *server) opensLinks(page string, h func(*core.RequestEvent) error) func(
 
 // bindAccountHooks points the links in PocketBase's reset, verification
 // and email change emails at lvtpb's pages, and adds a sign-in link to its
-// code email. A custom email template keeps its own text.
+// code email. A custom email template keeps its own text; in a custom code
+// email, the link {APP_URL}/signin/code?otp={OTP_ID}&code={OTP} gets the
+// signature that names the account.
 func (s *server) bindAccountHooks() {
 	s.app.OnMailerRecordOTPSend(s.cfg.AuthCollection).BindFunc(func(e *core.MailerRecordEvent) error {
 		id, _ := e.Meta["otpId"].(string)
 		code, _ := e.Meta["password"].(string)
-		if id != "" && e.Record.Collection().OTP.EmailTemplate == defaultOTPTemplate() {
+		if id == "" {
+			return e.Next()
+		}
+		signed := html.EscapeString(s.appURL(codeLinkPath(e.Record, id, code)))
+		if e.Record.Collection().OTP.EmailTemplate == defaultOTPTemplate() {
 			line := strings.ReplaceAll(pbOTPLine, core.EmailPlaceholderOTP, code)
 			e.Message.HTML = strings.Replace(e.Message.HTML, line, line+
-				"\n<p><a class=\"btn\" href=\""+html.EscapeString(s.appURL(codeLinkPath(e.Record, id, code)))+"\" target=\"_blank\" rel=\"noopener\">Sign in</a></p>", 1)
+				"\n<p><a class=\"btn\" href=\""+signed+"\" target=\"_blank\" rel=\"noopener\">Sign in</a></p>", 1)
+		} else {
+			plain := s.appURL("/signin/code?otp=" + id + "&code=" + code)
+			for _, p := range []string{html.EscapeString(plain), plain} {
+				e.Message.HTML = strings.ReplaceAll(e.Message.HTML, p, signed)
+			}
 		}
 		return e.Next()
 	})

@@ -184,20 +184,37 @@ func TestSignInLink_OnlyOwnLinkNamesAccount(t *testing.T) {
 	}
 }
 
-// TestSignInLink_CustomTemplateKept: a code email with its own template
-// gets no link added.
-func TestSignInLink_CustomTemplateKept(t *testing.T) {
+// TestSignInLink_CustomTemplate: a code email with its own template keeps
+// its text and gets no link added. A link to /signin/code in it gets the
+// signature and signs in.
+func TestSignInLink_CustomTemplate(t *testing.T) {
 	s := startServer(t, "PB_OTP=true", "PB_MAIL_LOG=true")
 	token, _ := s.signInAPI(t, "_superusers", admin, adminPw)
-	s.api(t, http.MethodPatch, "/api/collections/users", token, map[string]any{
-		"otp": map[string]any{"emailTemplate": map[string]string{
-			"subject": "OTP for you", "body": "<p>Your one-time password is: <b>{OTP}</b></p>",
-		}},
-	})
+	setBody := func(body string) {
+		s.api(t, http.MethodPatch, "/api/collections/users", token, map[string]any{
+			"otp": map[string]any{"emailTemplate": map[string]string{"subject": "OTP for you", "body": body}},
+		})
+	}
+
+	setBody("<p>Dein Code: <b>{OTP}</b></p>")
 	s.api(t, http.MethodPost, "/api/collections/users/request-otp", "", map[string]string{"email": alice})
 	if body := codeMail(t, s, alice, 0, `<body>(.*?)</body>`); strings.Contains(body, "/signin/code") ||
-		!regexp.MustCompile(`^\s*<p>Your one-time password is: <b>\d+</b></p>\s*$`).MatchString(body) {
+		!regexp.MustCompile(`^\s*<p>Dein Code: <b>\d+</b></p>\s*$`).MatchString(body) {
 		t.Errorf("a custom template changed: %s", body)
+	}
+
+	setBody(`<p><a href="{APP_URL}/signin/code?otp={OTP_ID}&code={OTP}">Anmelden</a></p>`)
+	b := newBrowser(t, startChrome(t))
+	if err := chromedp.Run(b.ctx, askCode(s, bob)); err != nil {
+		t.Fatal(err)
+	}
+	link, _, _ := codeLink(t, s, bob)
+	if !strings.Contains(link, "sig=") {
+		t.Fatalf("the custom link got no signature: %s", link)
+	}
+	if err := chromedp.Run(b.ctx, openCodeLink(link), clickSignIn(),
+		e2etest.WaitForText(`[data-testid="auth-email"]`, bob, 10*time.Second)); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
 	}
 }
 
