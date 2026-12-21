@@ -67,7 +67,7 @@ func (s *server) appURL(path string) string {
 // PocketBase's auth-methods route for the provider's URL with a fresh state
 // and PKCE verifier, and keeps both in a cookie for the return.
 func (s *server) startOAuth2(e *core.RequestEvent) error {
-	if crossSite(e.Request) {
+	if s.crossSite(e.Request) {
 		return e.ForbiddenError("Sign in from this site.", nil)
 	}
 	r := newRouteReply(e)

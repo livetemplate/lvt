@@ -182,6 +182,9 @@ type server struct {
 	pages    fs.FS
 	messages map[string]map[string]string // by language, then key
 	auth     *livetemplate.CookieAuthenticator
+	// origins are the LVT_ALLOWED_ORIGINS that crossSite accepts, as core
+	// does for page actions.
+	origins []string
 
 	mu       sync.Mutex
 	handlers map[string]livetemplate.LiveHandler
@@ -285,7 +288,11 @@ func newServer(app core.App, cfg Config) (*server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &server{app: app, cfg: cfg, pages: pages, messages: messages, handlers: map[string]livetemplate.LiveHandler{}}
+	env, err := livetemplate.LoadEnvConfig()
+	if err != nil {
+		return nil, err
+	}
+	s := &server{app: app, cfg: cfg, pages: pages, messages: messages, origins: env.AllowedOrigins, handlers: map[string]livetemplate.LiveHandler{}}
 	s.auth = livetemplate.NewCookieAuthenticator(cfg.CookieName, s.lookupToken)
 	s.notFoundPage = sync.OnceValues(s.parseNotFoundPage)
 	return s, nil
