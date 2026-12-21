@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"ganigeorgiev.com/pocketbase/dbx"
@@ -127,26 +128,32 @@ func requestCookie(r *http.Request, name string) string {
 // POST, so it works from a form on any page. Core's origin check guards the
 // page actions but not this route, so it refuses a post from another site.
 func (s *server) signOut(e *core.RequestEvent) error {
-	if crossSite(e.Request) {
+	if s.crossSite(e.Request) {
 		return e.ForbiddenError("Sign out from this site.", nil)
 	}
 	http.SetCookie(e.Response, s.authCookie("", -1))
 	return redirect(e, "/signin")
 }
 
-// crossSite reports whether r came from a page on another origin. It
-// trusts the browser's Sec-Fetch-Site header, which a proxy does not
-// change, and otherwise compares the Origin header with the Host.
-// "same-site" also covers sibling subdomains, so it gets the Origin check.
-// A request with neither header (an old browser, curl) passes.
-func crossSite(r *http.Request) bool {
+// crossSite reports whether r came from a page on another origin. An
+// origin listed in LVT_ALLOWED_ORIGINS, which core's origin check also
+// accepts, is not another origin. Otherwise it trusts the browser's
+// Sec-Fetch-Site header, which a proxy does not change, and then compares
+// the Origin header with the Host. "same-site" also covers sibling
+// subdomains, so it gets the Origin check. Browsers send Sec-Fetch-Site only
+// to https and localhost, so a page served over plain http gets the Origin
+// check too. A request with neither header (an old browser, curl) passes.
+func (s *server) crossSite(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin != "" && slices.Contains(s.origins, origin) {
+		return false
+	}
 	switch r.Header.Get("Sec-Fetch-Site") {
 	case "cross-site":
 		return true
 	case "same-origin", "none":
 		return false
 	}
-	origin := r.Header.Get("Origin")
 	if origin == "" {
 		return false
 	}

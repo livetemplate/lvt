@@ -227,7 +227,7 @@ func (s *server) setLanguage(st *State, r *http.Request) {
 // switchLanguage handles the language switch: it keeps the choice in a
 // cookie for a year and sends the visitor back to the page they were on.
 func (s *server) switchLanguage(e *core.RequestEvent) error {
-	if crossSite(e.Request) {
+	if s.crossSite(e.Request) {
 		return e.ForbiddenError("", nil)
 	}
 	to := e.Request.PostFormValue("to")
