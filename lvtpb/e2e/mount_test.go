@@ -1,8 +1,11 @@
 package e2e_test
 
 import (
+	"bytes"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -50,5 +53,65 @@ func TestMountHook_EveryPage(t *testing.T) {
 		if got != c.path {
 			t.Errorf("%s: Mount added %q, want the page's path", c.path, got)
 		}
+	}
+}
+
+// TestRemount_RunsMountOnOpenPages: lvtpb.Remount runs Mount again on an
+// open page and the page shows the new value with no reload. Its live
+// list keeps one realtime subscriber however often it remounts, and a
+// remount of another page does not reach it.
+func TestRemount_RunsMountOnOpenPages(t *testing.T) {
+	pages := t.TempDir()
+	if err := os.CopyFS(pages, os.DirFS(pagesDir)); err != nil {
+		t.Fatal(err)
+	}
+	// lvtpb's own layout, which the sign-in steps need, with the count.
+	layout, err := os.ReadFile(filepath.Join("..", "templates", "layout.tmpl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout = bytes.Replace(layout, []byte("<body>"), []byte(`<body>{{range .Live.remounts}}<p data-testid="remounts">{{.n}}</p>{{end}}`), 1)
+	if err := os.WriteFile(filepath.Join(pages, "layout.tmpl"), layout, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := startServer(t, "PB_MOUNT_HOOK=true", "PB_TEST_ROUTES=true", "PAGES="+pages)
+	b := newBrowser(t, startChrome(t))
+	if err := signIn(b.ctx, s, alice, alicePw); err != nil {
+		t.Fatal(err)
+	}
+	if err := chromedp.Run(b.ctx,
+		chromedp.Navigate(chromeURL(s, "/tasks")), waitReady(),
+		e2etest.WaitForText(`[data-testid="remounts"]`, "0", 10*time.Second)); err != nil {
+		t.Fatalf("open /tasks: %v\n%s", err, bodyHTML(t, b.ctx))
+	}
+	clients := brokerClients(t, s)
+	remount := func(page string) {
+		t.Helper()
+		res, err := http.Post(s.url("/test/remount/"+page), "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusNoContent {
+			t.Fatalf("remount %s: status %d", page, res.StatusCode)
+		}
+	}
+	remount("hello") // nobody has /hello open: no error, and /tasks stays
+	time.Sleep(time.Second)
+	var shown string
+	if err := chromedp.Run(b.ctx, chromedp.Text(`[data-testid="remounts"]`, &shown, chromedp.ByQuery)); err != nil {
+		t.Fatal(err)
+	}
+	if shown != "0" {
+		t.Errorf("a remount of /hello reached /tasks: it shows %q", shown)
+	}
+	for n := 2; n <= 4; n++ {
+		remount("tasks")
+		if err := chromedp.Run(b.ctx, e2etest.WaitForText(`[data-testid="remounts"]`, strconv.Itoa(n), 10*time.Second)); err != nil {
+			t.Fatalf("remount %d did not show: %v\n%s", n, err, bodyHTML(t, b.ctx))
+		}
+	}
+	if got := brokerClients(t, s); got != clients {
+		t.Errorf("realtime subscribers: %d before the remounts, %d after", clients, got)
 	}
 }

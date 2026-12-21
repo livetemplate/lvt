@@ -33,8 +33,11 @@
 //	PB_REFUSE_HOOK  "true" refuses every password sign-in with 403 in
 //	                OnRecordAuthWithPasswordRequest, before the password check
 //	PB_TEST_ROUTES  "true" adds POST /test/mark-done/{id}, which saves a task
-//	                with app.Save as a cron job would, and GET
-//	                /test/broker-clients, the number of realtime subscribers
+//	                with app.Save as a cron job would, GET
+//	                /test/broker-clients, the number of realtime subscribers,
+//	                and POST /test/remount/{page}, which counts one more
+//	                remount and calls lvtpb.Remount; with PB_MOUNT_HOOK, each
+//	                page also gets the row "remounts" with that count
 package main
 
 import (
@@ -46,6 +49,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"ganigeorgiev.com/pocketbase/pocketbase"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
@@ -54,6 +58,9 @@ import (
 	"github.com/livetemplate/lvt/lvtpb"
 	"github.com/livetemplate/lvt/lvtpb/internal/fakeoidc"
 )
+
+// remounts counts the calls of POST /test/remount/{page}.
+var remounts atomic.Int64
 
 func main() {
 	app := pocketbase.NewWithConfig(pocketbase.Config{
@@ -83,6 +90,7 @@ func main() {
 				path = r.URL.Path
 			}
 			st.Live["mount"] = []lvtpb.Row{{"path": path}}
+			st.Live["remounts"] = []lvtpb.Row{{"n": remounts.Load()}}
 			return st
 		}
 	}
@@ -108,6 +116,13 @@ func main() {
 			// The number of realtime subscribers, which live lists are.
 			se.Router.GET("/test/broker-clients", func(e *core.RequestEvent) error {
 				return e.String(http.StatusOK, strconv.Itoa(e.App.SubscriptionsBroker().TotalClients()))
+			})
+			se.Router.POST("/test/remount/{page}", func(e *core.RequestEvent) error {
+				remounts.Add(1)
+				if err := lvtpb.Remount(e.App, e.Request.PathValue("page")); err != nil {
+					return err
+				}
+				return e.NoContent(http.StatusNoContent)
 			})
 			se.Router.POST("/test/mark-done/{id}", func(e *core.RequestEvent) error {
 				rec, err := e.App.FindRecordById("tasks", e.Request.PathValue("id"))
