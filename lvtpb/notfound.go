@@ -59,6 +59,7 @@ func (s *server) writeNotFound(w http.ResponseWriter, r *http.Request) {
 		st.Guest = auth != nil && s.cfg.GuestCollection != "" && auth.Collection().Name == s.cfg.GuestCollection
 	}
 	s.setLanguage(&st, r)
+	st = s.mount(st, r)
 	// Rendered before the status is sent, so a page that fails still
 	// leaves room for a plain 404.
 	var page bytes.Buffer

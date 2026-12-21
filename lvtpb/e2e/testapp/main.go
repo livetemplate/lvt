@@ -74,7 +74,20 @@ func main() {
 		controllers["tickets"] = &ticketsController{app: app}
 		guestCollection = "guests"
 	}
+	var mount func(lvtpb.State, *http.Request) lvtpb.State
+	if os.Getenv("PB_MOUNT_HOOK") == "true" {
+		// Every page names the path of the request that opened it.
+		mount = func(st lvtpb.State, r *http.Request) lvtpb.State {
+			path := "no request"
+			if r != nil {
+				path = r.URL.Path
+			}
+			st.Live["mount"] = []lvtpb.Row{{"path": path}}
+			return st
+		}
+	}
 	lvtpb.Register(app, lvtpb.Config{
+		Mount:           mount,
 		Pages:           os.DirFS(envOr("PAGES", "pages")),
 		Controllers:     controllers,
 		GuestCollection: guestCollection,
