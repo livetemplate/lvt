@@ -80,10 +80,13 @@ type Config struct {
 
 	// Mount adds to the State of every page after lvtpb fills it: the
 	// app's pages, lvtpb's own pages, such as /signin, and the not-found
-	// page. r is the request that opened the page; it can be nil. A layout
-	// or a page file then shows what Mount adds, such as rows in
-	// State.Live. Mount runs on each page load and WebSocket connect, so
-	// it must be fast. Default: nil.
+	// page. A page whose Mount fails does not run it. r is the request
+	// that opened the page: on a WebSocket connect it is the upgrade
+	// request, and it can be nil. A layout or a page file then shows what
+	// Mount adds, such as rows in State.Live. Mount gets a State for this
+	// page only, so it must put new rows in State.Live, not rows that it
+	// keeps and shares between pages. Mount runs on each page load and
+	// WebSocket connect, so it must be fast. Default: nil.
 	Mount func(st State, r *http.Request) State
 }
 
