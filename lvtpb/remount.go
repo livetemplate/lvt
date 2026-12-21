@@ -24,8 +24,9 @@ func remountTopic(page string) string {
 // Remount runs Mount again on every open copy of the named page, such as
 // "admin" or "{team}/board", and sends each its changes. Use it when data
 // that the page's Mount reads changed outside PocketBase's records, which
-// the live lists already follow. It does nothing before the app serves, or
-// when nobody has opened the page since the app started.
+// the live lists already follow. It does nothing before the app serves,
+// when nobody has opened the page since the app started, or when no page
+// has that name: a test of the page shows a wrong name.
 func Remount(app core.App, page string) error {
 	s, ok := app.Store().Get(storeKey).(*server)
 	if !ok {
