@@ -164,10 +164,8 @@ github.com/ledongthuc/pdf v0.0.0-20220302134840-0c2507a12d80 h1:6Yzfa6GP0rIo/kUL
 github.com/ledongthuc/pdf v0.0.0-20220302134840-0c2507a12d80/go.mod h1:imJHygn/1yfhB7XSJJKlFZKl/J+dCPAknuiaGOshXAs=
 github.com/leodido/go-urn v1.4.0 h1:WT9HwE9SGECu3lg4d/dIA+jxlljEa1/ffXKmRjqdmIQ=
 github.com/leodido/go-urn v1.4.0/go.mod h1:bvxc+MVxLKB4z00jd1z+Dvzr47oO32F/QSNjSBOlFxI=
-github.com/livetemplate/livetemplate v0.39.9 h1:SXHBPRcgHckYwHbw7dpYXfSjMpcNPbSxEeB+8y97mHs=
-github.com/livetemplate/livetemplate v0.39.9/go.mod h1:LY9C4d3AA4XXRb9T17FWUzTnbubMCi7bKJl8cC1KAec=
-github.com/livetemplate/lvt/components v0.15.1 h1:NjckUyfhHQQumSnDMOAFMRjFNtaeedCaHRDOEpTkT34=
-github.com/livetemplate/lvt/components v0.15.1/go.mod h1:GY4rr7afe+doQh0I3+ADwyf8elTQft4trNnw5hj3pKM=
+github.com/livetemplate/livetemplate v0.39.10 h1:MATVJ8Iwt+NNPCY2irU2e0s/WwqosGiK5Qu9IWozAgg=
+github.com/livetemplate/livetemplate v0.39.10/go.mod h1:LY9C4d3AA4XXRb9T17FWUzTnbubMCi7bKJl8cC1KAec=
 github.com/livetemplate/lvt/components v0.15.2 h1:Xyujo0eQfZdWtSSSji04qlEmpfPGEPx2aBRVs+7WwhI=
 github.com/livetemplate/lvt/components v0.15.2/go.mod h1:GY4rr7afe+doQh0I3+ADwyf8elTQft4trNnw5hj3pKM=
 github.com/lucasb-eyer/go-colorful v1.2.0 h1:1nnpGOrhyZZuNyfu1QjKiUICQ74+3FNCN69Aj6K7nkY=
