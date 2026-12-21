@@ -63,7 +63,9 @@ func (s *server) authPath(name string) string {
 
 // serveRoute sends a request to the app's own router, as the visitor who
 // sent from (127.0.0.1 when from is nil, as over a WebSocket), signed in
-// as auth when auth is not nil. It returns the status and the body.
+// as auth when auth is not nil. With more than one language, its
+// Accept-Language is the language of the visitor's pages. It returns the
+// status and the body.
 func (s *server) serveRoute(from *http.Request, auth *core.Record, method, path string, body io.Reader, contentType string) (int, []byte, error) {
 	h := s.recordRoutes()
 	if h == nil {
@@ -71,6 +73,7 @@ func (s *server) serveRoute(from *http.Request, auth *core.Record, method, path 
 	}
 	req := httptest.NewRequest(method, path, body)
 	setVisitor(req, from)
+	s.routeLanguage(req, from)
 	req.Header.Set("Content-Type", contentType)
 	if auth != nil {
 		token, err := auth.NewAuthToken()
@@ -82,6 +85,16 @@ func (s *server) serveRoute(from *http.Request, auth *core.Record, method, path 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec.Code, rec.Body.Bytes(), nil
+}
+
+// routeLanguage sets req's Accept-Language to the language of from's
+// pages when the app has more than one language. A route's hooks then see
+// the language that the visitor picked with the switch, whose cookie is
+// not passed on.
+func (s *server) routeLanguage(req, from *http.Request) {
+	if from != nil && len(s.cfg.Languages) > 1 {
+		req.Header.Set("Accept-Language", s.language(from))
+	}
 }
 
 // setVisitor gives req the address and headers of from, or 127.0.0.1 when

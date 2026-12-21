@@ -30,3 +30,27 @@ func TestSetVisitor_LeavesOutHandshake(t *testing.T) {
 		}
 	}
 }
+
+// TestRouteLanguage: a route called from a page gets the page's language
+// as Accept-Language, also when the visitor picked it with the switch,
+// and keeps the visitor's own header when the app has one language.
+func TestRouteLanguage(t *testing.T) {
+	from := httptest.NewRequest(http.MethodPost, "/signin", nil)
+	from.Header.Set("Accept-Language", "de-DE,de;q=0.9")
+	from.AddCookie(&http.Cookie{Name: langCookie, Value: "en"})
+	for _, c := range []struct {
+		langs []string
+		want  string
+	}{
+		{[]string{"de", "en"}, "en"},
+		{[]string{"en"}, "de-DE,de;q=0.9"},
+	} {
+		s := &server{cfg: Config{Languages: c.langs}}
+		req := httptest.NewRequest(http.MethodPost, "/api/collections/users/request-otp", nil)
+		setVisitor(req, from)
+		s.routeLanguage(req, from)
+		if got := req.Header.Get("Accept-Language"); got != c.want {
+			t.Errorf("languages %v: Accept-Language %q, want %q", c.langs, got, c.want)
+		}
+	}
+}
