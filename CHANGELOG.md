@@ -5,6 +5,15 @@ All notable changes to the LVT CLI will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.15.3] - 2026-12-21
+
+### Changes
+
+- feat(lvtpb): Remount runs Mount again on a page's open copies (#411) (34a7be7)
+- fix: use LiveTemplate v0.39.9, where live updates escape each value for its place (#410) (b51639e)
+
+
+
 ## [v0.15.2] - 2026-12-21
 
 ### Changes
