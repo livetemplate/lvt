@@ -31,26 +31,42 @@ func TestSetVisitor_LeavesOutHandshake(t *testing.T) {
 	}
 }
 
-// TestRouteLanguage: a route called from a page gets the page's language
-// as Accept-Language, also when the visitor picked it with the switch,
-// and keeps the visitor's own header when the app has one language.
-func TestRouteLanguage(t *testing.T) {
-	from := httptest.NewRequest(http.MethodPost, "/signin", nil)
-	from.Header.Set("Accept-Language", "de-DE,de;q=0.9")
-	from.AddCookie(&http.Cookie{Name: langCookie, Value: "en"})
+// TestServeRoute_Language: a route called from a page gets the page's
+// language as Accept-Language: the switch's cookie, then the browser's
+// header, then the default (also with no request). With one language the
+// visitor's own header is passed on.
+func TestServeRoute_Language(t *testing.T) {
+	from := func(accept, cookie string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/signin", nil)
+		r.Header.Set("Accept-Language", accept)
+		if cookie != "" {
+			r.AddCookie(&http.Cookie{Name: langCookie, Value: cookie})
+		}
+		return r
+	}
 	for _, c := range []struct {
+		name  string
 		langs []string
+		from  *http.Request
 		want  string
 	}{
-		{[]string{"de", "en"}, "en"},
-		{[]string{"en"}, "de-DE,de;q=0.9"},
+		{"cookie wins", []string{"de", "en"}, from("de-DE,de;q=0.9", "en"), "en"},
+		{"header", []string{"de", "en"}, from("en-GB,en;q=0.9", ""), "en"},
+		{"unknown cookie", []string{"de", "en"}, from("en-GB", "fr"), "en"},
+		{"no request", []string{"de", "en"}, nil, "de"},
+		{"one language", []string{"en"}, from("de-DE,de;q=0.9", "en"), "de-DE,de;q=0.9"},
 	} {
-		s := &server{cfg: Config{Languages: c.langs}}
-		req := httptest.NewRequest(http.MethodPost, "/api/collections/users/request-otp", nil)
-		setVisitor(req, from)
-		s.routeLanguage(req, from)
-		if got := req.Header.Get("Accept-Language"); got != c.want {
-			t.Errorf("languages %v: Accept-Language %q, want %q", c.langs, got, c.want)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			var got string
+			s := &server{cfg: Config{Languages: c.langs}, srv: &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				got = r.Header.Get("Accept-Language")
+			})}}
+			if _, _, err := s.serveRoute(c.from, nil, http.MethodPost, "/api/collections/users/request-otp", nil, "application/json"); err != nil {
+				t.Fatal(err)
+			}
+			if got != c.want {
+				t.Errorf("Accept-Language %q, want %q", got, c.want)
+			}
+		})
 	}
 }
