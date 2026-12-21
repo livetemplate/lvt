@@ -43,6 +43,11 @@
 // st.Live["notice"] = []lvtpb.Row{{"text": "Test server"}}. It gets the
 // request that opened the page, so it can also read a cookie.
 //
+// Remount(app, "admin") runs Mount again on every open copy of the page
+// named admin and sends each its changes. Use it when data that Mount
+// reads changed outside PocketBase's records, which live lists follow by
+// themselves: a value that Config.Mount reads, for example.
+//
 // A named query can expand relation fields, as ?expand= does in the REST
 // API: with Query("tasks").Expand("owner"), a row shows its owner's name as
 // {{with .expand}}{{with .owner}}{{.name}}{{end}}{{end}}. A related record

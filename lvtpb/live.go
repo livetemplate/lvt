@@ -86,6 +86,7 @@ type wakeup struct{}
 //	}
 type Page struct {
 	s          *server
+	name       string               // the page's name, which Remount takes
 	collection string               // the collection named like the page, or ""
 	queries    map[string]*QueryDef // the other live lists the page's template uses
 	params     []string             // the path parameters of the page's route
@@ -129,6 +130,9 @@ func (p *Page) Mount(st State, ctx *livetemplate.Context) (State, error) {
 	st.Live = map[string][]Row{}
 	st.Params = p.pathParams(ctx.ConnectRequest())
 	st.QueryParams = queryParams(ctx.ConnectRequest())
+	if err := ctx.Subscribe(remountTopic(p.name)); err != nil {
+		return st, err
+	}
 	for _, src := range p.sources() {
 		src = bind(src, st.Params)
 		if err := p.show(ctx, &st, src, auth, p.s.window(src, st)); err != nil {

@@ -166,6 +166,7 @@ func Register(app core.App, cfg Config) {
 		}
 		s.bindHooks()
 		s.bindAccountHooks()
+		se.App.Store().Set(storeKey, s)
 		// PocketBase builds its mux in the last handler of this event, and
 		// starts serving only after the event returns. Page writes read
 		// se.Server.Handler then, after every OnServe handler has run.
@@ -263,7 +264,7 @@ func (s *server) page(name, template, collection string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := Page{s: s, collection: collection, queries: pageQueries(text, s.cfg.Live, collection), params: pageParams(name)}
+	p := Page{s: s, name: name, collection: collection, queries: pageQueries(text, s.cfg.Live, collection), params: pageParams(name)}
 	ctrl, ok := s.cfg.Controllers[name]
 	if !ok {
 		return &p, nil
@@ -443,6 +444,7 @@ func (s *server) handler(key, page string, ctrl any) (livetemplate.LiveHandler, 
 	opts := []livetemplate.Option{
 		livetemplate.WithParseFS(s.pages, "layout.tmpl", page+".tmpl"),
 		livetemplate.WithAuthenticator(s.auth),
+		livetemplate.WithTopicACL(allowRemountTopic),
 	}
 	if pg, ok := ctrl.(pager); ok {
 		opts = append(opts, s.uploadOptions(pg.lvtpbPage().collection)...)
