@@ -2,6 +2,7 @@ package testing
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"log"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -17,17 +19,11 @@ import (
 	"time"
 
 	"github.com/chromedp/chromedp"
+	"github.com/livetemplate/livetemplate"
 )
 
 const (
-	// defaultClientCDNURL is the unpkg.com URL for the latest LiveTemplate client library.
-	// Override with the LVT_CLIENT_CDN_URL environment variable to pin a specific version.
-	defaultClientCDNURL = "https://unpkg.com/@livetemplate/client@latest/dist/livetemplate-client.browser.js"
-	// defaultCSSCDNURL is the unpkg.com URL for the shared LiveTemplate CSS.
-	defaultCSSCDNURL   = "https://unpkg.com/@livetemplate/client@latest/livetemplate.css"
 	clientCacheTTL     = 1 * time.Hour
-	clientCacheFile    = "livetemplate-client-latest.js"
-	cssCacheFile       = "livetemplate-latest.css"
 	clientFetchTimeout = 30 * time.Second
 )
 
@@ -41,11 +37,13 @@ var (
 	cssFetchErr error
 )
 
+// getClientCDNURL returns the client that core names, so that a test runs the
+// client that the app gets. LVT_CLIENT_CDN_URL overrides it.
 func getClientCDNURL() string {
 	if url := os.Getenv("LVT_CLIENT_CDN_URL"); url != "" {
 		return url
 	}
-	return defaultClientCDNURL
+	return livetemplate.ClientScriptURL
 }
 
 // GetClientLibraryJS returns the LiveTemplate client library JS fetched from CDN.
@@ -54,8 +52,7 @@ func getClientCDNURL() string {
 //
 // Set LVT_LOCAL_CLIENT_JS to the path of a locally built bundle to use that
 // file instead, so the browser suite can exercise an unreleased client. It
-// bypasses the CDN fetch and its disk cache, which is keyed by filename and
-// would otherwise keep serving the published copy.
+// bypasses the CDN fetch and its disk cache.
 func GetClientLibraryJS() []byte {
 	clientOnce.Do(func() {
 		if p := os.Getenv("LVT_LOCAL_CLIENT_JS"); p != "" {
@@ -89,13 +86,19 @@ func clientCacheDir() string {
 	return filepath.Join(cacheDir, "lvt")
 }
 
-// readCachedClientFrom reads the disk-cached client library from the given directory.
+// cacheFile names the cached copy of url. The name holds a hash of the URL, so
+// that another version does not find an old file.
+func cacheFile(url string) string {
+	return fmt.Sprintf("%.6x-%s", sha256.Sum256([]byte(url)), path.Base(url))
+}
+
+// readCachedFrom reads the cached copy of url from the given directory.
 // Returns nil if no cache exists or the cache is unreadable.
-func readCachedClientFrom(dir string) []byte {
+func readCachedFrom(dir, url string) []byte {
 	if dir == "" {
 		return nil
 	}
-	data, err := os.ReadFile(filepath.Join(dir, clientCacheFile))
+	data, err := os.ReadFile(filepath.Join(dir, cacheFile(url)))
 	if err != nil || len(data) == 0 {
 		return nil
 	}
@@ -103,11 +106,12 @@ func readCachedClientFrom(dir string) []byte {
 }
 
 func fetchClientLibrary() ([]byte, error) {
+	cdnURL := getClientCDNURL()
 	cacheDir := clientCacheDir()
 
 	// Check fresh disk cache
 	if cacheDir != "" {
-		cachePath := filepath.Join(cacheDir, clientCacheFile)
+		cachePath := filepath.Join(cacheDir, cacheFile(cdnURL))
 		info, err := os.Stat(cachePath)
 		if err == nil && time.Since(info.ModTime()) < clientCacheTTL {
 			if data, err := os.ReadFile(cachePath); err == nil && len(data) > 0 {
@@ -118,14 +122,13 @@ func fetchClientLibrary() ([]byte, error) {
 	}
 
 	// Fetch from CDN
-	cdnURL := getClientCDNURL()
 	log.Printf("[lvt/testing] Fetching client library from %s", cdnURL)
 
 	httpClient := &http.Client{Timeout: clientFetchTimeout}
 	resp, err := httpClient.Get(cdnURL)
 	if err != nil {
 		// Fall back to expired cache on network failure
-		if cached := readCachedClientFrom(cacheDir); cached != nil {
+		if cached := readCachedFrom(cacheDir, cdnURL); cached != nil {
 			log.Printf("[lvt/testing] CDN fetch failed (%v), using expired cache (%d bytes)", err, len(cached))
 			return cached, nil
 		}
@@ -134,7 +137,7 @@ func fetchClientLibrary() ([]byte, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		if cached := readCachedClientFrom(cacheDir); cached != nil {
+		if cached := readCachedFrom(cacheDir, cdnURL); cached != nil {
 			log.Printf("[lvt/testing] CDN returned status %d, using expired cache (%d bytes)", resp.StatusCode, len(cached))
 			return cached, nil
 		}
@@ -157,7 +160,7 @@ func fetchClientLibrary() ([]byte, error) {
 	// Write to disk cache atomically (best-effort)
 	if cacheDir != "" {
 		_ = os.MkdirAll(cacheDir, 0755)
-		_ = writeFileAtomic(filepath.Join(cacheDir, clientCacheFile), data)
+		_ = writeFileAtomic(filepath.Join(cacheDir, cacheFile(cdnURL)), data)
 	}
 
 	return data, nil
@@ -626,7 +629,7 @@ func getCSSCDNURL() string {
 	if url := os.Getenv("LVT_CSS_CDN_URL"); url != "" {
 		return url
 	}
-	return defaultCSSCDNURL
+	return livetemplate.ClientStyleURL
 }
 
 // GetClientCSS returns the shared LiveTemplate CSS fetched from CDN.
@@ -641,17 +644,6 @@ func GetClientCSS() []byte {
 		return nil
 	}
 	return cssBytes
-}
-
-func readCachedCSSFrom(dir string) []byte {
-	if dir == "" {
-		return nil
-	}
-	data, err := os.ReadFile(filepath.Join(dir, cssCacheFile))
-	if err != nil || len(data) == 0 {
-		return nil
-	}
-	return data
 }
 
 // findLocalCSS walks up from the working directory looking for client/livetemplate.css.
@@ -676,16 +668,12 @@ func findLocalCSS() []byte {
 }
 
 func fetchCSS() ([]byte, error) {
-	// Try local file first (instant, no network latency)
-	if data := findLocalCSS(); data != nil {
-		return data, nil
-	}
-
+	cdnURL := getCSSCDNURL()
 	cacheDir := clientCacheDir()
 
 	// Check fresh disk cache
 	if cacheDir != "" {
-		cachePath := filepath.Join(cacheDir, cssCacheFile)
+		cachePath := filepath.Join(cacheDir, cacheFile(cdnURL))
 		info, err := os.Stat(cachePath)
 		if err == nil && time.Since(info.ModTime()) < clientCacheTTL {
 			if data, err := os.ReadFile(cachePath); err == nil && len(data) > 0 {
@@ -696,13 +684,12 @@ func fetchCSS() ([]byte, error) {
 	}
 
 	// Fetch from CDN
-	cdnURL := getCSSCDNURL()
 	log.Printf("[lvt/testing] Fetching CSS from %s", cdnURL)
 
 	httpClient := &http.Client{Timeout: clientFetchTimeout}
 	resp, err := httpClient.Get(cdnURL)
 	if err != nil {
-		if cached := readCachedCSSFrom(cacheDir); cached != nil {
+		if cached := readCachedFrom(cacheDir, cdnURL); cached != nil {
 			log.Printf("[lvt/testing] CSS CDN fetch failed (%v), using expired cache", err)
 			return cached, nil
 		}
@@ -716,7 +703,7 @@ func fetchCSS() ([]byte, error) {
 
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
-		if cached := readCachedCSSFrom(cacheDir); cached != nil {
+		if cached := readCachedFrom(cacheDir, cdnURL); cached != nil {
 			log.Printf("[lvt/testing] CSS CDN returned status %d, using expired cache", resp.StatusCode)
 			return cached, nil
 		}
@@ -742,7 +729,7 @@ func fetchCSS() ([]byte, error) {
 	// Write to disk cache atomically (best-effort)
 	if cacheDir != "" {
 		_ = os.MkdirAll(cacheDir, 0755)
-		_ = writeFileAtomic(filepath.Join(cacheDir, cssCacheFile), data)
+		_ = writeFileAtomic(filepath.Join(cacheDir, cacheFile(cdnURL)), data)
 	}
 
 	return data, nil

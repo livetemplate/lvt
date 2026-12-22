@@ -157,7 +157,7 @@ func testHealthEndpoint(appURL string, opts *SmokeTestOptions) error {
 }
 
 // Test 3: Static Assets
-// Note: Apps use CDN client from unpkg.com, so no local client library to test
+// Note: Apps use the CDN client that core names, so no local client library to test
 func testStaticAssets(appURL string, opts *SmokeTestOptions) error {
 	// Skip - apps use CDN client, not local /livetemplate-client.js
 	return nil

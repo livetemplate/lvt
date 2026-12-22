@@ -188,3 +188,14 @@ func TestSourceContext_OutOfRange(t *testing.T) {
 		t.Errorf("zero line should return empty, got: %s", ctx)
 	}
 }
+
+func TestValidateTemplate_CoreFunctions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "page.tmpl")
+	page := `<script src="{{lvtClientScriptURL}}"></script><link rel="stylesheet" href="{{lvtClientStyleURL}}">`
+	if err := os.WriteFile(path, []byte(page), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateTemplate(path); err != nil {
+		t.Errorf("the functions of core are not known: %v", err)
+	}
+}

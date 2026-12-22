@@ -131,7 +131,7 @@ func TestTutorialE2E(t *testing.T) {
 		testCtx, timeoutCancel := context.WithTimeout(testCtx, getBrowserTimeout())
 		defer timeoutCancel()
 
-		// Note: Apps use CDN client from unpkg.com, not local /livetemplate-client.js
+		// Note: Apps use the CDN client that core names, not local /livetemplate-client.js
 
 		var wsConnected bool
 		var wsURL string

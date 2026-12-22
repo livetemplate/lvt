@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/chromedp/chromedp"
+	"github.com/livetemplate/livetemplate"
 	e2etest "github.com/livetemplate/lvt/testing"
 )
 
@@ -63,8 +64,8 @@ func TestPageModeRendering(t *testing.T) {
 		htmlStr := string(htmlBytes)
 		t.Logf("Raw HTML length: %d bytes", len(htmlStr))
 
-		// Apps use CDN client from unpkg.com - this is expected
-		if strings.Contains(htmlStr, "<script src=\"https://unpkg.com") {
+		// An app outside development mode loads the client that core names
+		if strings.Contains(htmlStr, livetemplate.ClientScriptURL) {
 			t.Log("✅ Raw HTML has CDN client script (expected)")
 		} else if strings.Contains(htmlStr, "<script src=\"/livetemplate-client.js\"></script>") {
 			t.Log("⚠️  Raw HTML has local client script (unexpected in production mode)")

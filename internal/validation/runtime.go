@@ -27,7 +27,13 @@ type RuntimeCheck struct {
 	Port int
 	// Routes to probe after the app starts. Defaults to ["/"] if empty.
 	Routes []string
+
+	freePort func() (int, error) // getFreePort when nil; a test sets it
 }
+
+// portAttempts is how many ports the check tries. Another program can take a
+// free port before the app does.
+const portAttempts = 3
 
 func (c *RuntimeCheck) Name() string { return "runtime" }
 
@@ -61,17 +67,33 @@ func (c *RuntimeCheck) Run(ctx context.Context, appPath string) *validator.Valid
 	}
 	defer os.Remove(binaryPath)
 
-	// 2. Allocate a free port
-	port := c.Port
-	if port == 0 {
-		var err error
-		port, err = getFreePort()
+	// 2. Run it on the given port, or on a free one
+	if c.Port != 0 {
+		probe(ctx, result, appPath, binaryPath, c.Port, timeout, routes)
+		return result
+	}
+	freePort := c.freePort
+	if freePort == nil {
+		freePort = getFreePort
+	}
+	for attempt := 1; ; attempt++ {
+		port, err := freePort()
 		if err != nil {
 			result.AddError(fmt.Sprintf("runtime check: failed to allocate port: %v", err), "", 0)
 			return result
 		}
+		run := validator.NewValidationResult()
+		if exited := probe(ctx, run, appPath, binaryPath, port, timeout, routes); exited && attempt < portAttempts && portInUse(port) {
+			continue
+		}
+		result.Merge(run)
+		return result
 	}
+}
 
+// probe starts the app on port and requests each route. It says if the app
+// exited before it was ready.
+func probe(ctx context.Context, result *validator.ValidationResult, appPath, binaryPath string, port int, timeout time.Duration, routes []string) (exited bool) {
 	// 3. Start the binary, capturing stdout/stderr for diagnostics.
 	appCtx, appCancel := context.WithCancel(ctx)
 	defer appCancel()
@@ -85,7 +107,7 @@ func (c *RuntimeCheck) Run(ctx context.Context, appPath string) *validator.Valid
 
 	if err := cmd.Start(); err != nil {
 		result.AddError(fmt.Sprintf("runtime check: failed to start app: %v", err), "", 0)
-		return result
+		return false
 	}
 
 	// Monitor for early exit so we can report the real error instead
@@ -136,7 +158,7 @@ func (c *RuntimeCheck) Run(ctx context.Context, appPath string) *validator.Valid
 			msg += "\nOutput: " + output
 		}
 		result.AddError(msg, "", 0)
-		return result
+		return earlyExit
 	}
 
 	// 5. Probe routes
@@ -157,21 +179,29 @@ func (c *RuntimeCheck) Run(ctx context.Context, appPath string) *validator.Valid
 		}
 	}
 
-	return result
+	return false
 }
 
 // getFreePort asks the OS for an available TCP port.
-// Note: there is an inherent TOCTOU race between closing the listener and
-// the subprocess binding the port. In practice this is rare, but it can
-// cause flaky failures in heavily parallel CI environments.
+// Another program can take the port before the app does, so Run tries again
+// when that happens. It listens on all interfaces, as an app does.
 func getFreePort() (int, error) {
-	listener, err := net.Listen("tcp", "localhost:0")
+	listener, err := net.Listen("tcp", ":0")
 	if err != nil {
 		return 0, err
 	}
 	port := listener.Addr().(*net.TCPAddr).Port
 	listener.Close()
 	return port, nil
+}
+
+func portInUse(port int) bool {
+	listener, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+	if err != nil {
+		return true
+	}
+	listener.Close()
+	return false
 }
 
 // waitForReadyOrExit polls the base URL until it gets a response, the process

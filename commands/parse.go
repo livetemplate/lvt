@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/livetemplate/livetemplate"
+	"github.com/livetemplate/lvt/internal/corefuncs"
 )
 
 // Parse validates a template file and shows detailed information
@@ -49,7 +50,7 @@ func Parse(args []string) error {
 
 	// Test 1: Standard html/template parsing
 	fmt.Println("\n1. Testing html/template parsing...")
-	tmpl, err := template.New(name).Parse(templateStr)
+	tmpl, err := template.New(name).Funcs(corefuncs.Map()).Parse(templateStr)
 	if err != nil {
 		fmt.Printf("   ❌ Parse error: %v\n", err)
 		return fmt.Errorf("template parse failed")

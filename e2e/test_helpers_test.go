@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -140,6 +141,9 @@ func runLvtCommandWithOutput(t *testing.T, workDir string, args ...string) (stri
 	switch command {
 	case "new":
 		cmdErr = commands.New(cmdArgs)
+		if cmdErr == nil {
+			cmdErr = useLocalCore(t, filepath.Join(workDir, cmdArgs[0]))
+		}
 	case "gen":
 		cmdErr = commands.Gen(cmdArgs)
 	case "migration":
@@ -370,6 +374,56 @@ func injectComponentsForTest(t *testing.T, appDir string) {
 		}
 	}
 	t.Log("✅ Components module injected for test")
+}
+
+// useLocalCore makes a new app build with the core checkout in
+// LIVETEMPLATE_LOCAL_PATH. Core's CI sets the variable, to test a core that has
+// no release. The core goes into the app folder, because a Docker build sees
+// only that folder.
+func useLocalCore(t *testing.T, appDir string) error {
+	t.Helper()
+	src := os.Getenv("LIVETEMPLATE_LOCAL_PATH")
+	if src == "" {
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(src, "go.mod")); err != nil {
+		return fmt.Errorf("LIVETEMPLATE_LOCAL_PATH has no core: %w", err)
+	}
+	dst := filepath.Join(appDir, "livetemplate-core")
+	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", ".worktrees", "node_modules", "testdata", "docs", "e2e":
+				return filepath.SkipDir
+			}
+			return os.MkdirAll(filepath.Join(dst, rel), 0755)
+		}
+		if !d.Type().IsRegular() || strings.HasSuffix(rel, "_test.go") {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dst, rel), data, 0644)
+	})
+	if err != nil {
+		return fmt.Errorf("copy the core: %w", err)
+	}
+	cmd := exec.Command("go", "mod", "edit", "-replace", "github.com/livetemplate/livetemplate=./livetemplate-core")
+	cmd.Dir = appDir
+	if output, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("use the local core: %w\n%s", err, output)
+	}
+	t.Logf("✅ The app uses the core in %s", src)
+	return nil
 }
 
 // createTestApp creates a new test application and sets it up for testing

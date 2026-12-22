@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/livetemplate/lvt/internal/corefuncs"
 )
 
 // lineNumberPattern matches Go template parse error positions like "template: name:5:" or "template: name:5:22:"
@@ -22,7 +24,7 @@ func ValidateTemplate(path string) error {
 		return fmt.Errorf("failed to read template %s: %w", path, err)
 	}
 
-	_, err = template.New(filepath.Base(path)).Parse(string(content))
+	_, err = template.New(filepath.Base(path)).Funcs(corefuncs.Map()).Parse(string(content))
 	if err != nil {
 		return formatTemplateError(path, string(content), err)
 	}

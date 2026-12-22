@@ -413,6 +413,18 @@ func TestToastAutoDismiss(t *testing.T) {
 func injectFrameworkForTest(t *testing.T, appDir string) bool {
 	t.Helper()
 
+	goModPath := filepath.Join(appDir, "go.mod")
+	goModContent, err := os.ReadFile(goModPath)
+	if err != nil {
+		t.Fatalf("Failed to read go.mod for framework injection: %v", err)
+	}
+
+	goModStr := string(goModContent)
+	if strings.Contains(goModStr, "replace github.com/livetemplate/livetemplate") {
+		t.Log("Framework replace directive already present")
+		return true
+	}
+
 	// Find the livetemplate framework directory relative to the project.
 	// This test file lives in <lvt-root>/e2e/ (or <lvt-root>/.worktrees/<name>/e2e/).
 	// The framework is a sibling of the lvt repo: <parent>/livetemplate/
@@ -435,18 +447,6 @@ func injectFrameworkForTest(t *testing.T, appDir string) bool {
 	if frameworkDir == "" {
 		t.Log("⏭️  Framework directory not found, skipping injection")
 		return false
-	}
-
-	goModPath := filepath.Join(appDir, "go.mod")
-	goModContent, err := os.ReadFile(goModPath)
-	if err != nil {
-		t.Fatalf("Failed to read go.mod for framework injection: %v", err)
-	}
-
-	goModStr := string(goModContent)
-	if strings.Contains(goModStr, "replace github.com/livetemplate/livetemplate") {
-		t.Log("Framework replace directive already present")
-		return true
 	}
 
 	goModStr += fmt.Sprintf("\nreplace github.com/livetemplate/livetemplate => %s\n", frameworkDir)

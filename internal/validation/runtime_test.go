@@ -3,6 +3,7 @@ package validation
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"strings"
 	"syscall"
@@ -47,6 +48,35 @@ func TestRuntimeCheck_ValidApp(t *testing.T) {
 
 	if !result.Valid {
 		t.Errorf("expected valid, got: %s", result.Format())
+	}
+}
+
+// TestRuntimeCheck_PortTaken gives the check a port that another program has.
+// The app exits, and the check must try another port.
+func TestRuntimeCheck_PortTaken(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runtime check runs external commands")
+	}
+
+	taken, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	dir := t.TempDir()
+	writeFile(t, dir, "go.mod", "module example.com/testapp\n\ngo 1.21\n")
+	writeFile(t, dir, "main.go", validHTTPApp)
+
+	calls := 0
+	c := &RuntimeCheck{StartupTimeout: 10 * time.Second, freePort: func() (int, error) {
+		calls++
+		if calls == 1 {
+			return taken.Addr().(*net.TCPAddr).Port, nil
+		}
+		return getFreePort()
+	}}
+	if result := c.Run(context.Background(), dir); !result.Valid || calls != 2 {
+		t.Errorf("expected valid on the second port, got %d ports: %s", calls, result.Format())
 	}
 }
 

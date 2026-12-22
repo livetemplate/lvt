@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/livetemplate/lvt/internal/corefuncs"
 	"github.com/livetemplate/lvt/internal/validator"
 )
 
@@ -86,7 +87,7 @@ func (c *TemplateCheck) validateFile(path, appPath string, result *validator.Val
 	src := string(content)
 
 	// Parse check.
-	_, parseErr := template.New(filepath.Base(path)).Parse(src)
+	_, parseErr := template.New(filepath.Base(path)).Funcs(corefuncs.Map()).Parse(src)
 	if parseErr != nil {
 		lineNum := extractLineNumber(parseErr)
 		hint := ""
