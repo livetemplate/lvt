@@ -129,7 +129,7 @@ func (p *Page) Mount(st State, ctx *livetemplate.Context) (State, error) {
 	p.s.setLanguage(&st, ctx.ConnectRequest())
 	st.Live = map[string][]Row{}
 	st.Params = p.pathParams(ctx.ConnectRequest())
-	st.QueryParams = queryParams(ctx.ConnectRequest())
+	st.QueryParams = mountQuery(ctx)
 	if err := ctx.Subscribe(remountTopic(p.name)); err != nil {
 		return st, err
 	}
