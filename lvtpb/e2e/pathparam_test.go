@@ -170,6 +170,33 @@ func TestPathParam_QueryParams(t *testing.T) {
 	}
 }
 
+// TestPathParam_QueryParamsByLink: a link that changes only the query of
+// the page's own address updates .QueryParams. The client sends such a
+// click as a navigate on the open WebSocket, not as a page load.
+func TestPathParam_QueryParamsByLink(t *testing.T) {
+	s := startPathServer(t)
+	s.addCodedTask(t, "alpha task", "alpha")
+	b := newBrowser(t, startChrome(t))
+	if err := signIn(b.ctx, s, alice, alicePw); err != nil {
+		t.Fatal(err)
+	}
+	var marker int
+	if err := chromedp.Run(b.ctx,
+		chromedp.Navigate(chromeURL(s, "/alpha/about?from=address")),
+		e2etest.WaitForText(`#from`, "address", 10*time.Second),
+		waitReady(),
+		chromedp.Evaluate(`window.__marker = 1`, nil),
+		chromedp.Click(`#to-link`, chromedp.ByQuery),
+		e2etest.WaitForText(`#from`, "link", 10*time.Second),
+		chromedp.Evaluate(`window.__marker || 0`, &marker),
+	); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
+	}
+	if marker != 1 {
+		t.Errorf("the link loaded the page again; want a navigate on the open socket")
+	}
+}
+
 // touched counts the tasks the {code} page's Touch action made.
 func (s *server) touched(t *testing.T, token string) int {
 	t.Helper()
