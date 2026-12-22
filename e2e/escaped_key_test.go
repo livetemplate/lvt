@@ -79,6 +79,11 @@ func TestE2E_EscapedItemKeys(t *testing.T) {
 			}
 			e2e.PollUntil(t, ctx, `window.liveTemplateClient && window.liveTemplateClient.isReady()`,
 				10*time.Second, "the client never connected", dump)
+			// The client counts the lists that change only their rows when a page
+			// asks for it. A full comparison of the page hides a wrong key.
+			if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__lvtTargetedHits = 0`, nil)); err != nil {
+				t.Fatal(err)
+			}
 
 			k := func(id string) string { return page.keyPrefix + id + page.keySuffix }
 			rows := func(want ...string) string {
@@ -109,8 +114,19 @@ func TestE2E_EscapedItemKeys(t *testing.T) {
 			step("rename-amp", `the row with key x&y did not change, or a removed row came back`,
 				k(`<t>`)+`=Tag`, k(`x&y`)+`=Amp again`, k(`one`)+`=One`)
 
-			// Each of these lines means the client gave up on changing the rows
-			// in place, or lost a row.
+			// An {{if}} around the row hides its element, so the client compares
+			// the whole page there.
+			wantHits := 4
+			if page.name == "inside-if" {
+				wantHits = 0
+			}
+			var hits int
+			if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__lvtTargetedHits`, &hits)); err != nil || hits != wantHits {
+				dump()
+				t.Fatalf("the client changed only rows in %d of 4 updates, want %d (%v)", hits, wantHits, err)
+			}
+			// Each of these lines means that the client started to change the rows
+			// in place and gave up, or lost a row.
 			for _, line := range consoleLines() {
 				for _, bad := range []string{"not found", "targeted DOM ops failed", "will be dropped"} {
 					if strings.Contains(line, bad) {
