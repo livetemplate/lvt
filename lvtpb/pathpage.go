@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"path"
 	"regexp"
@@ -180,38 +181,44 @@ func (p *Page) pathParams(r *http.Request) map[string]string {
 	return values
 }
 
-// queryParams returns the first value of each query parameter of r's URL.
 // mountQuery is the query of the page that Mount runs for. On a WebSocket,
 // core gives Mount that query as the context's data: the socket's address
 // on connect, a link's new query on a navigate, and the latest of them on a
 // remount. Over HTTP the data can be a posted form, so the query comes from
-// the address.
+// the address. ctx.IsHTTP cannot tell the two apart: it is false in the
+// Mount of a form post too.
 func mountQuery(ctx *livetemplate.Context) map[string]string {
 	r := ctx.ConnectRequest()
 	if r == nil || !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 		return queryParams(r)
 	}
 	var data map[string]any
-	if err := ctx.Bind(&data); err != nil || len(data) == 0 {
+	if err := ctx.Bind(&data); err != nil {
+		slog.Warn("lvtpb: read the page's query", "error", err)
+		return nil
+	}
+	return firstValues(data)
+}
+
+// firstValues is queryParams for a query that core sends as data, where a
+// repeated parameter is a list. Every value of a query is a string.
+func firstValues(data map[string]any) map[string]string {
+	if len(data) == 0 {
 		return nil
 	}
 	values := map[string]string{}
 	for name, v := range data {
-		if vs, ok := v.([]any); ok {
-			if len(vs) == 0 {
-				continue
-			}
+		if vs, ok := v.([]any); ok && len(vs) > 0 {
 			v = vs[0]
 		}
-		if s, ok := v.(string); ok {
-			values[name] = s
-		} else {
-			values[name] = fmt.Sprint(v)
+		if text, ok := v.(string); ok {
+			values[name] = text
 		}
 	}
 	return values
 }
 
+// queryParams returns the first value of each query parameter of r's URL.
 func queryParams(r *http.Request) map[string]string {
 	if r == nil || r.URL.RawQuery == "" {
 		return nil

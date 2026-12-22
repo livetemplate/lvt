@@ -180,19 +180,19 @@ func TestPathParam_QueryParamsByLink(t *testing.T) {
 	if err := signIn(b.ctx, s, alice, alicePw); err != nil {
 		t.Fatal(err)
 	}
-	var loads int
+	var marker int
 	if err := chromedp.Run(b.ctx,
 		chromedp.Navigate(chromeURL(s, "/alpha/about?from=address")),
 		e2etest.WaitForText(`#from`, "address", 10*time.Second),
 		waitReady(),
-		chromedp.Evaluate(`window.__loaded = 1`, nil),
+		chromedp.Evaluate(`window.__marker = 1`, nil),
 		chromedp.Click(`#to-link`, chromedp.ByQuery),
 		e2etest.WaitForText(`#from`, "link", 10*time.Second),
-		chromedp.Evaluate(`window.__loaded || 0`, &loads),
+		chromedp.Evaluate(`window.__marker || 0`, &marker),
 	); err != nil {
 		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
 	}
-	if loads != 1 {
+	if marker != 1 {
 		t.Errorf("the link loaded the page again; want a navigate on the open socket")
 	}
 }
