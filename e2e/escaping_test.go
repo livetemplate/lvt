@@ -25,8 +25,7 @@ import (
 // the first page and once through a live update. The first page is read after
 // the client connected, because the connect sends a tree of its own. In every
 // place the update must give the DOM that the first page gives, and no value
-// may run as script. Each page also runs in the HTML fallback, through a
-// {{break}}.
+// may run as script. Each page also runs with a loop that stops at a {{break}}.
 //
 // Set LVT_LOCAL_CLIENT_JS to a built bundle to run it against an unreleased
 // client.
@@ -45,7 +44,7 @@ func TestE2E_Escaping(t *testing.T) {
 	port, shutdown := startEscapingServer(t)
 	defer shutdown()
 
-	for _, variant := range []string{"reactive", "fallback"} {
+	for _, variant := range []string{"plain", "break"} {
 		t.Run(variant, func(t *testing.T) {
 			chromeCtx, cleanup := e2etest.SetupDockerChrome(t, 60*time.Second)
 			defer cleanup()
@@ -215,11 +214,9 @@ const escapingTemplate = `<!DOCTYPE html>
 
 func startEscapingServer(t *testing.T) (int, func()) {
 	t.Helper()
-	// The fallback variant needs a {{break}}, which the update program
-	// cannot build, so that template is served by diffing HTML.
 	bodies := map[string]string{
-		"reactive": escapingPlaces,
-		"fallback": escapingPlaces + "\n  <p id=\"loop\">{{range .L}}{{.}}{{break}}{{end}}</p>",
+		"plain": escapingPlaces,
+		"break": escapingPlaces + "\n  <p id=\"loop\">{{range .L}}{{.}}{{break}}{{end}}</p>",
 	}
 	benign := escapingState{S: "ok", N: "data-x", H: "ok", U: "https://example.com/", L: []int{1}}
 
