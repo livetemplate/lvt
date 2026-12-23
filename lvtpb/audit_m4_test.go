@@ -51,17 +51,14 @@ func TestAudit_M4_A2_WindowDiff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	page := tmpl.NewPage()
 	type row struct{ ID, Title string }
 	render := func(rows ...row) string {
 		var buf bytes.Buffer
-		if err := tmpl.ExecuteUpdates(&buf, map[string]any{"Rows": rows}); err != nil {
+		if err := page.Update(&buf, map[string]any{"Rows": rows}); err != nil {
 			t.Fatal(err)
 		}
 		return buf.String()
-	}
-	var first bytes.Buffer
-	if err := tmpl.Execute(&first, map[string]any{"Rows": []row{{"b", "b"}, {"d", "d"}}}); err != nil {
-		t.Fatal(err)
 	}
 	render(row{"b", "b"}, row{"d", "d"})
 	insert := render(row{"b", "b"}, row{"c", "c"}, row{"d", "d"})

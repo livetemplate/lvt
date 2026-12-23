@@ -60,10 +60,11 @@ func TestComponentFuncs(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			page := tmpl.NewPage()
 			update := func(changed string) string {
 				t.Helper()
 				var b bytes.Buffer
-				if err := tmpl.ExecuteUpdates(&b, map[string]any{"C": make(changed)}); err != nil {
+				if err := page.Update(&b, map[string]any{"C": make(changed)}); err != nil {
 					t.Fatal(err)
 				}
 				return b.String()

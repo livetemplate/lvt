@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -122,6 +123,10 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
+	page := tmpl.NewPage()
+	if err := page.Update(io.Discard, initialState); err != nil {
+		t.Fatal(err)
+	}
 
 	// Step 1: Render initial full HTML page
 	t.Run("1_Initial_Full_Render", func(t *testing.T) {
@@ -157,7 +162,7 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 		_, err = tmplForTree.ParseFiles("testdata/e2e/todos/input.tmpl")
 		if err == nil {
 			var treeBuf bytes.Buffer
-			err = tmplForTree.ExecuteUpdates(&treeBuf, initialState)
+			err = tmplForTree.NewPage().Update(&treeBuf, initialState)
 			if err == nil {
 				initialTreeJSON := treeBuf.Bytes()
 
@@ -192,9 +197,9 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 		}
 
 		var buf bytes.Buffer
-		err = tmplFirstUpdate.ExecuteUpdates(&buf, update1State)
+		err = tmplFirstUpdate.NewPage().Update(&buf, update1State)
 		if err != nil {
-			t.Fatalf("ExecuteUpdates failed: %v", err)
+			t.Fatalf("Update failed: %v", err)
 		}
 
 		updateJSON := buf.Bytes()
@@ -246,16 +251,16 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 		// Use the same template instance from the main test to preserve key state
 		// First update to establish state
 		var firstBuf bytes.Buffer
-		err = tmpl.ExecuteUpdates(&firstBuf, update1State)
+		err = page.Update(&firstBuf, update1State)
 		if err != nil {
-			t.Fatalf("First ExecuteUpdates failed: %v", err)
+			t.Fatalf("First Update failed: %v", err)
 		}
 
 		// Second update - should show proper key persistence
 		var buf bytes.Buffer
-		err = tmpl.ExecuteUpdates(&buf, update2State)
+		err = page.Update(&buf, update2State)
 		if err != nil {
-			t.Fatalf("ExecuteUpdates failed: %v", err)
+			t.Fatalf("Update failed: %v", err)
 		}
 
 		updateJSON := buf.Bytes()
@@ -365,22 +370,22 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 		// Continue using the same template instance to preserve key state
 		// First two updates to establish state (reuse same template from main test)
 		var firstBuf bytes.Buffer
-		err = tmpl.ExecuteUpdates(&firstBuf, update1State)
+		err = page.Update(&firstBuf, update1State)
 		if err != nil {
-			t.Fatalf("First ExecuteUpdates failed: %v", err)
+			t.Fatalf("First Update failed: %v", err)
 		}
 
 		var secondBuf bytes.Buffer
-		err = tmpl.ExecuteUpdates(&secondBuf, update2State)
+		err = page.Update(&secondBuf, update2State)
 		if err != nil {
-			t.Fatalf("Second ExecuteUpdates failed: %v", err)
+			t.Fatalf("Second Update failed: %v", err)
 		}
 
 		// Third update - complete the remaining todo
 		var buf bytes.Buffer
-		err = tmpl.ExecuteUpdates(&buf, update3State)
+		err = page.Update(&buf, update3State)
 		if err != nil {
-			t.Fatalf("ExecuteUpdates failed: %v", err)
+			t.Fatalf("Update failed: %v", err)
 		}
 
 		updateJSON := buf.Bytes()
@@ -502,21 +507,21 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 		// Continue with the same template to maintain state
 		var prevBuf1, prevBuf2, prevBuf3 bytes.Buffer
 		// Establish prior state
-		if err := tmpl.ExecuteUpdates(&prevBuf1, update1State); err != nil {
+		if err := page.Update(&prevBuf1, update1State); err != nil {
 			t.Fatalf("Failed to establish prior state 1: %v", err)
 		}
-		if err := tmpl.ExecuteUpdates(&prevBuf2, update2State); err != nil {
+		if err := page.Update(&prevBuf2, update2State); err != nil {
 			t.Fatalf("Failed to establish prior state 2: %v", err)
 		}
-		if err := tmpl.ExecuteUpdates(&prevBuf3, update3State); err != nil {
+		if err := page.Update(&prevBuf3, update3State); err != nil {
 			t.Fatalf("Failed to establish prior state 3: %v", err)
 		}
 
 		// Apply sorting
 		var buf bytes.Buffer
-		err = tmpl.ExecuteUpdates(&buf, sortedState)
+		err = page.Update(&buf, sortedState)
 		if err != nil {
-			t.Fatalf("ExecuteUpdates failed: %v", err)
+			t.Fatalf("Update failed: %v", err)
 		}
 
 		updateJSON := buf.Bytes()
@@ -651,24 +656,24 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 		// Continue with the same template to maintain state from sorting
 		var prevBuf1, prevBuf2, prevBuf3, prevBuf4 bytes.Buffer
 		// Establish prior state (including sorting step)
-		if err := tmpl.ExecuteUpdates(&prevBuf1, update1State); err != nil {
+		if err := page.Update(&prevBuf1, update1State); err != nil {
 			t.Fatalf("Failed to establish prior state 1: %v", err)
 		}
-		if err := tmpl.ExecuteUpdates(&prevBuf2, update2State); err != nil {
+		if err := page.Update(&prevBuf2, update2State); err != nil {
 			t.Fatalf("Failed to establish prior state 2: %v", err)
 		}
-		if err := tmpl.ExecuteUpdates(&prevBuf3, update3State); err != nil {
+		if err := page.Update(&prevBuf3, update3State); err != nil {
 			t.Fatalf("Failed to establish prior state 3: %v", err)
 		}
-		if err := tmpl.ExecuteUpdates(&prevBuf4, sortedState); err != nil {
+		if err := page.Update(&prevBuf4, sortedState); err != nil {
 			t.Fatalf("Failed to establish prior state (sorted): %v", err)
 		}
 
 		// Apply single item insertion at start
 		var buf bytes.Buffer
-		err = tmpl.ExecuteUpdates(&buf, insertStartState)
+		err = page.Update(&buf, insertStartState)
 		if err != nil {
-			t.Fatalf("ExecuteUpdates failed: %v", err)
+			t.Fatalf("Update failed: %v", err)
 		}
 
 		updateJSON := buf.Bytes()
@@ -794,27 +799,27 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 		// Continue with the same template to maintain state from previous insertions
 		var prevBuf1, prevBuf2, prevBuf3, prevBuf4, prevBuf5 bytes.Buffer
 		// Establish prior state (including all previous steps)
-		if err := tmpl.ExecuteUpdates(&prevBuf1, update1State); err != nil {
+		if err := page.Update(&prevBuf1, update1State); err != nil {
 			t.Fatalf("Failed to establish prior state 1: %v", err)
 		}
-		if err := tmpl.ExecuteUpdates(&prevBuf2, update2State); err != nil {
+		if err := page.Update(&prevBuf2, update2State); err != nil {
 			t.Fatalf("Failed to establish prior state 2: %v", err)
 		}
-		if err := tmpl.ExecuteUpdates(&prevBuf3, update3State); err != nil {
+		if err := page.Update(&prevBuf3, update3State); err != nil {
 			t.Fatalf("Failed to establish prior state 3: %v", err)
 		}
-		if err := tmpl.ExecuteUpdates(&prevBuf4, sortedState); err != nil {
+		if err := page.Update(&prevBuf4, sortedState); err != nil {
 			t.Fatalf("Failed to establish prior state (sorted): %v", err)
 		}
-		if err := tmpl.ExecuteUpdates(&prevBuf5, insertStartState); err != nil {
+		if err := page.Update(&prevBuf5, insertStartState); err != nil {
 			t.Fatalf("Failed to establish prior state (insert start): %v", err)
 		}
 
 		// Apply single item insertion in middle
 		var buf bytes.Buffer
-		err = tmpl.ExecuteUpdates(&buf, insertMiddleState)
+		err = page.Update(&buf, insertMiddleState)
 		if err != nil {
-			t.Fatalf("ExecuteUpdates failed: %v", err)
+			t.Fatalf("Update failed: %v", err)
 		}
 
 		updateJSON := buf.Bytes()
@@ -960,30 +965,30 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 		// Continue with the same template to maintain state from all previous tests
 		var prevBuf1, prevBuf2, prevBuf3, prevBuf4, prevBuf5, prevBuf6 bytes.Buffer
 		// Establish prior state (including all previous steps)
-		if err := tmpl.ExecuteUpdates(&prevBuf1, update1State); err != nil {
+		if err := page.Update(&prevBuf1, update1State); err != nil {
 			t.Fatalf("Failed to establish prior state 1: %v", err)
 		}
-		if err := tmpl.ExecuteUpdates(&prevBuf2, update2State); err != nil {
+		if err := page.Update(&prevBuf2, update2State); err != nil {
 			t.Fatalf("Failed to establish prior state 2: %v", err)
 		}
-		if err := tmpl.ExecuteUpdates(&prevBuf3, update3State); err != nil {
+		if err := page.Update(&prevBuf3, update3State); err != nil {
 			t.Fatalf("Failed to establish prior state 3: %v", err)
 		}
-		if err := tmpl.ExecuteUpdates(&prevBuf4, sortedState); err != nil {
+		if err := page.Update(&prevBuf4, sortedState); err != nil {
 			t.Fatalf("Failed to establish prior state (sorted): %v", err)
 		}
-		if err := tmpl.ExecuteUpdates(&prevBuf5, insertStartState); err != nil {
+		if err := page.Update(&prevBuf5, insertStartState); err != nil {
 			t.Fatalf("Failed to establish prior state (insert start): %v", err)
 		}
-		if err := tmpl.ExecuteUpdates(&prevBuf6, insertMiddleState); err != nil {
+		if err := page.Update(&prevBuf6, insertMiddleState); err != nil {
 			t.Fatalf("Failed to establish prior state (insert middle): %v", err)
 		}
 
 		// Apply multiple operations
 		var buf bytes.Buffer
-		err = tmpl.ExecuteUpdates(&buf, multipleOpsState)
+		err = page.Update(&buf, multipleOpsState)
 		if err != nil {
-			t.Fatalf("ExecuteUpdates failed: %v", err)
+			t.Fatalf("Update failed: %v", err)
 		}
 
 		updateJSON := buf.Bytes()
@@ -1076,25 +1081,26 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Failed to parse template: %v", err)
 		}
+		page := tmplSequence3.NewPage()
 
 		// First three updates to establish state (same as previous tests)
 		var firstBuf bytes.Buffer
-		err = tmplSequence3.ExecuteUpdates(&firstBuf, update1State)
+		err = page.Update(&firstBuf, update1State)
 		if err != nil {
-			t.Fatalf("First ExecuteUpdates failed: %v", err)
+			t.Fatalf("First Update failed: %v", err)
 		}
 
 		var secondBuf bytes.Buffer
-		err = tmplSequence3.ExecuteUpdates(&secondBuf, update2State)
+		err = page.Update(&secondBuf, update2State)
 		if err != nil {
-			t.Fatalf("Second ExecuteUpdates failed: %v", err)
+			t.Fatalf("Second Update failed: %v", err)
 		}
 
 		// Now test with the same data again - should be optimized away
 		var buf bytes.Buffer
-		err = tmplSequence3.ExecuteUpdates(&buf, update2State) // Same data as update 2
+		err = page.Update(&buf, update2State) // Same data as update 2
 		if err != nil {
-			t.Fatalf("ExecuteUpdates failed: %v", err)
+			t.Fatalf("Update failed: %v", err)
 		}
 
 		updateJSON := buf.Bytes()
@@ -1118,7 +1124,7 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 		start := time.Now()
 		for i := 0; i < 100; i++ {
 			var buf bytes.Buffer
-			_ = tmpl.ExecuteUpdates(&buf, update1State)
+			_ = page.Update(&buf, update1State)
 		}
 		duration := time.Since(start)
 
@@ -1781,6 +1787,10 @@ func TestTemplate_E2E_SimpleCounter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to parse template: %v", err)
 	}
+	page := tmpl.NewPage()
+	if err := page.Update(io.Discard, initialState); err != nil {
+		t.Fatal(err)
+	}
 
 	// Step 1: Render initial full HTML page
 	t.Run("1_Initial_Full_Render", func(t *testing.T) {
@@ -1817,7 +1827,7 @@ func TestTemplate_E2E_SimpleCounter(t *testing.T) {
 		_, err = tmplForTree.ParseFiles("testdata/e2e/counter/input.tmpl")
 		if err == nil {
 			var treeBuf bytes.Buffer
-			err = tmplForTree.ExecuteUpdates(&treeBuf, initialState)
+			err = tmplForTree.NewPage().Update(&treeBuf, initialState)
 			if err == nil {
 				initialTreeJSON := treeBuf.Bytes()
 
@@ -1851,9 +1861,9 @@ func TestTemplate_E2E_SimpleCounter(t *testing.T) {
 		}
 
 		var buf bytes.Buffer
-		err = tmplFirstUpdate.ExecuteUpdates(&buf, update1State)
+		err = tmplFirstUpdate.NewPage().Update(&buf, update1State)
 		if err != nil {
-			t.Fatalf("ExecuteUpdates failed: %v", err)
+			t.Fatalf("Update failed: %v", err)
 		}
 
 		updateJSON := buf.Bytes()
@@ -1931,15 +1941,15 @@ func TestTemplate_E2E_SimpleCounter(t *testing.T) {
 	t.Run("3_Large_Increment_Update", func(t *testing.T) {
 		// Continue using the same template instance to preserve state
 		var firstBuf bytes.Buffer
-		err = tmpl.ExecuteUpdates(&firstBuf, update1State)
+		err = page.Update(&firstBuf, update1State)
 		if err != nil {
-			t.Fatalf("First ExecuteUpdates failed: %v", err)
+			t.Fatalf("First Update failed: %v", err)
 		}
 
 		var buf bytes.Buffer
-		err = tmpl.ExecuteUpdates(&buf, update2State)
+		err = page.Update(&buf, update2State)
 		if err != nil {
-			t.Fatalf("ExecuteUpdates failed: %v", err)
+			t.Fatalf("Update failed: %v", err)
 		}
 
 		updateJSON := buf.Bytes()
@@ -2005,17 +2015,17 @@ func TestTemplate_E2E_SimpleCounter(t *testing.T) {
 	t.Run("4_Decrement_Update", func(t *testing.T) {
 		// Continue with the same template to preserve state
 		var prevBuf1, prevBuf2 bytes.Buffer
-		if err := tmpl.ExecuteUpdates(&prevBuf1, update1State); err != nil {
+		if err := page.Update(&prevBuf1, update1State); err != nil {
 			t.Fatalf("Failed to establish prior state 1: %v", err)
 		}
-		if err := tmpl.ExecuteUpdates(&prevBuf2, update2State); err != nil {
+		if err := page.Update(&prevBuf2, update2State); err != nil {
 			t.Fatalf("Failed to establish prior state 2: %v", err)
 		}
 
 		var buf bytes.Buffer
-		err = tmpl.ExecuteUpdates(&buf, update3State)
+		err = page.Update(&buf, update3State)
 		if err != nil {
-			t.Fatalf("ExecuteUpdates failed: %v", err)
+			t.Fatalf("Update failed: %v", err)
 		}
 
 		updateJSON := buf.Bytes()
@@ -2056,20 +2066,20 @@ func TestTemplate_E2E_SimpleCounter(t *testing.T) {
 	t.Run("5_Negative_Update", func(t *testing.T) {
 		// Continue with the same template to preserve state
 		var prevBuf1, prevBuf2, prevBuf3 bytes.Buffer
-		if err := tmpl.ExecuteUpdates(&prevBuf1, update1State); err != nil {
+		if err := page.Update(&prevBuf1, update1State); err != nil {
 			t.Fatalf("Failed to establish prior state 1: %v", err)
 		}
-		if err := tmpl.ExecuteUpdates(&prevBuf2, update2State); err != nil {
+		if err := page.Update(&prevBuf2, update2State); err != nil {
 			t.Fatalf("Failed to establish prior state 2: %v", err)
 		}
-		if err := tmpl.ExecuteUpdates(&prevBuf3, update3State); err != nil {
+		if err := page.Update(&prevBuf3, update3State); err != nil {
 			t.Fatalf("Failed to establish prior state 3: %v", err)
 		}
 
 		var buf bytes.Buffer
-		err = tmpl.ExecuteUpdates(&buf, update4State)
+		err = page.Update(&buf, update4State)
 		if err != nil {
-			t.Fatalf("ExecuteUpdates failed: %v", err)
+			t.Fatalf("Update failed: %v", err)
 		}
 
 		updateJSON := buf.Bytes()
@@ -2123,23 +2133,23 @@ func TestTemplate_E2E_SimpleCounter(t *testing.T) {
 	t.Run("6_Reset_Update", func(t *testing.T) {
 		// Continue with the same template to preserve state
 		var prevBuf1, prevBuf2, prevBuf3, prevBuf4 bytes.Buffer
-		if err := tmpl.ExecuteUpdates(&prevBuf1, update1State); err != nil {
+		if err := page.Update(&prevBuf1, update1State); err != nil {
 			t.Fatalf("Failed to establish prior state 1: %v", err)
 		}
-		if err := tmpl.ExecuteUpdates(&prevBuf2, update2State); err != nil {
+		if err := page.Update(&prevBuf2, update2State); err != nil {
 			t.Fatalf("Failed to establish prior state 2: %v", err)
 		}
-		if err := tmpl.ExecuteUpdates(&prevBuf3, update3State); err != nil {
+		if err := page.Update(&prevBuf3, update3State); err != nil {
 			t.Fatalf("Failed to establish prior state 3: %v", err)
 		}
-		if err := tmpl.ExecuteUpdates(&prevBuf4, update4State); err != nil {
+		if err := page.Update(&prevBuf4, update4State); err != nil {
 			t.Fatalf("Failed to establish prior state 4: %v", err)
 		}
 
 		var buf bytes.Buffer
-		err = tmpl.ExecuteUpdates(&buf, update5State)
+		err = page.Update(&buf, update5State)
 		if err != nil {
-			t.Fatalf("ExecuteUpdates failed: %v", err)
+			t.Fatalf("Update failed: %v", err)
 		}
 
 		updateJSON := buf.Bytes()
@@ -2196,19 +2206,20 @@ func TestTemplate_E2E_SimpleCounter(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Failed to parse template: %v", err)
 		}
+		page := tmplSequence.NewPage()
 
 		// Establish state first
 		var firstBuf bytes.Buffer
-		err = tmplSequence.ExecuteUpdates(&firstBuf, update1State)
+		err = page.Update(&firstBuf, update1State)
 		if err != nil {
-			t.Fatalf("First ExecuteUpdates failed: %v", err)
+			t.Fatalf("First Update failed: %v", err)
 		}
 
 		// Now test with the same data again - should be optimized away
 		var buf bytes.Buffer
-		err = tmplSequence.ExecuteUpdates(&buf, update1State) // Same data
+		err = page.Update(&buf, update1State) // Same data
 		if err != nil {
-			t.Fatalf("ExecuteUpdates failed: %v", err)
+			t.Fatalf("Update failed: %v", err)
 		}
 
 		updateJSON := buf.Bytes()
@@ -2231,9 +2242,9 @@ func TestTemplate_E2E_SimpleCounter(t *testing.T) {
 		start := time.Now()
 
 		var buf bytes.Buffer
-		err = tmpl.ExecuteUpdates(&buf, update1State)
+		err = page.Update(&buf, update1State)
 		if err != nil {
-			t.Fatalf("ExecuteUpdates failed: %v", err)
+			t.Fatalf("Update failed: %v", err)
 		}
 
 		duration := time.Since(start)
@@ -2289,6 +2300,10 @@ func TestTemplate_E2E_ComponentBased(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to parse component-based template: %v", err)
 	}
+	page := tmpl.NewPage()
+	if err := page.Update(io.Discard, initialState); err != nil {
+		t.Fatal(err)
+	}
 
 	// Initial render
 	t.Run("1_Initial_Render_Components", func(t *testing.T) {
@@ -2319,9 +2334,9 @@ func TestTemplate_E2E_ComponentBased(t *testing.T) {
 	// Update with new data
 	t.Run("2_Update_With_Components", func(t *testing.T) {
 		var buf bytes.Buffer
-		err := tmpl.ExecuteUpdates(&buf, updateState)
+		err := page.Update(&buf, updateState)
 		if err != nil {
-			t.Fatalf("ExecuteUpdates failed: %v", err)
+			t.Fatalf("Update failed: %v", err)
 		}
 
 		updateJSON := buf.Bytes()
