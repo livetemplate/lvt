@@ -79,9 +79,12 @@ func TestE2E_EscapedItemKeys(t *testing.T) {
 			}
 			e2e.PollUntil(t, ctx, `window.liveTemplateClient && window.liveTemplateClient.isReady()`,
 				10*time.Second, "the client never connected", dump)
-			// The client counts the lists that change only their rows when a page
-			// asks for it. A full comparison of the page hides a wrong key.
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__lvtTargetedHits = 0`, nil)); err != nil {
+			// The client names its rules in lvt:updated: y8 and z7 mean that only
+			// rows changed. A full comparison of the page hides a wrong key.
+			if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__rowUpdates = 0;
+document.addEventListener("lvt:updated", ({detail: {rules}}) => {
+	if ([...rules.y, ...rules.z].map(d => d.rule).join() === "y8,z7") window.__rowUpdates++;
+}, true)`, nil)); err != nil {
 				t.Fatal(err)
 			}
 
@@ -121,7 +124,7 @@ func TestE2E_EscapedItemKeys(t *testing.T) {
 				wantHits = 0
 			}
 			var hits int
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__lvtTargetedHits`, &hits)); err != nil || hits != wantHits {
+			if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__rowUpdates`, &hits)); err != nil || hits != wantHits {
 				dump()
 				t.Fatalf("the client changed only rows in %d of 4 updates, want %d (%v)", hits, wantHits, err)
 			}
