@@ -31,14 +31,14 @@ Then do the steps that show the problem in a real browser. If you have no browse
 ```text
 update 2 of counter: increment, 86 bytes
   The page is correct.
-  slot 0, the text in <p>: 3 bytes
+  counter.tmpl:1 {{.Count}} in <p>: 3 bytes
     c8 sent: the new value
        because the value changed
   reply and number: 83 bytes
 ```
 
 - The first line has the name of the template, the action and the size of the message.
-- A slot is a location in the template for a value, such as `{{.Count}}`.
+- `counter.tmpl:1 {{.Count}} in <p>` is a slot: one action of the template, with its file, its line and its element. In a list, it also has the key of the row.
 - `c8` is the name of a rule. A rule is one "if X, do Y" in the code of LiveTemplate.
 - `NOT sent` is a rule that did not apply. The log shows it when the change was necessary.
 
@@ -53,6 +53,7 @@ Find the update of the user's step, and read its second line.
 | `The page is correct.`, and the user sees wrong data | The data or the template is wrong | See "Correct page, wrong data" |
 | `THE PAGE IS WRONG.` with a `NOT sent` line | A bug in LiveTemplate | Report it, see "Report a bug" |
 | `THE PAGE IS WRONG.` without a `NOT sent` line | A script of the app changed the page, or a bug in the client | See "The app changed the page" |
+| `THE NEW TREE IS WRONG` | A bug in LiveTemplate, before it compares anything | Report it, see "Report a bug" |
 | `TOO LARGE.` | More than half of the message did not change | See "Large updates" |
 | `The page was not compared.` | The next line has the reason | For "did not answer", update the client of LiveTemplate |
 
@@ -101,7 +102,7 @@ The page is correct, and more than half of the message did not change. Read the 
 
 ## Report a bug
 
-Write the record as JSON, which has the paths, the rules and the sizes. The log has the keys of rows, but no other value of the app. Show it to the user before you send it.
+Write the record as JSON, which has the paths, the rules and the sizes. The log has the keys of rows and the actions of the template, but no other value of the app. Show it to the user before you send it.
 
 ```bash
 LVT_INSPECT=json go run . 2> updates.jsonl
