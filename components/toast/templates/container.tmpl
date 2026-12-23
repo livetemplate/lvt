@@ -8,6 +8,7 @@
   [data-lvt-toast-item] > button { margin: 0; padding: .25rem; width: auto; min-width: auto; background: transparent; border: none; cursor: pointer; color: var(--pico-muted-color, #666); line-height: 1; flex-shrink: 0; }
 </style>
 <span
+  data-key="toast-{{.ID}}"
   data-toast-trigger="{{.ID}}"
   data-position="{{.Position}}"
   {{- with .TakePendingJSON}} data-pending='{{.}}'{{end}}

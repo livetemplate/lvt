@@ -346,6 +346,11 @@ func TestTemplateRendering(t *testing.T) {
 	if !strings.Contains(html, `data-toast-trigger="notifications"`) {
 		t.Error("expected data-toast-trigger attribute")
 	}
+	// Without a key the browser makes a new element when a dialog opens before
+	// this one, and the client then shows the old toasts again.
+	if !strings.Contains(html, `data-key="toast-notifications"`) {
+		t.Error("expected a data-key on the trigger")
+	}
 	if !strings.Contains(html, `hidden`) {
 		t.Error("expected hidden attribute on trigger span")
 	}

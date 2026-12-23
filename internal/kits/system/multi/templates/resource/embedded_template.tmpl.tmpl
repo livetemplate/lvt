@@ -59,32 +59,34 @@
 {{end}}
 
 {{define "[[.PackageName]]:list"}}
+{{/* $ is the state of the parent page, so the rows read this section through $section */}}
+{{$section := .}}
 {{if gt (len .Items) 0}}
 <div style="display: flex; flex-direction: column; gap: 0.5rem;">
   {{range .Items}}
   <div data-key="{{.ID}}" style="display: flex; align-items: center; gap: 0.75rem; padding: 0.75rem 1rem; border: 1px solid #e5e7eb; border-radius: 0.375rem; background: white;">
-    {{if and $.EditingItemID (eq $.EditingItemID .ID)}}
+    {{if and $section.EditingItemID (eq $section.EditingItemID .ID)}}
       {{/* Inline edit form */}}
       <form name="[[.ResourceNameLower | singularize]]_update" style="display: flex; align-items: center; gap: 0.75rem; flex: 1; flex-wrap: wrap;">
         <input type="hidden" name="id" value="{{.ID}}">
 [[- range .NonReferenceFields]]
 [[- if .IsTextarea]]
         <div style="flex: 1; min-width: 120px;">
-          <textarea name="[[.Name]]" rows="2" required style="width: 100%; padding: 0.375rem; border: 1px solid #d1d5db; border-radius: 0.25rem;">{{$.EditingItem.[[ .Name | camelCase]]}}</textarea>
+          <textarea name="[[.Name]]" rows="2" required style="width: 100%; padding: 0.375rem; border: 1px solid #d1d5db; border-radius: 0.25rem;">{{$section.EditingItem.[[ .Name | camelCase]]}}</textarea>
         </div>
 [[- else if eq .GoType "bool"]]
         <label style="display: flex; align-items: center; gap: 0.25rem;">
-          <input type="checkbox" name="[[.Name]]" {{if $.EditingItem.[[ .Name | camelCase]]}}checked{{end}}> [[.Name | title]]
+          <input type="checkbox" name="[[.Name]]" {{if $section.EditingItem.[[ .Name | camelCase]]}}checked{{end}}> [[.Name | title]]
         </label>
 [[- else if eq .GoType "int64"]]
-        <input type="number" name="[[.Name]]" value="{{$.EditingItem.[[ .Name | camelCase]]}}" required style="flex: 1; min-width: 80px; padding: 0.375rem; border: 1px solid #d1d5db; border-radius: 0.25rem;">
+        <input type="number" name="[[.Name]]" value="{{$section.EditingItem.[[ .Name | camelCase]]}}" required style="flex: 1; min-width: 80px; padding: 0.375rem; border: 1px solid #d1d5db; border-radius: 0.25rem;">
 [[- else if eq .GoType "float64"]]
-        <input type="number"[[if .HTMLStep]] step="[[.HTMLStep]]"[[else]] step="any"[[end]] name="[[.Name]]" value="{{$.EditingItem.[[ .Name | camelCase]]}}" required style="flex: 1; min-width: 80px; padding: 0.375rem; border: 1px solid #d1d5db; border-radius: 0.25rem;">
+        <input type="number"[[if .HTMLStep]] step="[[.HTMLStep]]"[[else]] step="any"[[end]] name="[[.Name]]" value="{{$section.EditingItem.[[ .Name | camelCase]]}}" required style="flex: 1; min-width: 80px; padding: 0.375rem; border: 1px solid #d1d5db; border-radius: 0.25rem;">
 [[- else if .IsPassword]]
         <input type="password" name="[[.Name]]" placeholder="Enter new [[.Name]]"[[if gt .HTMLMinLength 0]] minlength="[[.HTMLMinLength]]"[[end]][[if gt .HTMLMaxLength 0]] maxlength="[[.HTMLMaxLength]]"[[end]] required style="flex: 1; min-width: 120px; padding: 0.375rem; border: 1px solid #d1d5db; border-radius: 0.25rem;">
         <input type="password" name="[[.Name]]_confirmation" placeholder="Confirm [[.Name]]"[[if gt .HTMLMinLength 0]] minlength="[[.HTMLMinLength]]"[[end]] required style="flex: 1; min-width: 120px; padding: 0.375rem; border: 1px solid #d1d5db; border-radius: 0.25rem;">
 [[- else]]
-        <input type="[[.HTMLInputType]]" name="[[.Name]]" value="{{$.EditingItem.[[ .Name | camelCase]]}}"[[if gt .HTMLMinLength 0]] minlength="[[.HTMLMinLength]]"[[end]][[if gt .HTMLMaxLength 0]] maxlength="[[.HTMLMaxLength]]"[[end]] required style="flex: 1; min-width: 120px; padding: 0.375rem; border: 1px solid #d1d5db; border-radius: 0.25rem;">
+        <input type="[[.HTMLInputType]]" name="[[.Name]]" value="{{$section.EditingItem.[[ .Name | camelCase]]}}"[[if gt .HTMLMinLength 0]] minlength="[[.HTMLMinLength]]"[[end]][[if gt .HTMLMaxLength 0]] maxlength="[[.HTMLMaxLength]]"[[end]] required style="flex: 1; min-width: 120px; padding: 0.375rem; border: 1px solid #d1d5db; border-radius: 0.25rem;">
 [[- end]]
 [[- end]]
         <button type="submit" style="padding: 0.375rem 0.75rem; background: #16a34a; color: white; border: none; border-radius: 0.25rem; cursor: pointer;">Save</button>

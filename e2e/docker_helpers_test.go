@@ -333,7 +333,8 @@ func buildAndRunNative(t *testing.T, appDir string, port int) *exec.Cmd {
 
 	if !ready {
 		_ = serverCmd.Process.Kill()
-		t.Fatalf("Server failed to respond within 10 seconds. Last error: %v", lastErr)
+		log, _ := os.ReadFile(serverLogPath)
+		t.Fatalf("Server failed to respond within 10 seconds. Last error: %v\nServer log:\n%s", lastErr, log)
 	}
 
 	t.Logf("App running on http://localhost:%d", port)

@@ -298,6 +298,47 @@ func TestEmbeddedBrowser_PostsWithComments(t *testing.T) {
 		t.Log("✅ Comments section visible, no template errors")
 	})
 
+	t.Run("Edit A Comment", func(t *testing.T) {
+		if !hasFramework {
+			t.Skip("Skipping edit test: requires the local framework")
+		}
+		bctx, cancel := createBrowserContext()
+		defer cancel()
+		bctx, timeoutCancel := context.WithTimeout(bctx, getBrowserTimeout())
+		defer timeoutCancel()
+
+		const (
+			row  = `#comments-section [data-key="comment-1"]`
+			form = row + ` form[name="comment_update"]`
+		)
+		noForm := waitFor(fmt.Sprintf(`document.querySelector('%s') === null`, form), 5*time.Second)
+		var author, html string
+		err := chromedp.Run(bctx,
+			chromedp.Navigate(testURL+"/posts/post-alpha"),
+			waitForWebSocketReady(5*time.Second),
+			chromedp.WaitVisible(row, chromedp.ByQuery),
+			chromedp.Click(row+` button[name="comment_edit"]`, chromedp.ByQuery),
+			chromedp.WaitVisible(form, chromedp.ByQuery),
+			chromedp.Value(form+` input[name="author"]`, &author, chromedp.ByQuery),
+			chromedp.Click(form+` button[type="button"]`, chromedp.ByQuery), // Cancel
+			noForm,
+			chromedp.Click(row+` button[name="comment_edit"]`, chromedp.ByQuery),
+			chromedp.WaitVisible(form, chromedp.ByQuery),
+			chromedp.SetValue(form+` input[name="author"]`, "Alicia", chromedp.ByQuery),
+			chromedp.Click(form+` button[type="submit"]`, chromedp.ByQuery),
+			waitFor(fmt.Sprintf(`document.querySelector('%s').textContent.includes('Alicia')`, row), 5*time.Second),
+			noForm,
+		)
+		if err != nil {
+			_ = chromedp.Run(bctx, chromedp.Evaluate(`document.querySelector('#comments-section')?.outerHTML ?? document.body.innerHTML.substring(0, 3000)`, &html))
+			log, _ := os.ReadFile(filepath.Join(appDir, "server.log"))
+			t.Fatalf("Failed to edit a comment: %v\nHTML: %s\nServer log:\n%s", err, html, log)
+		}
+		if author != "Alice" {
+			t.Errorf("The edit form has author %q, want Alice", author)
+		}
+	})
+
 	// Test 5: No toast type errors in console logs
 	t.Run("No Toast Errors In Console", func(t *testing.T) {
 		consoleLogsMutex.Lock()
