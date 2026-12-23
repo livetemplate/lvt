@@ -74,9 +74,12 @@ func TestE2E_FormSubmitBeforeConnectIsNative(t *testing.T) {
 		t.Fatal("the page loaded by the POST never opened its WebSocket")
 	}
 	time.Sleep(500 * time.Millisecond)
-	if n := h.wsLog.CountByDirection("sent"); n != 0 {
+	for _, m := range h.wsLog.GetSent() {
+		if strings.Contains(m.Data, `"__inspect__"`) { // the answer for LVT_INSPECT is no action
+			continue
+		}
 		h.dump()
-		t.Errorf("%d WS frames sent, want 0: the submit already went out as a native POST", n)
+		t.Errorf("a WS frame was sent, and the submit already went out as a native POST: %s", m.Data)
 	}
 	if n := h.posts.Load(); n != 1 {
 		h.dump()

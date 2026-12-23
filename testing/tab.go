@@ -176,9 +176,13 @@ func (b *Tab) NoConsoleErrors(t *testing.T) {
 }
 
 // NoServerProblems fails the test for each WARN or ERROR line in a server log.
+// The warning that LVT_INSPECT is on is no problem: a person set the variable.
 func NoServerProblems(t *testing.T, log string) {
 	t.Helper()
 	for _, line := range strings.Split(log, "\n") {
+		if strings.Contains(line, "LVT_INSPECT is on") {
+			continue
+		}
 		if strings.Contains(line, " WARN ") || strings.Contains(line, " ERROR ") {
 			t.Errorf("the server logged a problem: %s", line)
 		}
