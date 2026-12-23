@@ -75,3 +75,39 @@ func TestGoModTemplatesMatchLivetemplateVersion(t *testing.T) {
 		}
 	}
 }
+
+var toolBlock = regexp.MustCompile(`(?s)\ntool \(\n(.*?)\n\)`)
+
+// TestGoModTemplatesNameToolVersions fails when a go.mod template has a tool
+// without a version. `go mod tidy` then takes the latest release, which can need a
+// newer Go than the Dockerfiles have, and the Docker build of a new app stops.
+func TestGoModTemplatesNameToolVersions(t *testing.T) {
+	tools := 0
+	err := fs.WalkDir(systemKits, "system", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, "go.mod.tmpl") {
+			return err
+		}
+		content, err := systemKits.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		block := toolBlock.FindSubmatch(content)
+		if block == nil {
+			return nil
+		}
+		for _, tool := range strings.Fields(string(block[1])) {
+			tools++
+			module, _, _ := strings.Cut(tool, "/cmd/")
+			if !regexp.MustCompile(`(?m)^\s+` + regexp.QuoteMeta(module) + ` v\d`).Match(content) {
+				t.Errorf("%s has the tool %s, and no version for %s", path, tool, module)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tools == 0 {
+		t.Fatal("no go.mod.tmpl has a tool")
+	}
+}
