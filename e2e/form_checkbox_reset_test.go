@@ -142,10 +142,7 @@ const checkboxFormTemplate = `<!DOCTYPE html>
 
 func startCheckboxFormServer(t *testing.T) (int, func()) {
 	t.Helper()
-	tmpl := livetemplate.Must(livetemplate.New("checkbox-form-e2e"))
-	if _, err := tmpl.Parse(checkboxFormTemplate); err != nil {
-		t.Fatalf("parse template: %v", err)
-	}
+	tmpl := livetemplate.Must(livetemplate.New("checkbox-form-e2e", livetemplate.WithParseText(checkboxFormTemplate)))
 	mux := http.NewServeMux()
 	mux.Handle("/", tmpl.Handle(&checkboxFormController{}, livetemplate.AsState(&checkboxFormState{})))
 	mux.HandleFunc("/client.js", e2etest.ServeClientLibrary)

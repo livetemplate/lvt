@@ -295,10 +295,12 @@ funcMap := template.FuncMap{
         return t.Format("Jan 2, 2006")
     },
 }
-tmpl := template.New("posts.tmpl").Funcs(funcMap)
+tmpl, err := livetemplate.New("posts",
+    livetemplate.WithParseFiles("app/posts/posts.tmpl"),
+    livetemplate.WithFuncs(funcMap))
 ```
 
-**Prevention:** Register all custom functions before parsing
+**Prevention:** Give `New` each function that the template calls
 
 ---
 

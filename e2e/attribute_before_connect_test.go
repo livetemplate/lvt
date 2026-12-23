@@ -252,10 +252,7 @@ const beforeConnectTemplate = `<!DOCTYPE html>
 func startBeforeConnectServer(t *testing.T, opts ...livetemplate.Option) (int, *atomic.Int32, func()) {
 	t.Helper()
 
-	tmpl := livetemplate.Must(livetemplate.New("before-connect-e2e", opts...))
-	if _, err := tmpl.Parse(beforeConnectTemplate); err != nil {
-		t.Fatalf("parse template: %v", err)
-	}
+	tmpl := livetemplate.Must(livetemplate.New("before-connect-e2e", append([]livetemplate.Option{livetemplate.WithParseText(beforeConnectTemplate)}, opts...)...))
 	app := tmpl.Handle(&beforeConnectController{}, livetemplate.AsState(&beforeConnectState{}))
 
 	mux := http.NewServeMux()

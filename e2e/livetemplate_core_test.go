@@ -118,11 +118,7 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 	}
 
 	// Create template
-	tmpl := livetemplate.Must(livetemplate.New("e2e-test"))
-	_, err := tmpl.ParseFiles("testdata/e2e/todos/input.tmpl")
-	if err != nil {
-		t.Fatalf("Failed to parse template: %v", err)
-	}
+	tmpl := livetemplate.Must(livetemplate.New("e2e-test", livetemplate.WithParseFiles("testdata/e2e/todos/input.tmpl")))
 	page := tmpl.NewPage()
 	if err := page.Update(io.Discard, initialState); err != nil {
 		t.Fatal(err)
@@ -157,47 +153,13 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 			}
 		}
 
-		// Generate the initial tree structure for TypeScript client (force first render)
-		tmplForTree := livetemplate.Must(livetemplate.New("e2e-tree-test"))
-		_, err = tmplForTree.ParseFiles("testdata/e2e/todos/input.tmpl")
-		if err == nil {
-			var treeBuf bytes.Buffer
-			err = tmplForTree.NewPage().Update(&treeBuf, initialState)
-			if err == nil {
-				initialTreeJSON := treeBuf.Bytes()
-
-				// Parse and format JSON for manual review (with unescaped HTML)
-				var treeData map[string]interface{}
-				parseErr := json.Unmarshal(initialTreeJSON, &treeData)
-				if parseErr == nil {
-					var jsonBuf bytes.Buffer
-					encoder := json.NewEncoder(&jsonBuf)
-					encoder.SetEscapeHTML(false)
-					encoder.SetIndent("", "  ")
-					formatErr := encoder.Encode(treeData)
-					if formatErr == nil {
-						initialTreeJSON = jsonBuf.Bytes()
-					}
-				}
-
-				_ = initialTreeJSON // Keep variable to avoid unused variable error
-			}
-		}
-
 		t.Logf("✅ Initial render complete - HTML length: %d bytes", len(renderedHTML))
 	})
 
 	// Step 2: Add todos update - demonstrates adding new items
 	t.Run("2_Add_Todos_Update", func(t *testing.T) {
-		// Create a fresh template instance for the first update to include statics
-		tmplFirstUpdate := livetemplate.Must(livetemplate.New("e2e-first-update"))
-		_, err := tmplFirstUpdate.ParseFiles("testdata/e2e/todos/input.tmpl")
-		if err != nil {
-			t.Fatalf("Failed to parse template: %v", err)
-		}
-
 		var buf bytes.Buffer
-		err = tmplFirstUpdate.NewPage().Update(&buf, update1State)
+		err := tmpl.NewPage().Update(&buf, update1State)
 		if err != nil {
 			t.Fatalf("Update failed: %v", err)
 		}
@@ -251,7 +213,7 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 		// Use the same template instance from the main test to preserve key state
 		// First update to establish state
 		var firstBuf bytes.Buffer
-		err = page.Update(&firstBuf, update1State)
+		err := page.Update(&firstBuf, update1State)
 		if err != nil {
 			t.Fatalf("First Update failed: %v", err)
 		}
@@ -370,7 +332,7 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 		// Continue using the same template instance to preserve key state
 		// First two updates to establish state (reuse same template from main test)
 		var firstBuf bytes.Buffer
-		err = page.Update(&firstBuf, update1State)
+		err := page.Update(&firstBuf, update1State)
 		if err != nil {
 			t.Fatalf("First Update failed: %v", err)
 		}
@@ -519,7 +481,7 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 
 		// Apply sorting
 		var buf bytes.Buffer
-		err = page.Update(&buf, sortedState)
+		err := page.Update(&buf, sortedState)
 		if err != nil {
 			t.Fatalf("Update failed: %v", err)
 		}
@@ -671,7 +633,7 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 
 		// Apply single item insertion at start
 		var buf bytes.Buffer
-		err = page.Update(&buf, insertStartState)
+		err := page.Update(&buf, insertStartState)
 		if err != nil {
 			t.Fatalf("Update failed: %v", err)
 		}
@@ -817,7 +779,7 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 
 		// Apply single item insertion in middle
 		var buf bytes.Buffer
-		err = page.Update(&buf, insertMiddleState)
+		err := page.Update(&buf, insertMiddleState)
 		if err != nil {
 			t.Fatalf("Update failed: %v", err)
 		}
@@ -986,7 +948,7 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 
 		// Apply multiple operations
 		var buf bytes.Buffer
-		err = page.Update(&buf, multipleOpsState)
+		err := page.Update(&buf, multipleOpsState)
 		if err != nil {
 			t.Fatalf("Update failed: %v", err)
 		}
@@ -1076,16 +1038,11 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 	// Step 7: Verify caching behavior with identical data
 	t.Run("7_No_Change_Update", func(t *testing.T) {
 		// Use the same sequence as step 4 to ensure proper fingerprint comparison
-		tmplSequence3 := livetemplate.Must(livetemplate.New("e2e-sequence-3"))
-		_, err := tmplSequence3.ParseFiles("testdata/e2e/todos/input.tmpl")
-		if err != nil {
-			t.Fatalf("Failed to parse template: %v", err)
-		}
-		page := tmplSequence3.NewPage()
+		page := tmpl.NewPage()
 
 		// First three updates to establish state (same as previous tests)
 		var firstBuf bytes.Buffer
-		err = page.Update(&firstBuf, update1State)
+		err := page.Update(&firstBuf, update1State)
 		if err != nil {
 			t.Fatalf("First Update failed: %v", err)
 		}
@@ -1152,7 +1109,6 @@ func TestLoadingIndicator(t *testing.T) {
 	controller := &LoadingTestController{}
 	state := &LoadingTestState{Message: "Hello, Loading Test!"}
 
-	tmpl := livetemplate.Must(livetemplate.New("loading-test"))
 	templateStr := `<!DOCTYPE html>
 <html>
 <head>
@@ -1168,9 +1124,7 @@ func TestLoadingIndicator(t *testing.T) {
 </body>
 </html>`
 
-	if _, err := tmpl.Parse(templateStr); err != nil {
-		t.Fatalf("Failed to parse template: %v", err)
-	}
+	tmpl := livetemplate.Must(livetemplate.New("loading-test", livetemplate.WithParseText(templateStr)))
 
 	mux := http.NewServeMux()
 	mux.Handle("/", tmpl.Handle(controller, livetemplate.AsState(state)))
@@ -1282,7 +1236,6 @@ func TestLoadingIndicatorDisabled(t *testing.T) {
 	controller := &LoadingTestController{}
 	state := &LoadingTestState{Message: "No Loading Test"}
 
-	tmpl := livetemplate.Must(livetemplate.New("no-loading-test", livetemplate.WithLoadingDisabled()))
 	templateStr := `<!DOCTYPE html>
 <html>
 <head>
@@ -1298,9 +1251,7 @@ func TestLoadingIndicatorDisabled(t *testing.T) {
 </body>
 </html>`
 
-	if _, err := tmpl.Parse(templateStr); err != nil {
-		t.Fatalf("Failed to parse template: %v", err)
-	}
+	tmpl := livetemplate.Must(livetemplate.New("no-loading-test", livetemplate.WithLoadingDisabled(), livetemplate.WithParseText(templateStr)))
 
 	mux := http.NewServeMux()
 	mux.Handle("/", tmpl.Handle(controller, livetemplate.AsState(state)))
@@ -1398,8 +1349,6 @@ func TestFocusPreservation(t *testing.T) {
 		Counter: 0,
 	}
 
-	tmpl := livetemplate.Must(livetemplate.New("focus-test"))
-
 	templateStr := `<!DOCTYPE html>
 <html>
 <head>
@@ -1419,9 +1368,7 @@ func TestFocusPreservation(t *testing.T) {
 </body>
 </html>`
 
-	if _, err := tmpl.Parse(templateStr); err != nil {
-		t.Fatalf("Failed to parse template: %v", err)
-	}
+	tmpl := livetemplate.Must(livetemplate.New("focus-test", livetemplate.WithParseText(templateStr)))
 
 	mux := http.NewServeMux()
 	mux.Handle("/", tmpl.Handle(controller, livetemplate.AsState(state)))
@@ -1529,8 +1476,6 @@ func TestFocusPreservationMultipleInputs(t *testing.T) {
 		Counter: 0,
 	}
 
-	tmpl := livetemplate.Must(livetemplate.New("focus-multi-test"))
-
 	templateStr := `<!DOCTYPE html>
 <html>
 <head>
@@ -1548,9 +1493,7 @@ func TestFocusPreservationMultipleInputs(t *testing.T) {
 </body>
 </html>`
 
-	if _, err := tmpl.Parse(templateStr); err != nil {
-		t.Fatalf("Failed to parse template: %v", err)
-	}
+	tmpl := livetemplate.Must(livetemplate.New("focus-multi-test", livetemplate.WithParseText(templateStr)))
 
 	mux := http.NewServeMux()
 	mux.Handle("/", tmpl.Handle(controller, livetemplate.AsState(state)))
@@ -1782,11 +1725,7 @@ func TestTemplate_E2E_SimpleCounter(t *testing.T) {
 	}
 
 	// Create template
-	tmpl := livetemplate.Must(livetemplate.New("counter-e2e-test"))
-	_, err := tmpl.ParseFiles("testdata/e2e/counter/input.tmpl")
-	if err != nil {
-		t.Fatalf("Failed to parse template: %v", err)
-	}
+	tmpl := livetemplate.Must(livetemplate.New("counter-e2e-test", livetemplate.WithParseFiles("testdata/e2e/counter/input.tmpl")))
 	page := tmpl.NewPage()
 	if err := page.Update(io.Discard, initialState); err != nil {
 		t.Fatal(err)
@@ -1822,46 +1761,13 @@ func TestTemplate_E2E_SimpleCounter(t *testing.T) {
 			}
 		}
 
-		// Generate the initial tree structure for TypeScript client (force first render)
-		tmplForTree := livetemplate.Must(livetemplate.New("counter-tree-test"))
-		_, err = tmplForTree.ParseFiles("testdata/e2e/counter/input.tmpl")
-		if err == nil {
-			var treeBuf bytes.Buffer
-			err = tmplForTree.NewPage().Update(&treeBuf, initialState)
-			if err == nil {
-				initialTreeJSON := treeBuf.Bytes()
-
-				// Parse and format JSON for manual review (with unescaped HTML)
-				var treeData map[string]interface{}
-				parseErr := json.Unmarshal(initialTreeJSON, &treeData)
-				if parseErr == nil {
-					var jsonBuf bytes.Buffer
-					encoder := json.NewEncoder(&jsonBuf)
-					encoder.SetEscapeHTML(false)
-					encoder.SetIndent("", "  ")
-					formatErr := encoder.Encode(treeData)
-					if formatErr == nil {
-						initialTreeJSON = jsonBuf.Bytes()
-					}
-				}
-
-				_ = initialTreeJSON // Keep variable to avoid unused variable error
-			}
-		}
-
 		t.Logf("✅ Initial render complete - HTML length: %d bytes", len(renderedHTML))
 	})
 
 	// Step 2: Increment counter
 	t.Run("2_Increment_Update", func(t *testing.T) {
-		tmplFirstUpdate := livetemplate.Must(livetemplate.New("counter-first-update"))
-		_, err := tmplFirstUpdate.ParseFiles("testdata/e2e/counter/input.tmpl")
-		if err != nil {
-			t.Fatalf("Failed to parse template: %v", err)
-		}
-
 		var buf bytes.Buffer
-		err = tmplFirstUpdate.NewPage().Update(&buf, update1State)
+		err := tmpl.NewPage().Update(&buf, update1State)
 		if err != nil {
 			t.Fatalf("Update failed: %v", err)
 		}
@@ -1941,7 +1847,7 @@ func TestTemplate_E2E_SimpleCounter(t *testing.T) {
 	t.Run("3_Large_Increment_Update", func(t *testing.T) {
 		// Continue using the same template instance to preserve state
 		var firstBuf bytes.Buffer
-		err = page.Update(&firstBuf, update1State)
+		err := page.Update(&firstBuf, update1State)
 		if err != nil {
 			t.Fatalf("First Update failed: %v", err)
 		}
@@ -2023,7 +1929,7 @@ func TestTemplate_E2E_SimpleCounter(t *testing.T) {
 		}
 
 		var buf bytes.Buffer
-		err = page.Update(&buf, update3State)
+		err := page.Update(&buf, update3State)
 		if err != nil {
 			t.Fatalf("Update failed: %v", err)
 		}
@@ -2077,7 +1983,7 @@ func TestTemplate_E2E_SimpleCounter(t *testing.T) {
 		}
 
 		var buf bytes.Buffer
-		err = page.Update(&buf, update4State)
+		err := page.Update(&buf, update4State)
 		if err != nil {
 			t.Fatalf("Update failed: %v", err)
 		}
@@ -2147,7 +2053,7 @@ func TestTemplate_E2E_SimpleCounter(t *testing.T) {
 		}
 
 		var buf bytes.Buffer
-		err = page.Update(&buf, update5State)
+		err := page.Update(&buf, update5State)
 		if err != nil {
 			t.Fatalf("Update failed: %v", err)
 		}
@@ -2201,16 +2107,11 @@ func TestTemplate_E2E_SimpleCounter(t *testing.T) {
 
 	// Step 7: No-change test (verify caching)
 	t.Run("7_No_Change_Update", func(t *testing.T) {
-		tmplSequence := livetemplate.Must(livetemplate.New("counter-sequence"))
-		_, err := tmplSequence.ParseFiles("testdata/e2e/counter/input.tmpl")
-		if err != nil {
-			t.Fatalf("Failed to parse template: %v", err)
-		}
-		page := tmplSequence.NewPage()
+		page := tmpl.NewPage()
 
 		// Establish state first
 		var firstBuf bytes.Buffer
-		err = page.Update(&firstBuf, update1State)
+		err := page.Update(&firstBuf, update1State)
 		if err != nil {
 			t.Fatalf("First Update failed: %v", err)
 		}
@@ -2242,7 +2143,7 @@ func TestTemplate_E2E_SimpleCounter(t *testing.T) {
 		start := time.Now()
 
 		var buf bytes.Buffer
-		err = page.Update(&buf, update1State)
+		err := page.Update(&buf, update1State)
 		if err != nil {
 			t.Fatalf("Update failed: %v", err)
 		}
@@ -2295,11 +2196,7 @@ func TestTemplate_E2E_ComponentBased(t *testing.T) {
 	}
 
 	// Create template using component-based template file
-	tmpl := livetemplate.Must(livetemplate.New("component-test"))
-	_, err := tmpl.ParseFiles("testdata/e2e/components/input.tmpl")
-	if err != nil {
-		t.Fatalf("Failed to parse component-based template: %v", err)
-	}
+	tmpl := livetemplate.Must(livetemplate.New("component-test", livetemplate.WithParseFiles("testdata/e2e/components/input.tmpl")))
 	page := tmpl.NewPage()
 	if err := page.Update(io.Discard, initialState); err != nil {
 		t.Fatal(err)
@@ -2410,7 +2307,6 @@ func TestExplicitSubmitter_E2E(t *testing.T) {
 	controller := &SubmitterTestController{}
 	state := &SubmitterTestState{Status: "idle"}
 
-	tmpl := livetemplate.Must(livetemplate.New("submitter-e2e"))
 	templateStr := `<!DOCTYPE html>
 <html>
 <head><title>Submitter E2E</title></head>
@@ -2424,9 +2320,7 @@ func TestExplicitSubmitter_E2E(t *testing.T) {
 	<script src="/client.js"></script>
 </body>
 </html>`
-	if _, err := tmpl.Parse(templateStr); err != nil {
-		t.Fatalf("Failed to parse template: %v", err)
-	}
+	tmpl := livetemplate.Must(livetemplate.New("submitter-e2e", livetemplate.WithParseText(templateStr)))
 
 	mux := http.NewServeMux()
 	mux.Handle("/", tmpl.Handle(controller, livetemplate.AsState(state)))
@@ -2597,8 +2491,6 @@ func TestIssue414_WrapperInjection_HeadWithBodyDecoy(t *testing.T) {
 	controller := &Issue414Controller{}
 	state := &Issue414State{}
 
-	tmpl := livetemplate.Must(livetemplate.New("issue-414"))
-
 	// The {{.Counter}} directive forces the string-fallback wrapper-injection
 	// path. Two independent decoys exercise different parse contexts:
 	//   1. <style>...<body>...</style> — RAWTEXT content where text inside
@@ -2628,9 +2520,7 @@ func TestIssue414_WrapperInjection_HeadWithBodyDecoy(t *testing.T) {
 </body>
 </html>`
 
-	if _, err := tmpl.Parse(templateStr); err != nil {
-		t.Fatalf("Parse: %v", err)
-	}
+	tmpl := livetemplate.Must(livetemplate.New("issue-414", livetemplate.WithParseText(templateStr)))
 
 	mux := http.NewServeMux()
 	mux.Handle("/", tmpl.Handle(controller, livetemplate.AsState(state)))

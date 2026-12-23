@@ -223,10 +223,7 @@ func startEscapingServer(t *testing.T) (int, func()) {
 	mux := http.NewServeMux()
 	for variant, body := range bodies {
 		for page, state := range map[string]escapingState{"first": hostileEscapingState(), "update": benign} {
-			tmpl := livetemplate.Must(livetemplate.New("escaping-"+variant+"-"+page, livetemplate.WithDevMode(true)))
-			if _, err := tmpl.Parse(fmt.Sprintf(escapingTemplate, body)); err != nil {
-				t.Fatalf("parse template %s/%s: %v", variant, page, err)
-			}
+			tmpl := livetemplate.Must(livetemplate.New("escaping-"+variant+"-"+page, livetemplate.WithDevMode(true), livetemplate.WithParseText(fmt.Sprintf(escapingTemplate, body))))
 			s := state
 			mux.Handle("/"+variant+"/"+page, tmpl.Handle(&escapingController{}, livetemplate.AsState(&s)))
 		}

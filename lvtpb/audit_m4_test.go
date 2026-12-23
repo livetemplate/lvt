@@ -46,8 +46,7 @@ func TestAudit_M4_A1_SortedInsertOrder(t *testing.T) {
 // row in the middle, becomes keyed range operations, not a full list.
 // (M4 plan, A2)
 func TestAudit_M4_A2_WindowDiff(t *testing.T) {
-	tmpl, err := livetemplate.Must(livetemplate.New("window")).Parse(
-		`<ul>{{range .Rows}}<li data-key="{{.ID}}">{{.Title}}</li>{{end}}</ul>`)
+	tmpl, err := livetemplate.New("window", livetemplate.WithParseText(`<ul>{{range .Rows}}<li data-key="{{.ID}}">{{.Title}}</li>{{end}}</ul>`))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -140,10 +140,7 @@ const duplicateKeyTemplate = `<!DOCTYPE html>
 func startDuplicateKeyServer(t *testing.T) (int, func()) {
 	t.Helper()
 
-	tmpl := livetemplate.Must(livetemplate.New("duplicate-key-e2e", livetemplate.WithDevMode(true)))
-	if _, err := tmpl.Parse(duplicateKeyTemplate); err != nil {
-		t.Fatalf("parse template: %v", err)
-	}
+	tmpl := livetemplate.Must(livetemplate.New("duplicate-key-e2e", livetemplate.WithDevMode(true), livetemplate.WithParseText(duplicateKeyTemplate)))
 
 	mux := http.NewServeMux()
 	mux.Handle("/", tmpl.Handle(&duplicateKeyController{}, livetemplate.AsState(&duplicateKeyState{})))

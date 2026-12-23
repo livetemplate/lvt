@@ -155,10 +155,7 @@ const insertFormTemplate = `<!DOCTYPE html>
 
 func startInsertFormServer(t *testing.T) (int, func()) {
 	t.Helper()
-	tmpl := livetemplate.Must(livetemplate.New("insert-form-e2e"))
-	if _, err := tmpl.Parse(insertFormTemplate); err != nil {
-		t.Fatalf("parse template: %v", err)
-	}
+	tmpl := livetemplate.Must(livetemplate.New("insert-form-e2e", livetemplate.WithParseText(insertFormTemplate)))
 	mux := http.NewServeMux()
 	mux.Handle("/", tmpl.Handle(&insertFormController{}, livetemplate.AsState(&insertFormState{})))
 	mux.HandleFunc("/client.js", e2etest.ServeClientLibrary)

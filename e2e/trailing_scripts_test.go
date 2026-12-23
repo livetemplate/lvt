@@ -118,10 +118,7 @@ const trailingScriptsTemplate = `<!DOCTYPE html>
 
 func startTrailingScriptsServer(t *testing.T) (int, func()) {
 	t.Helper()
-	tmpl := livetemplate.Must(livetemplate.New("trailing-scripts-e2e"))
-	if _, err := tmpl.Parse(trailingScriptsTemplate); err != nil {
-		t.Fatalf("parse template: %v", err)
-	}
+	tmpl := livetemplate.Must(livetemplate.New("trailing-scripts-e2e", livetemplate.WithParseText(trailingScriptsTemplate)))
 	mux := http.NewServeMux()
 	mux.Handle("/", tmpl.Handle(&trailingScriptsController{}, livetemplate.AsState(&trailingScriptsState{})))
 	mux.HandleFunc("/client.js", e2etest.ServeClientLibrary)

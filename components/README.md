@@ -25,9 +25,9 @@ go get github.com/livetemplate/lvt/components
 ```go
 import "github.com/livetemplate/lvt/components"
 
-tmpl := livetemplate.NewTemplates(
-    livetemplate.WithComponentTemplates(components.All()),
-    livetemplate.ParseGlob("internal/app/**/*.tmpl"),
+tmpl, err := livetemplate.New("home",
+    livetemplate.WithComponentTemplates(components.All()...),
+    livetemplate.WithParseFiles("internal/app/home/home.tmpl"),
 )
 ```
 

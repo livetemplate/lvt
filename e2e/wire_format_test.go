@@ -249,10 +249,7 @@ func TestWireFormat(t *testing.T) {
 		},
 	}
 
-	tmpl := livetemplate.Must(livetemplate.New("wire-format"))
-	if _, err := tmpl.Parse(wireFormatTemplate); err != nil {
-		t.Fatalf("Failed to parse template: %v", err)
-	}
+	tmpl := livetemplate.Must(livetemplate.New("wire-format", livetemplate.WithParseText(wireFormatTemplate)))
 
 	mux := http.NewServeMux()
 	mux.Handle("/", tmpl.Handle(controller, livetemplate.AsState(state)))

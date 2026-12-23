@@ -128,10 +128,7 @@ func TestRecursiveTemplate_E2E(t *testing.T) {
 		},
 	}
 
-	tmpl := livetemplate.Must(livetemplate.New("recursive-e2e"))
-	if _, err := tmpl.Parse(recursiveTreeE2ETemplate); err != nil {
-		t.Fatalf("Parse recursive template: %v", err)
-	}
+	tmpl := livetemplate.Must(livetemplate.New("recursive-e2e", livetemplate.WithParseText(recursiveTreeE2ETemplate)))
 
 	mux := http.NewServeMux()
 	mux.Handle("/", tmpl.Handle(controller, livetemplate.AsState(state)))

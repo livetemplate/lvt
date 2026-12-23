@@ -172,10 +172,7 @@ func startSwapServer(t *testing.T) (int, func()) {
 	}
 	mux := http.NewServeMux()
 	for layout, body := range bodies {
-		tmpl := livetemplate.Must(livetemplate.New("swap-"+layout, livetemplate.WithDevMode(true)))
-		if _, err := tmpl.Parse(fmt.Sprintf(swapPage, body)); err != nil {
-			t.Fatalf("parse template %s: %v", layout, err)
-		}
+		tmpl := livetemplate.Must(livetemplate.New("swap-"+layout, livetemplate.WithDevMode(true), livetemplate.WithParseText(fmt.Sprintf(swapPage, body))))
 		mux.Handle("/"+layout, tmpl.Handle(&swapController{}, livetemplate.AsState(&swapState{Grid: true, Tasks: swapTasks()})))
 	}
 	mux.HandleFunc("/client.js", e2etest.ServeClientLibrary)

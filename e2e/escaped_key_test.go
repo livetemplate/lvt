@@ -259,10 +259,7 @@ func startEscapedKeyServer(t *testing.T) (int, func()) {
 	}
 	mux := http.NewServeMux()
 	for _, page := range escapedKeyPages {
-		tmpl := livetemplate.Must(livetemplate.New("escaped-key-"+page.name, livetemplate.WithDevMode(true)))
-		if _, err := tmpl.Parse(fmt.Sprintf(escapedKeyTemplate, page.row)); err != nil {
-			t.Fatalf("parse template %s: %v", page.name, err)
-		}
+		tmpl := livetemplate.Must(livetemplate.New("escaped-key-"+page.name, livetemplate.WithDevMode(true), livetemplate.WithParseText(fmt.Sprintf(escapedKeyTemplate, page.row))))
 		mux.Handle("/"+page.name, tmpl.Handle(&escapedKeyController{}, livetemplate.AsState(&escapedKeyState{Rows: rows})))
 	}
 	mux.HandleFunc("/client.js", e2etest.ServeClientLibrary)

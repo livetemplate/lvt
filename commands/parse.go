@@ -70,8 +70,7 @@ func Parse(args []string) error {
 
 	// Test 2: LiveTemplate parsing
 	fmt.Println("\n3. Testing LiveTemplate parsing...")
-	lvtTmpl := livetemplate.Must(livetemplate.New(name))
-	_, err = lvtTmpl.Parse(templateStr)
+	lvtTmpl, err := livetemplate.New(name, livetemplate.WithParseText(templateStr))
 	if err != nil {
 		fmt.Printf("   ❌ LiveTemplate parse error: %v\n", err)
 		return fmt.Errorf("LiveTemplate parse failed")

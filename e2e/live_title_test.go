@@ -45,8 +45,7 @@ func TestLiveTitle(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(lockedWriter{&logMu, &serverLog}, nil)))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
-	tmpl := livetemplate.Must(livetemplate.New("live-title"))
-	if _, err := tmpl.Parse(`<!DOCTYPE html>
+	tmpl := livetemplate.Must(livetemplate.New("live-title", livetemplate.WithParseText(`<!DOCTYPE html>
 <html>
 <head>
 	<title>{{if .Unread}}({{.Unread}}) {{end}}Inbox</title>
@@ -57,9 +56,7 @@ func TestLiveTitle(t *testing.T) {
 	<button id="more" lvt-on:click="more">More</button>
 	<script src="/client.js"></script>
 </body>
-</html>`); err != nil {
-		t.Fatalf("parse: %v", err)
-	}
+</html>`)))
 
 	mux := http.NewServeMux()
 	mux.Handle("/", tmpl.Handle(liveTitleController{}, livetemplate.AsState(&liveTitleState{Unread: 3})))

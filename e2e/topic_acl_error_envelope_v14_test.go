@@ -96,11 +96,8 @@ func startV14ACLServer(t *testing.T) (port int, shutdown func()) {
 	tmpl := livetemplate.Must(livetemplate.New("v14-acl-e2e",
 		livetemplate.WithTopicACL(func(topic, _ string, _ *http.Request) (bool, error) {
 			return topic != "private/admin", nil
-		}),
+		}), livetemplate.WithParseText(v14ACLTemplate),
 	))
-	if _, err := tmpl.Parse(v14ACLTemplate); err != nil {
-		t.Fatalf("parse template: %v", err)
-	}
 
 	mux := http.NewServeMux()
 	mux.Handle("/", tmpl.Handle(&v14ACLController{}, livetemplate.AsState(&v14ACLState{})))

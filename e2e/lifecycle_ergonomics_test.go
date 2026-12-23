@@ -119,10 +119,7 @@ const lifecycleE2ETemplate = `<!DOCTYPE html>
 func startLifecycleE2EServer(t *testing.T) (baseURL string, port int, shutdown func()) {
 	t.Helper()
 
-	tmpl := livetemplate.Must(livetemplate.New("lifecycle-e2e"))
-	if _, err := tmpl.Parse(lifecycleE2ETemplate); err != nil {
-		t.Fatalf("parse template: %v", err)
-	}
+	tmpl := livetemplate.Must(livetemplate.New("lifecycle-e2e", livetemplate.WithParseText(lifecycleE2ETemplate)))
 
 	mux := http.NewServeMux()
 	mux.Handle("/", tmpl.Handle(&lifecycleE2EController{}, livetemplate.AsState(&lifecycleE2EState{})))

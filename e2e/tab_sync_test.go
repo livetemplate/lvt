@@ -47,8 +47,7 @@ func TestCoreTabSync(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(serverLog, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	defer slog.SetDefault(previous)
 
-	tmpl := livetemplate.Must(livetemplate.New("tab-sync-e2e"))
-	if _, err := tmpl.Parse(`<!DOCTYPE html>
+	tmpl := livetemplate.Must(livetemplate.New("tab-sync-e2e", livetemplate.WithParseText(`<!DOCTYPE html>
 <html>
 <head><title>Tab sync</title></head>
 <body>
@@ -58,9 +57,7 @@ func TestCoreTabSync(t *testing.T) {
 	<form method="POST"><input name="q" id="q"><button name="find" id="find">Find</button></form>
 	<script src="/client.js"></script>
 </body>
-</html>`); err != nil {
-		t.Fatalf("parse the template: %v", err)
-	}
+</html>`)))
 
 	mux := http.NewServeMux()
 	mux.Handle("/", tmpl.Handle(&TabSyncController{}, livetemplate.AsState(&TabSyncState{})))

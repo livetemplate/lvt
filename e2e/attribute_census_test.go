@@ -305,10 +305,7 @@ const attrLifecycleTemplate = `<!DOCTYPE html>
 func startAttributeLifecycleServer(t *testing.T) (int, func()) {
 	t.Helper()
 
-	tmpl := livetemplate.Must(livetemplate.New("attr-lifecycle-e2e"))
-	if _, err := tmpl.Parse(attrLifecycleTemplate); err != nil {
-		t.Fatalf("parse template: %v", err)
-	}
+	tmpl := livetemplate.Must(livetemplate.New("attr-lifecycle-e2e", livetemplate.WithParseText(attrLifecycleTemplate)))
 
 	mux := http.NewServeMux()
 	mux.Handle("/", tmpl.Handle(&attrLifecycleController{}, livetemplate.AsState(&attrLifecycleState{})))
