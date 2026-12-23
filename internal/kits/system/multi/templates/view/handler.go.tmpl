@@ -1,7 +1,6 @@
 package [[.PackageName]]
 
 import (
-	"log"
 	"net/http"
 	"time"
 
@@ -42,14 +41,9 @@ func Handler() http.Handler {
 		LastUpdated: formatTime(),
 	}
 
-	baseTmpl := livetemplate.Must(livetemplate.New("[[.ViewNameLower]]", livetemplate.WithDevMode([[.DevMode]])))
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		tmpl, err := baseTmpl.Clone()
-		if err != nil {
-			log.Printf("Failed to clone template: %v", err)
-			http.Error(w, "Internal server error", http.StatusInternalServerError)
-			return
-		}
-		tmpl.Handle(controller, livetemplate.AsState(initialState)).ServeHTTP(w, r)
-	})
+	tmpl := livetemplate.Must(livetemplate.New("[[.ViewNameLower]]",
+		livetemplate.WithParseFiles("app/[[.ViewNameLower]]/[[.ViewNameLower]].tmpl"),
+		livetemplate.WithDevMode([[.DevMode]]),
+	))
+	return tmpl.Handle(controller, livetemplate.AsState(initialState))
 }

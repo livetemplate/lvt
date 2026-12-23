@@ -3,7 +3,6 @@ package gallery
 import (
 	"context"
 	"fmt"
-	"log"
 	"math"
 	"net/http"
 	"os"
@@ -640,7 +639,8 @@ func Handler(queries *models.Queries, store storage.Store) http.Handler {
 		toast.WithMaxVisible(3),
 	)
 
-	baseTmpl := livetemplate.Must(livetemplate.New("gallery",
+	tmpl := livetemplate.Must(livetemplate.New("gallery",
+		livetemplate.WithParseFiles("app/gallery/gallery.tmpl"),
 		livetemplate.WithDevMode(false),
 		livetemplate.WithComponentTemplates(
 			modal.Templates(),
@@ -659,17 +659,5 @@ func Handler(queries *models.Queries, store storage.Store) http.Handler {
 			AutoUpload: true,
 		}),
 	))
-	if _, err := baseTmpl.ParseFiles("app/gallery/gallery.tmpl"); err != nil {
-		log.Fatalf("Failed to parse template: %v", err)
-	}
-	// Modal mode: clone template per request
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		tmpl, err := baseTmpl.Clone()
-		if err != nil {
-			log.Printf("Failed to clone template: %v", err)
-			http.Error(w, "Internal server error", http.StatusInternalServerError)
-			return
-		}
-		tmpl.Handle(controller, livetemplate.AsState(initialState)).ServeHTTP(w, r)
-	})
+	return tmpl.Handle(controller, livetemplate.AsState(initialState))
 }

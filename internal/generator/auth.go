@@ -538,14 +538,16 @@ func injectAuthRateLimiter(mainGoPath string) error {
 //	    "github.com/livetemplate/livetemplate"
 //	)
 //
+//	type HomeController struct{}  // <- Gets the auth controller, and a Mount that reads the user
+//
 //	type HomeState struct {
 //	    Title       string `json:"title"`
 //	    LastUpdated string `json:"last_updated"`  // <- Fields are added after this
 //	}
 //
 //	func Handler() http.Handler {  // <- Signature is updated to accept queries
-//	    tmpl := livetemplate.MustParse("home.tmpl")
-//	    return tmpl.Handle(controller, livetemplate.AsState(initialState))  // <- Replaced with auth wrapper
+//	    controller := &HomeController{}  // <- Filled with the auth controller
+//	    ...
 //	}
 //
 // Expected home.tmpl structure:
@@ -677,29 +679,27 @@ func updateHomeHandler(projectRoot string, authConfig *AuthConfig) error {
 	handlerSigRe := regexp.MustCompile(`func\s+Handler\s*\(\s*\)\s*http\.Handler\s*\{`)
 	homeContent = handlerSigRe.ReplaceAllString(homeContent, "func Handler(queries *models.Queries) http.Handler {")
 
-	// Add auth controller and wrap the handler to check auth state
-	// Find the return statement and replace the handler logic (whitespace-tolerant)
-	returnRe := regexp.MustCompile(`return\s+tmpl\.Handle\s*\(\s*controller\s*,\s*livetemplate\.AsState\s*\(\s*initialState\s*\)\s*\)`)
-	newHandler := `// Create auth controller to check login state
-	authController := auth.NewUserController(queries, nil, "")
-
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Clone state for this request
-		state := *initialState
-
-		// Check if user is logged in
-		if user, err := authController.GetCurrentUser(r); err == nil && user != nil {
-			state.IsLoggedIn = true
-			state.UserEmail = user.Email
+	// Give the home controller the auth controller, and read the user in
+	// Mount: it runs for each page load and each WebSocket connect.
+	for old, updated := range map[string]string{
+		"type HomeController struct{}":    "type HomeController struct {\n\tAuth *auth.UserController\n}",
+		"controller := &HomeController{}": `controller := &HomeController{Auth: auth.NewUserController(queries, nil, "")}`,
+	} {
+		if !strings.Contains(homeContent, old) {
+			return fmt.Errorf("could not find %q in home.go", old)
 		}
-
-		tmpl.Handle(controller, livetemplate.AsState(&state)).ServeHTTP(w, r)
-	})`
-
-	if !returnRe.MatchString(homeContent) {
-		return fmt.Errorf("could not find expected handler return statement in home.go")
+		homeContent = strings.Replace(homeContent, old, updated, 1)
 	}
-	homeContent = returnRe.ReplaceAllString(homeContent, newHandler)
+	homeContent += `
+// Mount shows who is logged in
+func (c *HomeController) Mount(state HomeState, ctx *livetemplate.Context) (HomeState, error) {
+	state.IsLoggedIn, state.UserEmail = false, ""
+	if user, err := c.Auth.GetCurrentUser(ctx.ConnectRequest()); err == nil {
+		state.IsLoggedIn, state.UserEmail = true, user.Email
+	}
+	return state, nil
+}
+`
 
 	if err := os.WriteFile(homeGoPath, []byte(homeContent), 0644); err != nil {
 		return fmt.Errorf("failed to write home.go: %w", err)

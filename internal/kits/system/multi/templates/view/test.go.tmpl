@@ -41,7 +41,8 @@ func Test[[.ViewName]]WebSocket(t *testing.T) {
 	wsURL := fmt.Sprintf("ws://localhost:%d/[[.ViewNameLower]]", serverPort)
 
 	t.Logf("Starting test server on port %s", portStr)
-	serverCmd := exec.Command("go", "run", "../../cmd/[[.ModuleName]]/main.go")
+	serverCmd := exec.Command("go", "run", "./cmd/[[.ModuleName]]/main.go")
+	serverCmd.Dir = "../.." // Run from project root
 	serverCmd.Env = append([]string{"PORT=" + portStr}, serverCmd.Environ()...)
 
 	if err := serverCmd.Start(); err != nil {

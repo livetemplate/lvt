@@ -68,8 +68,9 @@ type Message struct {
 type Container struct {
 	base.Base
 
-	// Messages is the list of active toasts
-	Messages []Message
+	// Messages are the toasts that are not on the page yet. A stored container
+	// does not hold them, so a reload does not show a toast again.
+	Messages []Message `json:"-"`
 
 	// Position determines where toasts appear
 	Position Position
@@ -80,12 +81,8 @@ type Container struct {
 	// Counter for generating unique IDs
 	Counter int `json:"counter"`
 
-	// hasNewMessages is set to true when Add is called, cleared after first drain.
-	// renderedJSON caches the drained JSON so TakePendingJSON is idempotent within
-	// a single render cycle (LiveTemplate evaluates dynamic expressions twice per
-	// update: once for HTML rendering, once for the diff tree).
-	hasNewMessages bool
-	renderedJSON   string
+	// pendingJSON is the text of TakePendingJSON until the next Add.
+	pendingJSON string
 }
 
 // New creates a toast container.
@@ -120,8 +117,7 @@ func (c *Container) Add(msg Message) {
 	}
 
 	c.Messages = append(c.Messages, msg)
-	c.hasNewMessages = true
-	c.renderedJSON = "" // Invalidate render cache
+	c.pendingJSON = ""
 
 	// Trim to MaxVisible if set
 	if c.MaxVisible > 0 && len(c.Messages) > c.MaxVisible {
@@ -167,38 +163,24 @@ func (c *Container) DismissAll() {
 	c.Messages = make([]Message, 0)
 }
 
-// TakePendingJSON returns JSON-encoded pending messages and clears the queue.
-// Safe to call multiple times per render cycle: the first call drains the queue
-// and caches the result; subsequent calls within the same cycle return the cached
-// value. This handles LiveTemplate's double-evaluation pattern where dynamic
-// expressions are evaluated once for HTML rendering and once for the diff tree.
-// Returns an empty string when there are no pending messages.
+// TakePendingJSON returns the new messages as JSON, or "" when there are none.
+// It returns the same text on each call until the next Add, which starts a new
+// list. The text on the page then stays the same in an unrelated update, and
+// the client shows a list one time for each element that holds it. So render
+// the container outside an {{if}} that can close and open again.
 //
-// Note: the first call drains c.Messages. After template execution completes,
-// Count() and HasMessages() will return zero even though toasts are displaying
-// client-side. This is by design — the server's role ends once the client
-// receives the pending JSON.
+// The first call empties c.Messages: Count() and HasMessages() then report
+// zero, although the browser still shows the toasts.
 func (c *Container) TakePendingJSON() string {
-	if c.hasNewMessages {
-		// New messages since last drain — marshal, drain, and cache.
-		if len(c.Messages) == 0 {
-			c.hasNewMessages = false
-			return ""
-		}
+	if len(c.Messages) > 0 {
 		b, err := json.Marshal(c.Messages)
 		if err != nil {
-			c.hasNewMessages = false
 			return ""
 		}
-		c.renderedJSON = string(b)
+		c.pendingJSON = string(b)
 		c.Messages = make([]Message, 0)
-		c.hasNewMessages = false
-		return c.renderedJSON
 	}
-	// No new messages — return cached result from this render cycle, then clear.
-	result := c.renderedJSON
-	c.renderedJSON = ""
-	return result
+	return c.pendingJSON
 }
 
 // Count returns the number of active toasts.
@@ -296,4 +278,3 @@ func GetTypeIcon(t Type) string {
 		return `<svg class="w-5 h-5 text-blue-400" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"/></svg>`
 	}
 }
-

@@ -175,8 +175,9 @@ func Register(app core.App, cfg Config) {
 	})
 }
 
-// server holds one LiveHandler for each page. Handlers for the generic
-// collection page are made on first use.
+// server holds one LiveHandler for each page. bindRoutes makes them, so a
+// broken page stops the app at start. The generic collection page gets a
+// handler for each collection, on first use.
 type server struct {
 	app      core.App
 	cfg      Config
@@ -189,9 +190,8 @@ type server struct {
 
 	mu       sync.Mutex
 	handlers map[string]livetemplate.LiveHandler
-	// notFoundPage returns not-found.tmpl in the layout. It parses once, on
-	// first use, and keeps an error too.
-	notFoundPage func() (*livetemplate.Template, error)
+	// notFoundPage is not-found.tmpl in the layout.
+	notFoundPage *livetemplate.Template
 
 	// srv serves the app; page writes go through its handler.
 	srv *http.Server
@@ -295,7 +295,9 @@ func newServer(app core.App, cfg Config) (*server, error) {
 	}
 	s := &server{app: app, cfg: cfg, pages: pages, messages: messages, origins: env.AllowedOrigins, handlers: map[string]livetemplate.LiveHandler{}}
 	s.auth = livetemplate.NewCookieAuthenticator(cfg.CookieName, s.lookupToken)
-	s.notFoundPage = sync.OnceValues(s.parseNotFoundPage)
+	if s.notFoundPage, err = s.parse("not-found", livetemplate.WithStaticPage()); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -340,17 +342,21 @@ func (s *server) bindRoutes(se *core.ServeEvent) error {
 		if err := checkPagePlaceholders(name, ctrl); err != nil {
 			return err
 		}
+		serve, err := s.serve(name, name, ctrl)
+		if err != nil {
+			return err
+		}
 		route := pageRoute(name)
 		if takesEveryName(route) {
 			collectionPages = false
 		}
 		if startsWithParam(route) {
-			if err := inner.add(route, s.serve(name, name, ctrl)); err != nil {
+			if err := inner.add(route, serve); err != nil {
 				return err
 			}
 			continue
 		}
-		se.Router.Any(route, s.serve(name, name, ctrl))
+		se.Router.Any(route, serve)
 	}
 	for _, p := range builtinPages {
 		var ctrl any
@@ -359,7 +365,16 @@ func (s *server) bindRoutes(se *core.ServeEvent) error {
 		} else if ctrl, err = s.page(p.name, p.name, ""); err != nil {
 			return err
 		}
-		se.Router.Any(p.route, s.opensLinks(p.name, s.serve(p.name, p.name, ctrl)))
+		serve, err := s.serve(p.name, p.name, ctrl)
+		if err != nil {
+			return err
+		}
+		se.Router.Any(p.route, s.opensLinks(p.name, serve))
+	}
+	// A collection page is built for its collection on first use, because a
+	// collection can be added while the app runs. Its template is checked here.
+	if _, err := s.parse("collection"); err != nil {
+		return err
 	}
 	se.Router.POST("/signout", s.signOut)
 	se.Router.POST("/lang", s.switchLanguage)
@@ -386,9 +401,13 @@ func (s *server) bindRoutes(se *core.ServeEvent) error {
 	return nil
 }
 
-// serve returns a route handler for the page template page, served by the
-// handler stored under key.
-func (s *server) serve(key, page string, ctrl any) func(*core.RequestEvent) error {
+// serve builds the page template page, stores its handler under key and
+// returns a route handler for it.
+func (s *server) serve(key, page string, ctrl any) (func(*core.RequestEvent) error, error) {
+	h, err := s.handler(key, page, ctrl)
+	if err != nil {
+		return nil, err
+	}
 	return func(e *core.RequestEvent) error {
 		if pg, ok := ctrl.(pager); ok {
 			missing, err := s.missingRequired(pg.lvtpbPage(), e.Request)
@@ -399,14 +418,10 @@ func (s *server) serve(key, page string, ctrl any) func(*core.RequestEvent) erro
 				return s.notFound(e)
 			}
 		}
-		h, err := s.handler(key, page, ctrl)
-		if err != nil {
-			return err
-		}
 		s.varyByLanguage(e.Response)
 		h.ServeHTTP(e.Response, e.Request)
 		return nil
-	}
+	}, nil
 }
 
 // serveCollection lists any collection that has no page template, with the
@@ -430,11 +445,15 @@ func (s *server) serveCollection(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
-	return s.serve(key, "collection", ctrl)(e)
+	serve, err := s.serve(key, "collection", ctrl)
+	if err != nil {
+		return err
+	}
+	return serve(e)
 }
 
-// handler returns the LiveHandler stored under key, building it from page
-// and ctrl on first use.
+// handler returns the LiveHandler stored under key. The first call builds it
+// from page and ctrl.
 func (s *server) handler(key, page string, ctrl any) (livetemplate.LiveHandler, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -442,16 +461,15 @@ func (s *server) handler(key, page string, ctrl any) (livetemplate.LiveHandler, 
 		return h, nil
 	}
 	opts := []livetemplate.Option{
-		livetemplate.WithParseFS(s.pages, "layout.tmpl", page+".tmpl"),
 		livetemplate.WithAuthenticator(s.auth),
 		livetemplate.WithTopicACL(allowRemountTopic),
 	}
 	if pg, ok := ctrl.(pager); ok {
 		opts = append(opts, s.uploadOptions(pg.lvtpbPage().collection)...)
 	}
-	tmpl, err := livetemplate.New(page, opts...)
+	tmpl, err := s.parse(page, opts...)
 	if err != nil {
-		return nil, fmt.Errorf("page %s: %w", page, err)
+		return nil, err
 	}
 	hopts := []livetemplate.HandleOption{livetemplate.WithNotFoundHandler(http.HandlerFunc(s.mountNotFound))}
 	if pg, ok := ctrl.(pager); ok && pg.lvtpbPage().hasRequired() {
@@ -462,11 +480,20 @@ func (s *server) handler(key, page string, ctrl any) (livetemplate.LiveHandler, 
 	return h, nil
 }
 
+// parse parses the template page in the layout.
+func (s *server) parse(page string, opts ...livetemplate.Option) (*livetemplate.Template, error) {
+	tmpl, err := livetemplate.New(page, append(opts, livetemplate.WithParseFS(s.pages, "layout.tmpl", page+".tmpl"))...)
+	if err != nil {
+		return nil, fmt.Errorf("page %s: %w", page, err)
+	}
+	return tmpl, nil
+}
+
 // uploadOptions declares one upload for each file field of collection,
 // named like the field. The resolver reads the field's limits from
 // PocketBase on each page load, so a change in the dashboard applies with
-// no restart; a file field added later needs one, as core declares uploads
-// when it builds the page.
+// no restart; a file field or a collection added later needs one, as core
+// declares uploads when it builds the page.
 func (s *server) uploadOptions(collection string) []livetemplate.Option {
 	if collection == "" {
 		return nil

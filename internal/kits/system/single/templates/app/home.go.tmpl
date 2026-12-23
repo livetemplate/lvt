@@ -33,7 +33,7 @@ type Resource struct {
 func Handler() http.Handler {
 	resources := loadResources()
 
-	// Controller is a singleton (no dependencies for home)
+	// Controller is a singleton that holds dependencies
 	controller := &HomeController{}
 
 	// Initial state is pure data
@@ -45,7 +45,10 @@ func Handler() http.Handler {
 		CSSFramework: "[[.CSSFramework]]",
 	}
 
-	tmpl := livetemplate.Must(livetemplate.New("home", livetemplate.WithDevMode([[.DevMode]])))
+	tmpl := livetemplate.Must(livetemplate.New("home",
+		livetemplate.WithParseFiles("app/home/home.tmpl"),
+		livetemplate.WithDevMode([[.DevMode]]),
+	))
 	return tmpl.Handle(controller, livetemplate.AsState(initialState))
 }
 

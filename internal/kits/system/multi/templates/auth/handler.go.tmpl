@@ -43,7 +43,6 @@ import (
 	"{{.ModuleName}}/database/models"
 	"github.com/livetemplate/lvt/pkg/cookie"
 	"github.com/livetemplate/lvt/pkg/email"
-	"github.com/livetemplate/lvt/pkg/flash"
 	{{- if .EnablePassword }}
 	"github.com/livetemplate/lvt/pkg/password"
 	{{- end }}
@@ -71,8 +70,6 @@ type {{.StructName}}State struct {
 	Token         string `json:"token"`
 	ShowMagicLink bool   `json:"show_magic_link"`
 	ShowPassword  bool   `json:"show_password"`
-	FlashError    string `json:"flash_error"`
-	FlashSuccess  string `json:"flash_success"`
 }
 
 func New{{.StructName}}Controller(queries *models.Queries, emailSender email.EmailSender, baseURL string) *{{.StructName}}Controller {
@@ -109,10 +106,22 @@ var successMessages = map[string]string{
 	"password_reset":  "Password reset successfully. You can now log in.",
 }
 
-// Mount is called once per session to initialize state.
-// Flash messages are handled via cookies in the HTTP handler for proper one-time display.
+// Mount turns the message code of a redirect, such as /auth?error=login_failed,
+// into a flash message and goes on to the clean URL. LiveTemplate shows a flash
+// on the page after a redirect, keeps it when that page's WebSocket connects,
+// and drops it on a reload.
 func (c *{{.StructName}}Controller) Mount(state {{.StructName}}State, ctx *livetemplate.Context) ({{.StructName}}State, error) {
-	return state, nil
+	errCode, successCode := ctx.GetString("error"), ctx.GetString("success")
+	if !ctx.IsInitialMount() || (errCode == "" && successCode == "") {
+		return state, nil
+	}
+	if msg, ok := errorMessages[errCode]; ok {
+		ctx.SetFlash("error", msg)
+	}
+	if msg, ok := successMessages[successCode]; ok {
+		ctx.SetFlash("success", msg)
+	}
+	return state, ctx.Redirect("/auth", http.StatusSeeOther)
 }
 
 // SwitchView handles the "switch_view" action to switch between login/register/forgot views
@@ -120,7 +129,7 @@ func (c *{{.StructName}}Controller) SwitchView(state {{.StructName}}State, ctx *
 	view := ctx.GetString("view")
 	if view != "" {
 		state.View = view
-		// Flash messages are cleared automatically after each render
+		ctx.ClearAllFlash()
 	}
 	return state, nil
 }
@@ -128,18 +137,21 @@ func (c *{{.StructName}}Controller) SwitchView(state {{.StructName}}State, ctx *
 // SwitchToLogin switches to the login view
 func (c *{{.StructName}}Controller) SwitchToLogin(state {{.StructName}}State, ctx *livetemplate.Context) ({{.StructName}}State, error) {
 	state.View = "login"
+	ctx.ClearAllFlash()
 	return state, nil
 }
 
 // SwitchToRegister switches to the register view
 func (c *{{.StructName}}Controller) SwitchToRegister(state {{.StructName}}State, ctx *livetemplate.Context) ({{.StructName}}State, error) {
 	state.View = "register"
+	ctx.ClearAllFlash()
 	return state, nil
 }
 
 // SwitchToForgot switches to the forgot password view
 func (c *{{.StructName}}Controller) SwitchToForgot(state {{.StructName}}State, ctx *livetemplate.Context) ({{.StructName}}State, error) {
 	state.View = "forgot"
+	ctx.ClearAllFlash()
 	return state, nil
 }
 
@@ -154,21 +166,21 @@ type RegisterInput struct {
 func (c *{{.StructName}}Controller) Register(state {{.StructName}}State, ctx *livetemplate.Context) ({{.StructName}}State, error) {
 	var input RegisterInput
 	if err := ctx.BindAndValidate(&input, validate); err != nil {
-		state.FlashError = "Email and password are required"
+		ctx.SetFlash("error", "Email and password are required")
 		return state, nil
 	}
 
 	// Check if user already exists
 	existing, err := c.queries.Get{{.StructName}}ByEmail(context.Background(), input.Email)
 	if err == nil && existing.ID != "" {
-		state.FlashError = "Email already registered"
+		ctx.SetFlash("error", "Email already registered")
 		return state, nil
 	}
 
 	// Hash password
 	hashedPassword, err := password.Hash(input.Password)
 	if err != nil {
-		state.FlashError = "Failed to process password"
+		ctx.SetFlash("error", "Failed to process password")
 		log.Printf("Password hash error: %v", err)
 		return state, nil
 	}
@@ -185,7 +197,7 @@ func (c *{{.StructName}}Controller) Register(state {{.StructName}}State, ctx *li
 		UpdatedAt:      now,
 	})
 	if err != nil {
-		state.FlashError = "Failed to create account"
+		ctx.SetFlash("error", "Failed to create account")
 		log.Printf("Create user error: %v", err)
 		return state, nil
 	}
@@ -194,7 +206,7 @@ func (c *{{.StructName}}Controller) Register(state {{.StructName}}State, ctx *li
 	// Send confirmation email
 	token, err := c.generateToken(userID, "confirm", 24*time.Hour)
 	if err != nil {
-		state.FlashError = "Account created but failed to send confirmation email"
+		ctx.SetFlash("error", "Account created but failed to send confirmation email")
 		log.Printf("Generate token error: %v", err)
 		return state, nil
 	}
@@ -209,9 +221,9 @@ func (c *{{.StructName}}Controller) Register(state {{.StructName}}State, ctx *li
 		log.Printf("Send email error: %v", err)
 	}
 
-	state.FlashSuccess = "Account created! Please check your email to confirm your account."
+	ctx.SetFlash("success", "Account created! Please check your email to confirm your account.")
 	{{- else }}
-	state.FlashSuccess = "Account created! You can now log in."
+	ctx.SetFlash("success", "Account created! You can now log in.")
 	{{- end }}
 
 	state.View = "login"
@@ -230,35 +242,35 @@ type LoginInput struct {
 func (c *{{.StructName}}Controller) Login(state {{.StructName}}State, ctx *livetemplate.Context) ({{.StructName}}State, error) {
 	var input LoginInput
 	if err := ctx.BindAndValidate(&input, validate); err != nil {
-		state.FlashError = "Email and password are required"
+		ctx.SetFlash("error", "Email and password are required")
 		return state, nil
 	}
 
 	// Get user
 	user, err := c.queries.Get{{.StructName}}ByEmail(context.Background(), input.Email)
 	if err != nil {
-		state.FlashError = "Invalid email or password"
+		ctx.SetFlash("error", "Invalid email or password")
 		return state, nil
 	}
 
 	{{- if .EnableEmailConfirm }}
 	// Check if email is confirmed
 	if !user.ConfirmedAt.Valid {
-		state.FlashError = "Please confirm your email before logging in"
+		ctx.SetFlash("error", "Please confirm your email before logging in")
 		return state, nil
 	}
 	{{- end }}
 
 	// Verify password
 	if !password.Verify(input.Password, user.HashedPassword) {
-		state.FlashError = "Invalid email or password"
+		ctx.SetFlash("error", "Invalid email or password")
 		return state, nil
 	}
 
 	// Create session token
 	token, err := c.generateToken(user.ID, "session", 30*24*time.Hour) // 30 days
 	if err != nil {
-		state.FlashError = "Login failed"
+		ctx.SetFlash("error", "Login failed")
 		log.Printf("Generate session token error: %v", err)
 		return state, nil
 	}
@@ -278,9 +290,9 @@ func (c *{{.StructName}}Controller) Login(state {{.StructName}}State, ctx *livet
 		// The login form should use HTTP POST via /auth/login endpoint
 		log.Printf("Set cookie error: %v", err)
 		{{- if .EnableMagicLink }}
-		state.FlashError = "Login via WebSocket not supported. Please use the magic link option."
+		ctx.SetFlash("error", "Login via WebSocket not supported. Please use the magic link option.")
 		{{- else }}
-		state.FlashError = "Login failed. Please try again."
+		ctx.SetFlash("error", "Login failed. Please try again.")
 		{{- end }}
 		return state, nil
 	}
@@ -306,7 +318,7 @@ type MagicLinkInput struct {
 func (c *{{.StructName}}Controller) MagicLink(state {{.StructName}}State, ctx *livetemplate.Context) ({{.StructName}}State, error) {
 	var input MagicLinkInput
 	if err := ctx.BindAndValidate(&input, validate); err != nil {
-		state.FlashError = "Email is required"
+		ctx.SetFlash("error", "Email is required")
 		return state, nil
 	}
 
@@ -326,7 +338,7 @@ func (c *{{.StructName}}Controller) MagicLink(state {{.StructName}}State, ctx *l
 			UpdatedAt: now,
 		})
 		if err != nil {
-			state.FlashError = "Failed to process request"
+			ctx.SetFlash("error", "Failed to process request")
 			log.Printf("Create user error: %v", err)
 			return state, nil
 		}
@@ -335,7 +347,7 @@ func (c *{{.StructName}}Controller) MagicLink(state {{.StructName}}State, ctx *l
 	// Generate magic link token
 	token, err := c.generateToken(user.ID, "magic", 15*time.Minute)
 	if err != nil {
-		state.FlashError = "Failed to send magic link"
+		ctx.SetFlash("error", "Failed to send magic link")
 		log.Printf("Generate token error: %v", err)
 		return state, nil
 	}
@@ -348,12 +360,12 @@ func (c *{{.StructName}}Controller) MagicLink(state {{.StructName}}State, ctx *l
 		fmt.Sprintf("Click here to log in: %s\n\nThis link expires in 15 minutes.", magicURL),
 	)
 	if err != nil {
-		state.FlashError = "Failed to send magic link"
+		ctx.SetFlash("error", "Failed to send magic link")
 		log.Printf("Send email error: %v", err)
 		return state, nil
 	}
 
-	state.FlashSuccess = "Check your email for a login link!"
+	ctx.SetFlash("success", "Check your email for a login link!")
 	state.Email = ""
 	return state, nil
 }
@@ -417,7 +429,7 @@ type ForgotPasswordInput struct {
 func (c *{{.StructName}}Controller) ForgotPassword(state {{.StructName}}State, ctx *livetemplate.Context) ({{.StructName}}State, error) {
 	var input ForgotPasswordInput
 	if err := ctx.BindAndValidate(&input, validate); err != nil {
-		state.FlashError = "Email is required"
+		ctx.SetFlash("error", "Email is required")
 		return state, nil
 	}
 
@@ -425,7 +437,7 @@ func (c *{{.StructName}}Controller) ForgotPassword(state {{.StructName}}State, c
 	user, err := c.queries.Get{{.StructName}}ByEmail(context.Background(), input.Email)
 	if err != nil {
 		// Don't reveal if email exists or not for security
-		state.FlashSuccess = "If that email is registered, you'll receive a password reset link shortly."
+		ctx.SetFlash("success", "If that email is registered, you'll receive a password reset link shortly.")
 		state.Email = ""
 		return state, nil
 	}
@@ -433,7 +445,7 @@ func (c *{{.StructName}}Controller) ForgotPassword(state {{.StructName}}State, c
 	// Generate reset token
 	token, err := c.generateToken(user.ID, "reset", 1*time.Hour)
 	if err != nil {
-		state.FlashError = "Failed to send reset link"
+		ctx.SetFlash("error", "Failed to send reset link")
 		log.Printf("Generate token error: %v", err)
 		return state, nil
 	}
@@ -449,7 +461,7 @@ func (c *{{.StructName}}Controller) ForgotPassword(state {{.StructName}}State, c
 		log.Printf("Send email error: %v", err)
 	}
 
-	state.FlashSuccess = "If that email is registered, you'll receive a password reset link shortly."
+	ctx.SetFlash("success", "If that email is registered, you'll receive a password reset link shortly.")
 	state.Email = ""
 	return state, nil
 }
@@ -749,76 +761,11 @@ func newController(queries *models.Queries) *{{.StructName}}Controller {
 func Handler(queries *models.Queries, authRL func(http.Handler) http.Handler) http.Handler {
 	controller := newController(queries)
 
-	// Parse the template
-	baseTmpl := livetemplate.Must(livetemplate.New("auth",
+	tmpl := livetemplate.Must(livetemplate.New("auth",
+		livetemplate.WithParseFiles("app/auth/auth.tmpl"),
 		livetemplate.WithDevMode(false),
 	))
-	if _, err := baseTmpl.ParseFiles("app/auth/auth.tmpl"); err != nil {
-		log.Fatalf("Failed to parse auth template: %v", err)
-	}
-
-	// Return handler that clones template per-request
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Handle error/success query params by setting flash cookies and redirecting to clean URL
-		errCode := r.URL.Query().Get("error")
-		successCode := r.URL.Query().Get("success")
-
-		if errCode != "" || successCode != "" {
-			// Clear livetemplate-id to force new session on next request
-			cookie.ClearLiveTemplateSession(w)
-
-			// Set flash message from error/success code
-			if errCode != "" {
-				if msg, ok := errorMessages[errCode]; ok {
-					flash.Error(w, msg)
-				}
-			}
-			if successCode != "" {
-				if msg, ok := successMessages[successCode]; ok {
-					flash.Success(w, msg)
-				}
-			}
-
-			// Set marker so we know flash was triggered (for one-time display)
-			flash.SetPending(w)
-
-			// Redirect to clean URL
-			http.Redirect(w, r, "/auth", http.StatusSeeOther)
-			return
-		}
-
-		tmpl, err := baseTmpl.Clone()
-		if err != nil {
-			log.Printf("Failed to clone auth template: %v", err)
-			http.Error(w, "Internal server error", http.StatusInternalServerError)
-			return
-		}
-
-		// Only process flash logic for GET requests (not HEAD/WebSocket preflight)
-		if r.Method == "GET" {
-			hasFlashPending := flash.IsPending(r)
-			hasSession := cookie.Get(r, "livetemplate-id") != ""
-
-			// If we have a session but no flash_pending marker, this is a reload
-			// Force new session to clear any stale flash from previous session
-			if hasSession && !hasFlashPending {
-				cookie.ClearLiveTemplateSession(w)
-			}
-
-			// Clear the flash_pending marker after first use
-			if hasFlashPending {
-				flash.ClearPending(w)
-			}
-		}
-
-		// Read and clear flash cookies, set in initial state
-		state := New{{.StructName}}State()
-		msgs := flash.GetAll(r, w)
-		state.FlashError = msgs.Error
-		state.FlashSuccess = msgs.Success
-
-		tmpl.Handle(controller, livetemplate.AsState(state)).ServeHTTP(w, r)
-	})
+	h := tmpl.Handle(controller, livetemplate.AsState(New{{.StructName}}State()))
 
 	return withMiddleware(h, authRL)
 }

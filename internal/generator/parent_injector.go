@@ -17,7 +17,7 @@ import (
 //  2. Add *child.EmbeddedState field to the parent state struct
 //  3. Add *child.EmbeddedController field to the parent controller struct
 //  4. Initialize the child controller and state in the Handler function
-//  5. Add child template files to ParseFiles
+//  5. Add the child template file to WithParseFiles
 //  6. Append forwarding methods (ChildAdd, ChildEdit, ChildUpdate, ChildDelete, ChildCancelEdit)
 //  7. Hook into View/Mount to load child data
 //
@@ -131,89 +131,21 @@ func InjectEmbeddedChild(parentGoPath string, childData ResourceData) error {
 		}
 	}
 
-	// 7. Add child template to WithParseFiles inside livetemplate.New()
-	// (renumbered from step 6 after adding resourceState injections above)
-	// The child template must be loaded during New() so that template flattening
-	// can resolve cross-template references (e.g., {{template "comments:section" .Comments}}).
-	// A separate ParseFiles() after Must() is too late — flattening happens inside New().
-	childTmplPath := fmt.Sprintf(`"app/%s/%s.tmpl"`, childPkg, childPkg)
-	parentTmplPath := fmt.Sprintf(`"app/%s/%s.tmpl"`, parentPkg, parentPkg)
-
-	// Check if WithParseFiles already exists (e.g., from a previous child injection)
-	if strings.Contains(src, "livetemplate.WithParseFiles(") {
-		// Append child template to existing WithParseFiles if not already present
-		if !strings.Contains(src, childTmplPath) {
-			withParseFilesEnd := strings.Index(src, "livetemplate.WithParseFiles(")
-			if withParseFilesEnd != -1 {
-				// Find the closing paren of WithParseFiles(...)
-				afterWPF := src[withParseFilesEnd:]
-				closeParen := strings.Index(afterWPF, ")")
-				if closeParen != -1 {
-					insertPos := withParseFilesEnd + closeParen
-					src = src[:insertPos] + ", " + childTmplPath + src[insertPos:]
-				}
-			}
-		}
-	} else {
-		// No WithParseFiles yet — add it as an option inside livetemplate.New()
-		// Insert before the closing "))" of livetemplate.Must(livetemplate.New(...))
-		withParseFiles := fmt.Sprintf("\n\t\tlivetemplate.WithParseFiles(%s, %s),", parentTmplPath, childTmplPath)
-
-		// Find the component templates closing and insert after it
-		componentEnd := strings.Index(src, "livetemplate.WithComponentTemplates(")
-		if componentEnd != -1 {
-			// Find the matching closing ")," for WithComponentTemplates
-			afterComp := src[componentEnd:]
-			// Find closing pattern: "),\n" after the component templates block
-			depth := 0
-			insertAfter := -1
-			for i := 0; i < len(afterComp); i++ {
-				if afterComp[i] == '(' {
-					depth++
-				} else if afterComp[i] == ')' {
-					depth--
-					if depth == 0 {
-						insertAfter = componentEnd + i + 1
-						// Skip the trailing comma if present
-						if insertAfter < len(src) && src[insertAfter] == ',' {
-							insertAfter++
-						}
-						break
-					}
-				}
-			}
-			if insertAfter != -1 {
-				src = src[:insertAfter] + withParseFiles + src[insertAfter:]
-			}
-		} else {
-			// Fallback: insert before the closing "))" of Must(New(...))
-			mustClose := strings.Index(src, "\t))")
-			if mustClose != -1 {
-				src = src[:mustClose] + withParseFiles + "\n" + src[mustClose:]
-			}
-		}
+	// 7. Add the child template to WithParseFiles
+	parseFiles := strings.Index(src, "livetemplate.WithParseFiles(")
+	if parseFiles == -1 {
+		return fmt.Errorf("could not find livetemplate.WithParseFiles in parent handler")
 	}
+	closeParen := parseFiles + strings.Index(src[parseFiles:], ")")
+	src = src[:closeParen] + fmt.Sprintf(`, "app/%s/%s.tmpl"`, childPkg, childPkg) + src[closeParen:]
 
-	// Remove any standalone ParseFiles call that was previously added
-	// (it would fail because flattening happens inside New())
-	standaloneParse := fmt.Sprintf("\tif _, err := baseTmpl.ParseFiles(%s, %s); err != nil {\n\t\tlog.Fatalf(\"Failed to parse template: %%v\", err)\n\t}\n", parentTmplPath, childTmplPath)
-	src = strings.Replace(src, standaloneParse, "", 1)
-	// Also remove the original single-file ParseFiles if present
-	singleParse := fmt.Sprintf("\tif _, err := baseTmpl.ParseFiles(%s); err != nil {\n\t\tlog.Fatalf(\"Failed to parse template: %%v\", err)\n\t}\n", parentTmplPath)
-	src = strings.Replace(src, singleParse, "", 1)
-
-	// Remove unused "log" import if no longer referenced
-	if !strings.Contains(src, "log.") {
-		src = strings.Replace(src, "\t\"log\"\n", "", 1)
-	}
-
-	// 7. Hook into View method to load child data
+	// 8. Hook into View method to load child data
 	src = injectChildLoadIntoView(src, parentNameCap, parentSingular, childPlural, childPkg)
 
-	// 8. Hook into Mount method to load child data
+	// 9. Hook into Mount method to load child data
 	src = injectChildLoadIntoMount(src, parentNameCap, childPlural, childPkg)
 
-	// 9. Append forwarding methods
+	// 10. Append forwarding methods
 	methods := generateForwardingMethods(parentNameCap, parentSingular, childSingular, childPlural, childPkg)
 	src += "\n" + methods
 

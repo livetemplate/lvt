@@ -3,7 +3,6 @@ package user
 import (
 	"context"
 	"fmt"
-	"log"
 	"math"
 	"net/http"
 	"sort"
@@ -518,24 +517,13 @@ func Handler(queries *models.Queries) http.Handler {
 		toast.WithMaxVisible(3),
 	)
 
-	baseTmpl := livetemplate.Must(livetemplate.New("user",
+	tmpl := livetemplate.Must(livetemplate.New("user",
+		livetemplate.WithParseFiles("app/user/user.tmpl"),
 		livetemplate.WithDevMode(false),
 		livetemplate.WithComponentTemplates(
 			modal.Templates(),
 			toast.Templates(),
 		),
 	))
-	if _, err := baseTmpl.ParseFiles("app/user/user.tmpl"); err != nil {
-		log.Fatalf("Failed to parse template: %v", err)
-	}
-	// Modal mode: clone template per request
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		tmpl, err := baseTmpl.Clone()
-		if err != nil {
-			log.Printf("Failed to clone template: %v", err)
-			http.Error(w, "Internal server error", http.StatusInternalServerError)
-			return
-		}
-		tmpl.Handle(controller, livetemplate.AsState(initialState)).ServeHTTP(w, r)
-	})
+	return tmpl.Handle(controller, livetemplate.AsState(initialState))
 }

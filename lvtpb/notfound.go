@@ -7,7 +7,6 @@ import (
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/router"
-	"github.com/livetemplate/livetemplate"
 )
 
 // notFound answers a request for a page that does not exist. A browser
@@ -63,11 +62,7 @@ func (s *server) writeNotFound(w http.ResponseWriter, r *http.Request) {
 	// Rendered before the status is sent, so a page that fails still
 	// leaves room for a plain 404.
 	var page bytes.Buffer
-	tmpl, err := s.notFoundPage()
-	if err == nil {
-		err = tmpl.Execute(&page, st)
-	}
-	if err != nil {
+	if err := s.notFoundPage.Execute(&page, st); err != nil {
 		s.app.Logger().Error("lvtpb: not-found page", "error", err)
 		http.NotFound(w, r)
 		return
@@ -82,10 +77,4 @@ func (s *server) writeNotFound(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = page.WriteTo(w) // a failed write is a visitor who left
-}
-
-// parseNotFoundPage parses not-found.tmpl in the layout.
-func (s *server) parseNotFoundPage() (*livetemplate.Template, error) {
-	return livetemplate.New("not-found", livetemplate.WithStaticPage(),
-		livetemplate.WithParseFS(s.pages, "layout.tmpl", "not-found.tmpl"))
 }

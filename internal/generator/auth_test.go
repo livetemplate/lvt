@@ -310,19 +310,17 @@ type HomeState struct {
 
 type HomeController struct{}
 
-func (c *HomeController) HandleEvent(state *HomeState, event livetemplate.Event) error {
-	return nil
-}
-
-var initialState = &HomeState{
-	Title:       "Welcome",
-	LastUpdated: "2024-01-01",
-}
-
-var controller = &HomeController{}
-
 func Handler() http.Handler {
-	tmpl := livetemplate.MustParse("home.tmpl")
+	controller := &HomeController{}
+
+	initialState := &HomeState{
+		Title:       "Welcome",
+		LastUpdated: "2024-01-01",
+	}
+
+	tmpl := livetemplate.Must(livetemplate.New("home",
+		livetemplate.WithParseFiles("app/home/home.tmpl"),
+	))
 	return tmpl.Handle(controller, livetemplate.AsState(initialState))
 }
 `
@@ -402,6 +400,17 @@ func main() {
 	// Check for handler accepting queries parameter
 	if !strings.Contains(homeGoStr, "Handler(queries *models.Queries)") {
 		t.Error("home.go Handler should accept queries parameter")
+	}
+
+	// Check that the user is read in Mount, with one Handle call
+	if !strings.Contains(homeGoStr, "func (c *HomeController) Mount(") {
+		t.Error("home.go should read the user in Mount")
+	}
+	if !strings.Contains(homeGoStr, `controller := &HomeController{Auth: auth.NewUserController(queries, nil, "")}`) {
+		t.Error("home.go should give the controller the auth controller")
+	}
+	if strings.Contains(homeGoStr, "http.HandlerFunc") {
+		t.Error("home.go should not call Handle for each request")
 	}
 
 	// Verify home.tmpl was updated

@@ -1,6 +1,7 @@
 package toast
 
 import (
+	"encoding/json"
 	"html/template"
 	"strings"
 	"testing"
@@ -474,33 +475,55 @@ func TestEmptyContainerRendering(t *testing.T) {
 	}
 }
 
-func TestTakePendingJSON_DrainAndCache(t *testing.T) {
+func TestPendingJSONSameText(t *testing.T) {
 	c := New("test")
 	c.AddInfo("Hello", "World")
+	c.AddInfo("Hello", "World")
 
-	// First call: drains messages and returns JSON.
-	json1 := c.TakePendingJSON()
-	if json1 == "" {
-		t.Fatal("first call should return non-empty JSON")
+	first := c.TakePendingJSON()
+	if strings.Count(first, `"title":"Hello"`) != 2 {
+		t.Fatalf("the first call should return both messages, got %s", first)
 	}
-	if !strings.Contains(json1, `"title":"Hello"`) {
-		t.Errorf("expected title in JSON, got %s", json1)
-	}
-	// Messages should be drained after first call.
 	if c.Count() != 0 {
-		t.Errorf("expected 0 messages after drain, got %d", c.Count())
+		t.Errorf("expected no messages left after the first call, got %d", c.Count())
+	}
+	for call := 2; call <= 3; call++ {
+		if got := c.TakePendingJSON(); got != first {
+			t.Errorf("call %d returned %q, want the text of the first call %q", call, got, first)
+		}
 	}
 
-	// Second call (same render cycle): returns cached JSON (idempotent).
-	json2 := c.TakePendingJSON()
-	if json2 != json1 {
-		t.Errorf("second call should return cached JSON;\n  got:  %s\n  want: %s", json2, json1)
+	c.AddInfo("Hello", "World")
+	second := c.TakePendingJSON()
+	if strings.Count(second, `"title":"Hello"`) != 1 {
+		t.Errorf("Add should start a new list, got %s", second)
+	}
+	if strings.Contains(first, second) || second == first {
+		t.Errorf("the same message added again needs its own ID, got %s after %s", second, first)
+	}
+	if got := c.TakePendingJSON(); got != second {
+		t.Errorf("got %q, want the same text as before %q", got, second)
+	}
+}
+
+func TestStoredContainerShowsNoOldToast(t *testing.T) {
+	c := New("test")
+	c.AddInfo("Old", "")
+	data, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := &Container{}
+	if err := json.Unmarshal(data, restored); err != nil {
+		t.Fatal(err)
 	}
 
-	// Third call: cache cleared, returns empty string.
-	json3 := c.TakePendingJSON()
-	if json3 != "" {
-		t.Errorf("third call should return empty string, got %s", json3)
+	if got := restored.TakePendingJSON(); got != "" {
+		t.Errorf("a restored container should have no new toast, got %s", got)
+	}
+	restored.AddInfo("New", "")
+	if got := restored.TakePendingJSON(); strings.Contains(got, "Old") || !strings.Contains(got, `"id":"2"`) {
+		t.Errorf("expected only the new toast, with the next ID, got %s", got)
 	}
 }
 
@@ -510,36 +533,5 @@ func TestTakePendingJSON_NoMessages(t *testing.T) {
 	result := c.TakePendingJSON()
 	if result != "" {
 		t.Errorf("expected empty string when no messages, got %s", result)
-	}
-}
-
-func TestTakePendingJSON_AddAfterDrain(t *testing.T) {
-	c := New("test")
-	c.AddSuccess("First", "First message")
-
-	// Drain
-	json1 := c.TakePendingJSON()
-	if json1 == "" {
-		t.Fatal("expected non-empty JSON from first drain")
-	}
-
-	// Consume cache
-	_ = c.TakePendingJSON()
-	// Clear cache
-	_ = c.TakePendingJSON()
-
-	// Add new message after drain
-	c.AddError("Second", "Second message")
-
-	json4 := c.TakePendingJSON()
-	if json4 == "" {
-		t.Fatal("expected non-empty JSON after adding new message")
-	}
-	if !strings.Contains(json4, `"title":"Second"`) {
-		t.Errorf("expected new message in JSON, got %s", json4)
-	}
-	// Should not contain the first message
-	if strings.Contains(json4, `"title":"First"`) {
-		t.Error("expected first message to be absent after drain")
 	}
 }

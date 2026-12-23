@@ -104,14 +104,12 @@ func Handler(queries *models.Queries) http.Handler {
 		LastUpdated: formatTime(),
 	}
 
-	baseTmpl := livetemplate.Must(livetemplate.New("posts",
+	tmpl := livetemplate.Must(livetemplate.New("posts",
+		livetemplate.WithParseFiles("app/posts/posts.tmpl"),
 		livetemplate.WithDevMode(false),
 	))
-	if _, err := baseTmpl.ParseFiles("app/posts/posts.tmpl"); err != nil {
-		fmt.Printf("Failed to parse template: %v\n", err)
-	}
 
-	handler := baseTmpl.Handle(controller, livetemplate.AsState(initialState))
+	handler := tmpl.Handle(controller, livetemplate.AsState(initialState))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handler.ServeHTTP(w, r)
@@ -185,8 +183,8 @@ func TestInjectEmbeddedChild_HandlerModifications(t *testing.T) {
 	}
 
 	// Verify ParseFiles includes child template
-	if !strings.Contains(src, `"app/comments/comments.tmpl"`) {
-		t.Error("expected child template to be added to ParseFiles")
+	if !strings.Contains(src, `livetemplate.WithParseFiles("app/posts/posts.tmpl", "app/comments/comments.tmpl")`) {
+		t.Error("expected child template to be added to WithParseFiles")
 	}
 
 	// Verify forwarding methods have correct names (not doubled like CommentAddAdd)

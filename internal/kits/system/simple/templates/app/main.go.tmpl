@@ -65,8 +65,10 @@ func main() {
 		LastUpdated: formatTime(),
 	}
 
-	// Create template - auto-discovers [[.AppName]].tmpl
-	tmpl, err := livetemplate.New("[[.AppName]]", livetemplate.WithDevMode([[.DevMode]]))
+	tmpl, err := livetemplate.New("[[.AppName]]",
+		livetemplate.WithParseFiles("[[.AppName]].tmpl"),
+		livetemplate.WithDevMode([[.DevMode]]),
+	)
 	if err != nil {
 		slog.Error("Failed to create template", "error", err)
 		os.Exit(1)

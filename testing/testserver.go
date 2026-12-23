@@ -26,6 +26,9 @@ type ServerOptions struct {
 	Package string
 	// BinaryPath is a pre-built server binary. When set, Package is ignored.
 	BinaryPath string
+	// Dir is the folder that the server runs in. Default: the test's working
+	// directory.
+	Dir string
 	// Port the server listens on, passed as PORT. 0 picks a free port.
 	Port int
 	// Env is appended after PORT and LVT_DEV_MODE=true.
@@ -139,6 +142,7 @@ func startServer(logf func(string, ...any), opts ServerOptions) (*Server, error)
 		done: make(chan struct{}),
 	}
 	s.Cmd = exec.Command(binary)
+	s.Cmd.Dir = opts.Dir
 	s.Cmd.Env = append(os.Environ(), fmt.Sprintf("PORT=%d", port), "LVT_DEV_MODE=true")
 	s.Cmd.Env = append(s.Cmd.Env, opts.Env...)
 	if opts.PortEnv != nil {
