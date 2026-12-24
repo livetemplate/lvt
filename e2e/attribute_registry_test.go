@@ -48,7 +48,6 @@ func TestAttributeRegistry_PublicRegistration(t *testing.T) {
 		     and so any warning about the framework's own handlers surfaces. -->
 		<div id="fx-scroll" lvt-fx:scroll="into-view">scroll target</div>
 		<div id="fx-highlight" lvt-fx:highlight="42">highlight target</div>
-		<div id="scroll-away" lvt-scroll-away="up">scroll away</div>
 		<div id="sentinel" lvt-scroll-sentinel></div>
 
 		<!-- Claimed by a handler registered below, after the client loads. -->
