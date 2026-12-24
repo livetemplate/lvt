@@ -168,7 +168,7 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 
 		// Parse and verify update structure
 		var updateTree map[string]interface{}
-		err = json.Unmarshal(updateJSON, &updateTree)
+		err = readTree(updateJSON, &updateTree)
 		if err != nil {
 			t.Fatalf("Failed to parse update JSON: %v", err)
 		}
@@ -229,7 +229,7 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 
 		// Parse and verify update structure
 		var updateTree map[string]interface{}
-		err = json.Unmarshal(updateJSON, &updateTree)
+		err = readTree(updateJSON, &updateTree)
 		if err != nil {
 			t.Fatalf("Failed to parse update JSON: %v", err)
 		}
@@ -354,7 +354,7 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 
 		// Parse and verify update structure
 		var updateTree map[string]interface{}
-		err = json.Unmarshal(updateJSON, &updateTree)
+		err = readTree(updateJSON, &updateTree)
 		if err != nil {
 			t.Fatalf("Failed to parse update JSON: %v", err)
 		}
@@ -490,7 +490,7 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 
 		// Parse and verify the update
 		var updateTree map[string]interface{}
-		err = json.Unmarshal(updateJSON, &updateTree)
+		err = readTree(updateJSON, &updateTree)
 		if err != nil {
 			t.Fatalf("Failed to parse update JSON: %v", err)
 		}
@@ -642,7 +642,7 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 
 		// Parse and verify the update
 		var updateTree map[string]interface{}
-		err = json.Unmarshal(updateJSON, &updateTree)
+		err = readTree(updateJSON, &updateTree)
 		if err != nil {
 			t.Fatalf("Failed to parse update JSON: %v", err)
 		}
@@ -788,7 +788,7 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 
 		// Parse and verify the update
 		var updateTree map[string]interface{}
-		err = json.Unmarshal(updateJSON, &updateTree)
+		err = readTree(updateJSON, &updateTree)
 		if err != nil {
 			t.Fatalf("Failed to parse update JSON: %v", err)
 		}
@@ -957,7 +957,7 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 
 		// Parse and verify the update
 		var updateTree map[string]interface{}
-		err = json.Unmarshal(updateJSON, &updateTree)
+		err = readTree(updateJSON, &updateTree)
 		if err != nil {
 			t.Fatalf("Failed to parse update JSON: %v", err)
 		}
@@ -1066,7 +1066,7 @@ func TestTemplate_E2E_CompleteRenderingSequence(t *testing.T) {
 		// So we expect a small update with just key changes
 		if len(updateJSON) > 100 { // Allow for key-only updates
 			var updateTree map[string]interface{}
-			err = json.Unmarshal(updateJSON, &updateTree)
+			err = readTree(updateJSON, &updateTree)
 			if err == nil && len(updateTree) > 2 { // Should only have range key updates
 				t.Errorf("No-change update should be minimal (only key updates), got %d bytes: %s", len(updateJSON), updateJSON)
 			}
@@ -1587,6 +1587,19 @@ func getMapKeys(m map[string]interface{}) []string {
 	return keys
 }
 
+// readTree reads the tree of a message of Page.Update.
+func readTree(message []byte, tree *map[string]interface{}) error {
+	var update struct{ Tree map[string]interface{} }
+	if err := json.Unmarshal(message, &update); err != nil {
+		return err
+	}
+	if update.Tree == nil {
+		return fmt.Errorf("the message has no tree: %s", message)
+	}
+	*tree = update.Tree
+	return nil
+}
+
 // compareWithGoldenFile compares generated update with expected golden file
 func compareWithGoldenFile(t *testing.T, appType, updateName string, generatedUpdate map[string]interface{}) {
 	goldenFile := "testdata/e2e/" + appType + "/" + updateName + ".golden.json"
@@ -1776,7 +1789,7 @@ func TestTemplate_E2E_SimpleCounter(t *testing.T) {
 
 		// Parse and verify update structure
 		var updateTree map[string]interface{}
-		err = json.Unmarshal(updateJSON, &updateTree)
+		err = readTree(updateJSON, &updateTree)
 		if err != nil {
 			t.Fatalf("Failed to parse update JSON: %v", err)
 		}
@@ -1862,7 +1875,7 @@ func TestTemplate_E2E_SimpleCounter(t *testing.T) {
 
 		// Parse and verify update structure
 		var updateTree map[string]interface{}
-		err = json.Unmarshal(updateJSON, &updateTree)
+		err = readTree(updateJSON, &updateTree)
 		if err != nil {
 			t.Fatalf("Failed to parse update JSON: %v", err)
 		}
@@ -1938,7 +1951,7 @@ func TestTemplate_E2E_SimpleCounter(t *testing.T) {
 
 		// Parse and verify update structure
 		var updateTree map[string]interface{}
-		err = json.Unmarshal(updateJSON, &updateTree)
+		err = readTree(updateJSON, &updateTree)
 		if err != nil {
 			t.Fatalf("Failed to parse update JSON: %v", err)
 		}
@@ -1992,7 +2005,7 @@ func TestTemplate_E2E_SimpleCounter(t *testing.T) {
 
 		// Parse and verify update structure
 		var updateTree map[string]interface{}
-		err = json.Unmarshal(updateJSON, &updateTree)
+		err = readTree(updateJSON, &updateTree)
 		if err != nil {
 			t.Fatalf("Failed to parse update JSON: %v", err)
 		}
@@ -2062,7 +2075,7 @@ func TestTemplate_E2E_SimpleCounter(t *testing.T) {
 
 		// Parse and verify update structure
 		var updateTree map[string]interface{}
-		err = json.Unmarshal(updateJSON, &updateTree)
+		err = readTree(updateJSON, &updateTree)
 		if err != nil {
 			t.Fatalf("Failed to parse update JSON: %v", err)
 		}
@@ -2128,7 +2141,7 @@ func TestTemplate_E2E_SimpleCounter(t *testing.T) {
 		// For counter app, subsequent identical updates should still be reasonably small
 		if len(updateJSON) > 200 {
 			var updateTree map[string]interface{}
-			err = json.Unmarshal(updateJSON, &updateTree)
+			err = readTree(updateJSON, &updateTree)
 			if err == nil {
 				t.Logf("Note: Counter update contains %d keys, which is expected for non-cached identical updates", len(updateTree))
 			}
