@@ -24,7 +24,7 @@ import (
 //
 // This test requires a testfix app running on port 8083.
 // To run manually:
-//  1. cd /tmp && lvt new testfix --kit tailwind
+//  1. cd /tmp && lvt new testfix --kit multi
 //  2. cd testfix && lvt gen resource items name:string quantity:int
 //  3. lvt migration up && go tool sqlc generate && go mod tidy
 //  4. lvt seed items --count 3
@@ -36,7 +36,8 @@ func TestEditModalReopenFix(t *testing.T) {
 	baseURL := getTestURL(8083)
 
 	// Check if the testfix server is running, skip if not
-	resp, err := http.Get(baseURL + "/health")
+	// This request comes from the host, where host.docker.internal has no address on Linux.
+	resp, err := http.Get("http://localhost:8083/health/live")
 	if err != nil {
 		t.Skipf("Skipping: testfix server not running on port 8083 (run 'PORT=8083 go run cmd/testfix/main.go' in testfix directory)")
 	}
