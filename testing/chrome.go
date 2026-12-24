@@ -193,49 +193,11 @@ func writeFileAtomic(path string, data []byte) error {
 
 const (
 	dockerImage           = "chromedp/headless-shell:latest"
-	chromeContainerPrefix = "chrome-e2e-test-"
-	// testContainerPrefix is used for app containers in integration tests.
-	// These containers are created by runDockerContainer in e2e tests.
-	// Unlike Chrome containers, they don't use --rm flag and can linger after crashes.
-	// No grace period is applied because test containers should be ephemeral and
-	// are only created/destroyed within a single test run.
-	testContainerPrefix = "lvt-test-"
-	staleContainerGrace = 1 * time.Minute // Reduced from 10 min for faster cleanup
+	chromeContainerPrefix = "lvt-chrome-"
 )
 
-func removeContainersByFilter(filter string, shouldRemove func(string) (bool, error)) ([]string, error) {
-	listCmd := exec.Command("docker", "ps", "-aq", "-f", fmt.Sprintf("name=%s", filter))
-	output, err := listCmd.Output()
-	if err != nil {
-		return nil, err
-	}
-	ids := strings.Fields(strings.TrimSpace(string(output)))
-	if shouldRemove != nil {
-		filtered := make([]string, 0, len(ids))
-		for _, id := range ids {
-			ok, err := shouldRemove(id)
-			if err != nil {
-				return nil, err
-			}
-			if ok {
-				filtered = append(filtered, id)
-			}
-		}
-		ids = filtered
-	}
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	args := append([]string{"rm", "-f"}, ids...)
-	rmCmd := exec.Command("docker", args...)
-	if rmOutput, err := rmCmd.CombinedOutput(); err != nil {
-		return ids, fmt.Errorf("docker rm failed: %w (%s)", err, strings.TrimSpace(string(rmOutput)))
-	}
-	return ids, nil
-}
-
 func cleanupContainerByName(tb testing.TB, name string) {
-	if removed, err := removeContainersByFilter(name, nil); err != nil {
+	if removed, err := removeContainersNamed(name); err != nil {
 		if tb != nil {
 			tb.Logf("warning: failed to clean Chrome container %s: %v", name, err)
 		} else {
@@ -249,58 +211,6 @@ func cleanupContainerByName(tb testing.TB, name string) {
 			fmt.Fprintln(os.Stderr, msg)
 		}
 	}
-}
-
-// CleanupChromeContainers removes any lingering Chrome containers created by the test helpers.
-func CleanupChromeContainers() {
-	shouldRemove := func(id string) (bool, error) {
-		inspectCmd := exec.Command("docker", "inspect", "--format", "{{.State.Running}} {{.State.StartedAt}}", id)
-		inspectOutput, err := inspectCmd.Output()
-		if err != nil {
-			return true, err
-		}
-		fields := strings.Fields(strings.TrimSpace(string(inspectOutput)))
-		if len(fields) < 2 {
-			return true, nil
-		}
-		running := fields[0] == "true"
-		startedAt, err := time.Parse(time.RFC3339Nano, fields[1])
-		if err != nil {
-			startedAt, err = time.Parse(time.RFC3339, fields[1])
-			if err != nil {
-				return true, nil
-			}
-		}
-		if !running {
-			return true, nil
-		}
-		return time.Since(startedAt) > staleContainerGrace, nil
-	}
-	if removed, err := removeContainersByFilter(chromeContainerPrefix, shouldRemove); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: failed to clean Chrome containers: %v\n", err)
-	} else if len(removed) > 0 {
-		fmt.Fprintf(os.Stderr, "Cleaned up %d lingering Chrome container(s): %s\n", len(removed), strings.Join(removed, ", "))
-	}
-}
-
-// CleanupTestContainers removes any lingering test app containers (lvt-test-*).
-// These containers are created by runDockerContainer in e2e tests for integration testing.
-// Unlike Chrome containers which use --rm flag, these can linger if tests crash or are interrupted.
-func CleanupTestContainers() {
-	// Remove all containers matching the prefix, regardless of state
-	// We don't apply grace period for test containers as they should be ephemeral
-	if removed, err := removeContainersByFilter(testContainerPrefix, nil); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: failed to clean test containers: %v\n", err)
-	} else if len(removed) > 0 {
-		fmt.Fprintf(os.Stderr, "Cleaned up %d stale test container(s): %s\n", len(removed), strings.Join(removed, ", "))
-	}
-}
-
-// CleanupAllTestContainers removes both Chrome containers and test app containers.
-// This is a convenience function to run all cleanup operations before tests start.
-func CleanupAllTestContainers() {
-	CleanupChromeContainers()
-	CleanupTestContainers()
 }
 
 // portClaimAge is how long a port stays claimed: longer than a caller takes
@@ -516,6 +426,7 @@ func runChromeContainer(containerName, portMapping string) error {
 	// freeze a page for about 4.5s, longer than many waits.
 	cmd := exec.Command("docker", "run", "-d",
 		"--rm",
+		"--label", ContainerOwnerLabel(),
 		"--memory", "512m",
 		"--shm-size", "256m",
 		"-p", portMapping,

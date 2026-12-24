@@ -155,8 +155,7 @@ func TestAuthHTTP(t *testing.T) {
 ```go
 const (
     dockerImage           = "chromedp/headless-shell:latest"
-    chromeContainerPrefix = "chrome-e2e-test-"
-    staleContainerGrace   = 1 * time.Minute  // Was 10 minutes
+    chromeContainerPrefix = "lvt-chrome-"
 )
 ```
 
@@ -169,6 +168,7 @@ cmd := exec.Command("docker", "run", "-d",
     "--cpus", "0.5",     // CPU limit
     "-p", portMapping,
     "--name", containerName,
+    "--label", ContainerOwnerLabel(),  // The cleanup removes only containers of ended test programs
     "--add-host", "host.docker.internal:host-gateway",
     dockerImage,
 )

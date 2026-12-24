@@ -204,6 +204,7 @@ func runDockerContainer(t *testing.T, imageName string, port int) *DockerContain
 
 	runCmd := exec.Command("docker", "run", "-d",
 		"--name", containerID,
+		"--label", e2etest.ContainerOwnerLabel(),
 		"-p", fmt.Sprintf("%d:8080", port),
 		imageName)
 

@@ -52,7 +52,7 @@ test-unit:
 test-clean:
 	@echo "Cleaning up test Docker resources..."
 	docker rm -f $$(docker ps -aq --filter "name=lvt-test-") 2>/dev/null || true
-	docker rm -f $$(docker ps -aq --filter "name=chrome-pool-") 2>/dev/null || true
+	docker rm -f $$(docker ps -aq --filter "name=lvt-chrome-") 2>/dev/null || true
 	docker rmi $$(docker images -q "lvt-test-*") 2>/dev/null || true
 	docker rmi lvt-base:latest 2>/dev/null || true
 
