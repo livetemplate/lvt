@@ -80,7 +80,13 @@ func signInTopic(collectionID string) string {
 // So the cookie that opened the connection is checked each time, against
 // the user's token key and the collection's token secret of that moment.
 // When it no longer signs the user in, the page has no user, and the
-// user's pages are closed so that each runs the authenticator again.
+// user's pages are closed so that each runs the authenticator again. That
+// closes the user's pages on other devices too, since only a user's pages
+// as a whole can be closed: a page with a cookie that still holds
+// reconnects and stays signed in.
+//
+// The check stands in for the read of the user by ID, so it makes the
+// same one query and adds the check of the token's signature.
 //
 // A request over HTTP was identified a moment ago and keeps no connection.
 func (s *server) pageUser(ctx *livetemplate.Context) *core.Record {

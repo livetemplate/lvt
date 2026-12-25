@@ -90,6 +90,8 @@ func listKey(src source, auth *core.Record, window int) string {
 		signIn := sha256.Sum256([]byte(auth.TokenKey() + "\n" + auth.Collection().AuthToken.Secret))
 		user = userKey(auth) + "/" + hex.EncodeToString(signIn[:8])
 	}
+	// encoding/json writes a map's keys in sorted order, so the same bound
+	// values give the same key.
 	key, _ := json.Marshal([]any{src.col.Id, src.filter, src.params, src.sort, src.expand, window, user})
 	return string(key)
 }

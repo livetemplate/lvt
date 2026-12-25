@@ -130,7 +130,9 @@ func (s *server) signOutCollection(col *core.Collection, deleted bool) {
 // reloadUser reads c's user from the database and applies it as
 // refreshUser does, unless a hook brought a newer one during the read. It
 // reports whether c is signed out afterwards. A user that cannot be read
-// is signed out.
+// is signed out, whatever the error: the read decides whether the list may
+// show the user's rows, so it fails closed, and the error is logged. The
+// pages get the user back when they next mount.
 //
 // A list takes its user from the page that opens it, and that page signed
 // in some time before. A change to the user in between reached no hook of

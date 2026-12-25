@@ -549,6 +549,37 @@ func TestLiveList_PagesJoinAndLeaveWhileRowsChange(t *testing.T) {
 	}
 }
 
+// TestLiveList_UserThatCannotBeReadIsSignedOut: a list that cannot read
+// its user as it opens shows the rows of a visitor, whatever the error,
+// and takes no other page. Once the user can be read again, a page that
+// opens gets the user's rows.
+func TestLiveList_UserThatCannotBeReadIsSignedOut(t *testing.T) {
+	a, s := listsApp(t, "@request.auth.id != ''")
+	a.addTask(t, a.bob, "task", "a")
+	rename := func(from, to string) {
+		t.Helper()
+		if _, err := a.DB().NewQuery("ALTER TABLE `" + from + "` RENAME TO `" + to + "`").Execute(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, src := range userSources(a) {
+		alice := loadAlice(t, a)
+		rename("users", "users_away") // a read of the user now fails, and not with "no rows"
+		p := openSeat(t, s, src, alice)
+		p.waitTitles(t, "[]")
+		rename("users_away", "users")
+
+		again := openSeat(t, s, src, loadAlice(t, a))
+		again.waitTitles(t, "[task]")
+		if got := p.titles(); got != "[]" {
+			t.Errorf("%s: the page whose user could not be read shows %s", name, got)
+		}
+		p.leave()
+		again.leave()
+		wantLists(t, s, 0, name+": both pages closed")
+	}
+}
+
 // TestLiveList_NewTokenSecretSignsOutLists: a new token secret of an auth
 // collection ends every sign-in of its users. Their open lists read as a
 // visitor at once, also a routed list, which PocketBase's broker does not
@@ -884,6 +915,8 @@ func TestSource_EqualTerms(t *testing.T) {
 		&core.SelectField{Name: "state", Values: []string{"open", "done"}, MaxSelect: 1},
 		&core.SelectField{Name: "tags", Values: []string{"x", "y"}, MaxSelect: 2},
 		&core.JSONField{Name: "meta"},
+		&core.BoolField{Name: "done"},
+		&core.DateField{Name: "due"},
 	)
 	odd := `it's "a" \ b`
 	for _, c := range []struct {
@@ -904,6 +937,13 @@ func TestSource_EqualTerms(t *testing.T) {
 		{"watchers = {:u}", map[string]string{"u": "u1"}, "[]"},
 		{"tags = {:v}", map[string]string{"v": "x"}, "[]"},
 		{"meta = {:v}", map[string]string{"v": "x"}, "[]"},
+		{"done = {:v}", map[string]string{"v": "true"}, "[]"},
+		{"done = true", nil, "[]"},
+		{"due = {:v}", map[string]string{"v": "2026-12-25 10:00:00.000Z"}, "[]"},
+		{"count = 5", nil, "[]"},
+		{"count = 5.0 && tenant = {:t}", map[string]string{"t": "a"}, "[{tenant a}]"},
+		{"tenant = 5", nil, "[]"},
+		{"tenant = null", nil, "[]"},
 		{"(tenant = {:t})", map[string]string{"t": "a"}, "[]"},
 		{"tenant = {:t} && (owner = {:o} && title = 'x')", map[string]string{"t": "a", "o": "u1"}, "[{tenant a}]"},
 		{"owner.email = {:e}", map[string]string{"e": "a@example.com"}, "[]"},
