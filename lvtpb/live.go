@@ -370,6 +370,7 @@ func (s *server) subscribe(c *liveClient) func(context.Context) (<-chan wakeup, 
 		if c.auth != nil {
 			c.Set(apis.RealtimeClientAuthKey, c.auth)
 			c.tokenKey = c.auth.TokenKey()
+			c.secret = c.auth.Collection().AuthToken.Secret
 		}
 		// The hooks read routed, must, relatedCols and sourceCols without a
 		// lock, so they are set before the client is registered and never
@@ -410,7 +411,9 @@ func (s *server) subscribe(c *liveClient) func(context.Context) (<-chan wakeup, 
 		}
 		s.live.register(c)
 		// Changes between Mount's read and now reached no page: read the
-		// whole list once more, now that changes do reach this one.
+		// user and the whole list once more, now that changes do reach
+		// this one.
+		s.reloadUser(c)
 		c.resyncAll()
 		context.AfterFunc(ctx, func() {
 			if !c.routed {
@@ -568,6 +571,8 @@ type liveClient struct {
 	capped   bool                // the window is Config.MaxRows: show-more can show no more
 	more     bool                // rows beyond the window match
 	tokenKey string              // the token key of the user the list reads as, "" for no user
+	secret   string              // the token secret of the user's collection when the user signed in; set by subscribe
+	userSeq  uint64              // counts the changes that the hooks made to the user
 }
 
 func newLiveClient(src source, auth *core.Record, rows []Row) *liveClient {

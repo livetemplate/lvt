@@ -8,8 +8,9 @@ import (
 // bindHooks ends a user's open pages when their token stops being valid: a
 // new tokenKey (a password change or reset) or a deleted account. The pages
 // reconnect and the authenticator signs them out. It also rechecks rows
-// that an update or delete may hide from a page. PocketBase runs these hooks
-// only after the change commits.
+// that an update or delete may hide from a page, and keeps the user and the
+// rules of the open lists current. PocketBase runs these hooks only after
+// the change commits.
 func (s *server) bindHooks() {
 	s.app.OnRecordAfterUpdateSuccess(s.cfg.AuthCollection).BindFunc(func(e *core.RecordEvent) error {
 		if e.Record.TokenKey() != e.Record.Original().TokenKey() {
@@ -46,10 +47,17 @@ func (s *server) bindHooks() {
 			s.recheckHolders(rec, true)
 		}
 		return e.Next()
-	}) // A collection's rules decide which rows a user may see, so a changed
-	// collection reads its open lists again.
+	})
+	// A collection's rules decide which rows a user may see, so a changed
+	// collection reads its open lists again. A new token secret ends every
+	// sign-in of an auth collection, and so does deleting the collection.
 	s.app.OnCollectionAfterUpdateSuccess().BindFunc(func(e *core.CollectionEvent) error {
+		s.signOutCollection(e.Collection, false)
 		s.rereadCollection(e.Collection)
+		return e.Next()
+	})
+	s.app.OnCollectionAfterDeleteSuccess().BindFunc(func(e *core.CollectionEvent) error {
+		s.signOutCollection(e.Collection, true)
 		return e.Next()
 	})
 }

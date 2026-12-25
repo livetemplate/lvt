@@ -90,7 +90,7 @@ func listKey(src source, auth *core.Record, window int) string {
 // moment, and a difference corrects every page of the list.
 //
 // The seat is given up when the page closes, and the last page to leave
-// closes the list. A page waits there without a goroutine of its own.
+// closes the list, also a retired one. A page waits there without a goroutine of its own.
 func (s *server) join(key string, seat *listSeat, rows []Row, more bool, start func() (*liveClient, []Row)) func(context.Context) (<-chan wakeup, error) {
 	return func(ctx context.Context) (<-chan wakeup, error) {
 		ls := &s.lists
@@ -103,10 +103,13 @@ func (s *server) join(key string, seat *listSeat, rows []Row, more bool, start f
 				ls.mu.Unlock()
 				return nil, err
 			}
-			if ls.m == nil {
-				ls.m = map[string]*liveList{}
+			// A list whose user is signed out already takes no other page.
+			if !l.c.signedOut() {
+				if ls.m == nil {
+					ls.m = map[string]*liveList{}
+				}
+				ls.m[key] = l
 			}
-			ls.m[key] = l
 			seat.version = l.version // the list starts with this page's rows
 		}
 		seat.list.Store(l)
@@ -120,6 +123,11 @@ func (s *server) join(key string, seat *listSeat, rows []Row, more bool, start f
 		l.mu.Unlock()
 		ls.mu.Unlock()
 		if differs {
+			// The difference can come from the list's user, so the list
+			// reads the user again as well as the rows.
+			if s.reloadUser(l.c) {
+				ls.retire([]*liveClient{l.c})
+			}
 			l.c.resyncAll()
 		}
 		context.AfterFunc(ctx, func() {
@@ -129,12 +137,31 @@ func (s *server) join(key string, seat *listSeat, rows []Row, more bool, start f
 			delete(l.seats, seat)
 			empty := len(l.seats) == 0
 			l.mu.Unlock()
-			if empty && ls.m[key] == l {
-				delete(ls.m, key)
+			if empty {
+				if ls.m[key] == l {
+					delete(ls.m, key)
+				}
 				l.stop()
 			}
 		})
 		return seat.kick, nil
+	}
+}
+
+// retire takes the lists of cs out of the open lists: a page that connects
+// opens a new list, and the pages of a retired list keep it until they
+// close. A list is retired when its user is signed out. The same user can
+// sign in again, and must not join a list that reads as a visitor.
+func (ls *liveLists) retire(cs []*liveClient) {
+	if len(cs) == 0 {
+		return
+	}
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	for key, l := range ls.m {
+		if slices.Contains(cs, l.c) {
+			delete(ls.m, key)
+		}
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/security"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 	"github.com/gorilla/websocket"
 )
@@ -341,10 +342,7 @@ func TestLiveList_RoutedStaysOutOfBroker(t *testing.T) {
 func TestLiveList_ListFollowsItsUser(t *testing.T) {
 	a, s := listsApp(t, "@request.auth.verified = true")
 	a.addTask(t, a.bob, "task", "a")
-	for name, src := range map[string]source{
-		"routed": byTenant(a, "a"),
-		"plain":  {name: a.tasks.Name, col: a.tasks, sort: "title"},
-	} {
+	for name, src := range userSources(a) {
 		user, err := a.FindRecordById("users", a.alice.Id)
 		if err != nil {
 			t.Fatal(err)
@@ -372,6 +370,122 @@ func TestLiveList_ListFollowsItsUser(t *testing.T) {
 		p.waitTitles(t, "[]")
 		p.leave()
 		wantLists(t, s, 0, name+": the page closed")
+	}
+}
+
+// userSources are a routed list and one that PocketBase's broker serves.
+func userSources(a *auditApp) map[string]source {
+	return map[string]source{
+		"routed": byTenant(a, "a"),
+		"plain":  {name: a.tasks.Name, col: a.tasks, sort: "title"},
+	}
+}
+
+func loadAlice(t *testing.T, a *auditApp) *core.Record {
+	t.Helper()
+	rec, err := a.FindRecordById("users", a.alice.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+// TestLiveList_UserIsReadWhenTheListOpens: a page signs in some time before
+// its list opens, and a change to the user in between reaches no hook of
+// the list. The list reads the user itself when it opens. A list whose user
+// is signed out by then takes no other page: the user's next sign-in gets
+// a list of its own.
+func TestLiveList_UserIsReadWhenTheListOpens(t *testing.T) {
+	a, s := listsApp(t, "@request.auth.verified = true")
+	a.addTask(t, a.bob, "task", "a")
+	for name, src := range userSources(a) {
+		save(t, a, loadAlice(t, a), "verified", true)
+		signedIn := loadAlice(t, a)
+		save(t, a, loadAlice(t, a), "verified", false)
+		p := openSeat(t, s, src, signedIn)
+		p.waitTitles(t, "[]")
+		p.leave()
+		wantLists(t, s, 0, name+": the page of the changed user closed")
+
+		save(t, a, loadAlice(t, a), "verified", true)
+		signedIn = loadAlice(t, a)
+		reset := loadAlice(t, a)
+		reset.RefreshTokenKey()
+		if err := a.Save(reset); err != nil {
+			t.Fatal(err)
+		}
+		p = openSeat(t, s, src, signedIn)
+		p.waitTitles(t, "[]")
+		again := openSeat(t, s, src, loadAlice(t, a))
+		again.waitTitles(t, "[task]")
+		if got := p.titles(); got != "[]" {
+			t.Errorf("%s: the page of the old sign-in shows %s after the user signed in again", name, got)
+		}
+		p.leave()
+		again.leave()
+		wantLists(t, s, 0, name+": both sign-ins closed")
+	}
+}
+
+// TestLiveList_NewTokenSecretSignsOutLists: a new token secret of an auth
+// collection ends every sign-in of its users. Their open lists read as a
+// visitor at once, also a routed list, which PocketBase's broker does not
+// know. A user who signs in again gets a list of their own.
+func TestLiveList_NewTokenSecretSignsOutLists(t *testing.T) {
+	a, s := listsApp(t, "@request.auth.id != ''")
+	a.addTask(t, a.bob, "task", "a")
+	for name, src := range userSources(a) {
+		p := openSeat(t, s, src, loadAlice(t, a))
+		if got := p.titles(); got != "[task]" {
+			t.Fatalf("%s: a signed-in user's page = %s", name, got)
+		}
+		users, err := a.FindCollectionByNameOrId("users")
+		if err != nil {
+			t.Fatal(err)
+		}
+		users.AuthToken.Secret = security.RandomString(50)
+		if err := a.Save(users); err != nil {
+			t.Fatal(err)
+		}
+		p.waitTitles(t, "[]")
+
+		again := openSeat(t, s, src, loadAlice(t, a))
+		again.waitTitles(t, "[task]")
+		if got := p.titles(); got != "[]" {
+			t.Errorf("%s: the page of the old sign-in shows %s after the user signed in again", name, got)
+		}
+		p.leave()
+		again.leave()
+		wantLists(t, s, 0, name+": both sign-ins closed")
+	}
+}
+
+// TestLiveList_DeletedAuthCollectionSignsOutLists: the open lists of the
+// users of a deleted auth collection read as a visitor at once.
+func TestLiveList_DeletedAuthCollectionSignsOutLists(t *testing.T) {
+	a, s := listsApp(t, "@request.auth.id != ''")
+	a.addTask(t, a.bob, "task", "a")
+	for name, src := range userSources(a) {
+		members := core.NewAuthCollection("members")
+		if err := a.Save(members); err != nil {
+			t.Fatal(err)
+		}
+		member := core.NewRecord(members)
+		member.SetEmail("member@example.com")
+		member.SetPassword("a long password")
+		if err := a.Save(member); err != nil {
+			t.Fatal(err)
+		}
+		p := openSeat(t, s, src, member)
+		if got := p.titles(); got != "[task]" {
+			t.Fatalf("%s: a member's page = %s", name, got)
+		}
+		if err := a.Delete(members); err != nil {
+			t.Fatal(err)
+		}
+		p.waitTitles(t, "[]")
+		p.leave()
+		wantLists(t, s, 0, name+": the member's page closed")
 	}
 }
 
