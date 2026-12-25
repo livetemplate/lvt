@@ -25,7 +25,10 @@ func (s *server) bindHooks() {
 	// and delete hooks queue a recheck for every page that holds the row.
 	// They make no queries; the page reads the row itself.
 	s.app.OnModelAfterUpdateSuccess().BindFunc(func(e *core.ModelEvent) error {
-		s.recheckHolders(e.Model, false)
+		if rec := recordOf(e.Model); rec != nil {
+			s.refreshUser(rec, false)
+			s.recheckHolders(rec, false)
+		}
 		return e.Next()
 	})
 	// The broker sends nothing for a view, so a new record in a collection
@@ -33,54 +36,55 @@ func (s *server) bindHooks() {
 	s.app.OnModelAfterCreateSuccess().BindFunc(func(e *core.ModelEvent) error {
 		if rec := recordOf(e.Model); rec != nil {
 			s.recheckViews(rec)
+			s.recheckRouted(rec)
 		}
 		return e.Next()
 	})
 	s.app.OnModelAfterDeleteSuccess().BindFunc(func(e *core.ModelEvent) error {
-		s.recheckHolders(e.Model, true)
+		if rec := recordOf(e.Model); rec != nil {
+			s.refreshUser(rec, true)
+			s.recheckHolders(rec, true)
+		}
+		return e.Next()
+	}) // A collection's rules decide which rows a user may see, so a changed
+	// collection reads its open lists again.
+	s.app.OnCollectionAfterUpdateSuccess().BindFunc(func(e *core.CollectionEvent) error {
+		s.rereadCollection(e.Collection)
 		return e.Next()
 	})
 }
 
-// recheckHolders queues a recheck of the record behind m for every live
-// page that holds it, and of the rows that point at it for every page that
-// expands it. A deleted record is dropped without a read; a row whose
-// related record was deleted is read again.
-func (s *server) recheckHolders(m core.Model, deleted bool) {
-	rec := recordOf(m)
-	if rec == nil {
-		return
-	}
+// recheckHolders queues a recheck of rec for every live list that holds
+// it or, for a routed list, that it can be a row of now. It queues the rows
+// that point at rec for every list that expands it. A deleted record is
+// dropped without a read; a row whose related record was deleted is read
+// again.
+func (s *server) recheckHolders(rec *core.Record, deleted bool) {
 	s.recheckViews(rec)
-	if !s.liveCols.has(rec.Collection().Id) {
-		return // no page shows or expands this collection; most writes end here
-	}
 	colID := rec.Collection().Id
-	for _, client := range s.app.SubscriptionsBroker().Clients() {
-		c, ok := client.(*liveClient)
-		if !ok {
-			continue
-		}
-		if c.src.col.Id == colID && c.holds(rec.Id) {
+	s.live.each(&s.live.shows, colID, func(c *liveClient) {
+		if !deleted && c.routed && c.mayShow(rec) || c.holds(rec.Id) {
 			c.signal(rec.Id, deleted)
 		}
-		if c.relatedCols[colID] {
-			c.signalRelated(rec.Id)
+	})
+	s.live.each(&s.live.expands, colID, func(c *liveClient) {
+		c.signalRelated(rec.Id)
+	})
+}
+
+// recheckRouted queues a recheck of the new record rec for every routed
+// list that it can be a row of. The broker tells the other lists.
+func (s *server) recheckRouted(rec *core.Record) {
+	s.live.each(&s.live.shows, rec.Collection().Id, func(c *liveClient) {
+		if c.routed && c.mayShow(rec) {
+			c.signal(rec.Id, false)
 		}
-	}
+	})
 }
 
 // recheckViews reads again every open view that reads rec's collection.
 func (s *server) recheckViews(rec *core.Record) {
-	colID := rec.Collection().Id
-	if !s.viewCols.has(colID) {
-		return // no open page shows a view of this collection
-	}
-	for _, client := range s.app.SubscriptionsBroker().Clients() {
-		if c, ok := client.(*liveClient); ok && c.sourceCols[colID] {
-			c.resyncAll()
-		}
-	}
+	s.live.each(&s.live.reads, rec.Collection().Id, (*liveClient).resyncAll)
 }
 
 // recordOf returns the record behind m, or nil.

@@ -6,8 +6,10 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
+	"ganigeorgiev.com/fexpr"
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/search"
@@ -89,21 +91,96 @@ type source struct {
 	required bool // the page is a 404 when this list is empty
 }
 
-// topic is the broker subscription of src. PocketBase's broker checks the
+// topic is the broker subscription of src, or "" when the list takes its
+// changes from lvtpb's own hooks instead. PocketBase's broker checks the
 // filter apart from the list rule for each record it sends.
 //
 // The broker cannot bind placeholder values, so a filter with values, such
-// as a page's {:shop}, would match no record there. Such a list subscribes
-// to every record the rule lets the user see, and the recheck of each one
-// applies the filter with its values. That costs one read per record the
-// rule allows, also for records the filter then drops.
+// as a page's {:shop}, would match no record there, and a subscription
+// without the filter would wake the list for every record of the
+// collection. Such a list is routed: the hooks wake it for a new or changed
+// record only when the record can be one of its rows (liveClient.mayShow).
 func (src source) topic() string {
+	if src.routed() {
+		return ""
+	}
 	topic := src.col.Name + "/*"
-	if src.filter == "" || len(placeholders(src.filter)) > 0 {
+	if src.filter == "" {
 		return topic
 	}
 	opts, _ := json.Marshal(subscriptions.SubscriptionOptions{Query: map[string]string{search.FilterQueryParam: src.filter}})
 	return topic + "?options=" + url.QueryEscape(string(opts))
+}
+
+// routed reports whether lvtpb's hooks, not the broker, tell the list of
+// new and changed records: a list whose filter has placeholders.
+func (src source) routed() bool {
+	return len(placeholders(src.filter)) > 0
+}
+
+// equalTerm is a term of a filter, field = value, that every row of the
+// list satisfies.
+type equalTerm struct{ field, value string }
+
+// equalTerms returns the terms of src's filter that a record can be
+// checked against without a query: field = 'text' at the top of a filter
+// that joins its terms with && only, for a field that holds one plain text
+// value. A record that differs from one of them is not a row of the list;
+// a record that agrees with all of them may be, and the list reads it to
+// find out. A filter of another shape gives no terms.
+//
+// The filter is bound and parsed as PocketBase does it (search.FilterData),
+// so each value is the one that PocketBase compares with.
+func (src source) equalTerms() []equalTerm {
+	if src.filter == "" {
+		return nil
+	}
+	var bound []string
+	for _, params := range src.params {
+		for name, value := range params {
+			text, ok := value.(string)
+			if !ok {
+				return nil
+			}
+			bound = append(bound, "{:"+name+"}", strconv.Quote(text))
+		}
+	}
+	groups, err := fexpr.Parse(strings.NewReplacer(bound...).Replace(src.filter))
+	if err != nil {
+		return nil
+	}
+	var terms []equalTerm
+	for _, g := range groups {
+		if g.Join != fexpr.JoinAnd {
+			return nil
+		}
+		e, ok := g.Item.(fexpr.Expr)
+		if !ok || e.Op != fexpr.SignEq {
+			continue
+		}
+		field, value := e.Left, e.Right
+		if field.Type != fexpr.TokenIdentifier {
+			field, value = value, field
+		}
+		if field.Type == fexpr.TokenIdentifier && value.Type == fexpr.TokenText && holdsPlainText(src.col.Fields.GetByName(field.Literal)) {
+			terms = append(terms, equalTerm{field: field.Literal, value: value.Literal})
+		}
+	}
+	return terms
+}
+
+// holdsPlainText reports whether f stores one text value that SQLite
+// compares byte for byte, as Go compares strings.
+func holdsPlainText(f core.Field) bool {
+	switch f := f.(type) {
+	case *core.TextField, *core.EmailField, *core.URLField:
+		return true
+	case *core.RelationField:
+		return !f.IsMultiple()
+	case *core.SelectField:
+		return !f.IsMultiple()
+	}
+	return false
 }
 
 // liveNames finds the names a page template reads as .Live.<name>.

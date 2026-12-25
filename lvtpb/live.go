@@ -157,32 +157,38 @@ func (s *server) mount(st State, r *http.Request) State {
 	return s.cfg.Mount(st, r)
 }
 
-// show reads the first n rows of src into st and keeps them live: it
-// starts the list's stream, or starts it again for a new n.
+// show puts the first n rows of src into st and keeps them live: it starts
+// the list's stream, or starts it again for a new n. The page reads its
+// own rows, under the rules and as the user of this moment, and then
+// shares the list with the user's other open pages that show it (liveList).
 func (p *Page) show(ctx *livetemplate.Context, st *State, src source, auth *core.Record, n int) error {
+	capped := n >= p.s.cfg.MaxRows
 	rows, more, err := p.s.readWindow(src, auth, n)
 	if err != nil {
 		// The error can name the rule; the visitor gets a plain message.
 		p.s.app.Logger().Error("lvtpb: read live rows", "list", src.name, "error", err)
 		return errors.New("This page cannot load its rows. The server log says why.")
 	}
-	if more && n >= p.s.cfg.MaxRows {
+	if more && capped {
 		p.s.app.Logger().Warn("lvtpb: a live list is full; newer rows do not show", "list", src.name, "maxRows", p.s.cfg.MaxRows)
 	}
-	c := newLiveClient(src, auth, rows)
-	c.window, c.more = n, more
-	c.capped = n >= p.s.cfg.MaxRows
+	showMore := more && !capped
 	st.initMaps()
 	st.Live[src.name] = rows
-	st.More[src.name] = c.hasMore()
+	st.More[src.name] = showMore
 	if src.pageSize > 0 {
 		st.Shown[src.name] = n
 	}
-	livetemplate.Stream(ctx, "live:"+src.name, p.s.subscribe(c),
+	seat := newListSeat()
+	start := func() (*liveClient, []Row) {
+		c := newLiveClient(src, auth, rows)
+		c.window, c.more, c.capped = n, more, capped
+		return c, rows
+	}
+	livetemplate.Stream(ctx, "live:"+src.name, p.s.join(listKey(src, auth, n), seat, rows, showMore, start),
 		func(st State, _ wakeup) (State, error) {
 			st.initMaps()
-			st.Live[src.name] = p.s.recheck(c, st.Live[src.name])
-			st.More[src.name] = c.hasMore()
+			st.Live[src.name], st.More[src.name] = seat.rows()
 			return st, nil
 		})
 	return nil
@@ -352,8 +358,10 @@ func toRow(rec *core.Record) (Row, error) {
 	return row, json.Unmarshal(raw, &row)
 }
 
-// subscribe returns a Stream source that registers c with PocketBase's
-// broker and unregisters it when the page closes.
+// subscribe returns a Stream source that registers c for the changes to
+// its rows and unregisters it when ctx ends. A routed list hears of them
+// from lvtpb's hooks alone. Any other list is also a client of PocketBase's
+// broker, which matches each new and changed record against the filter.
 func (s *server) subscribe(c *liveClient) func(context.Context) (<-chan wakeup, error) {
 	return func(ctx context.Context) (<-chan wakeup, error) {
 		// The broker client is made here, not in Mount: Mount also runs for
@@ -361,14 +369,20 @@ func (s *server) subscribe(c *liveClient) func(context.Context) (<-chan wakeup, 
 		c.DefaultClient = subscriptions.NewDefaultClient()
 		if c.auth != nil {
 			c.Set(apis.RealtimeClientAuthKey, c.auth)
+			c.tokenKey = c.auth.TokenKey()
 		}
-		c.Subscribe(c.src.topic())
+		// The hooks read routed, must, relatedCols and sourceCols without a
+		// lock, so they are set before the client is registered and never
+		// change.
+		if topic := c.src.topic(); topic != "" {
+			c.Subscribe(topic)
+		} else {
+			c.routed, c.must = true, c.src.equalTerms()
+		}
 		related, err := s.expandCollections(c.src.col, c.src.expand)
 		if err != nil {
 			return nil, err
 		}
-		// The hooks read relatedCols without a lock, so it is set before the
-		// client is registered and never changes.
 		c.relatedCols = map[string]bool{}
 		for _, col := range related {
 			c.relatedCols[col.Id] = true
@@ -388,26 +402,22 @@ func (s *server) subscribe(c *liveClient) func(context.Context) (<-chan wakeup, 
 				s.app.Logger().Warn("lvtpb: found no collection that a view reads; its page will not update", "view", c.src.col.Name)
 			}
 		}
-		count := func(d int) {
-			s.liveCols.add(c.src.col.Id, d)
-			for id := range c.relatedCols {
-				s.liveCols.add(id, d)
-			}
-			for id := range c.sourceCols {
-				s.viewCols.add(id, d)
-			}
-		}
+		// A routed list stays out of the broker: the broker would look at
+		// it on every write to any collection and never send it a thing.
 		broker := s.app.SubscriptionsBroker()
-		broker.Register(c)
-		count(1)
+		if !c.routed {
+			broker.Register(c)
+		}
+		s.live.register(c)
 		// Changes between Mount's read and now reached no page: read the
 		// whole list once more, now that changes do reach this one.
 		c.resyncAll()
-		go func() {
-			<-ctx.Done()
-			broker.Unregister(c.Id())
-			count(-1)
-		}()
+		context.AfterFunc(ctx, func() {
+			if !c.routed {
+				broker.Unregister(c.Id())
+			}
+			s.live.unregister(c)
+		})
 		return c.kick, nil
 	}
 }
@@ -540,8 +550,10 @@ func applyRecheck(rows []Row, ids []string, found []Row, maxRows int) (_ []Row, 
 type liveClient struct {
 	*subscriptions.DefaultClient // made by subscribe
 	src                          source
-	auth                         *core.Record    // the user at Mount; the broker keeps it current
+	auth                         *core.Record    // the user at Mount; user() is the user now
 	relatedCols                  map[string]bool // collections the expand paths reach; set by subscribe
+	routed                       bool            // the hooks, not the broker, tell of new and changed records; set by subscribe
+	must                         []equalTerm     // for a routed list: what the filter requires of a row; set by subscribe
 	sourceCols                   map[string]bool // for a view: the collections its query reads; set by subscribe
 
 	kick     chan wakeup // holds at most one wake-up; the ids wait in pending
@@ -555,6 +567,7 @@ type liveClient struct {
 	window   int                 // the most rows the page shows; 0 means Config.MaxRows
 	capped   bool                // the window is Config.MaxRows: show-more can show no more
 	more     bool                // rows beyond the window match
+	tokenKey string              // the token key of the user the list reads as, "" for no user
 }
 
 func newLiveClient(src source, auth *core.Record, rows []Row) *liveClient {
@@ -579,6 +592,17 @@ func (c *liveClient) Send(m subscriptions.Message) {
 	if !c.held[msg.Record.Id] {
 		c.queue(msg.Record.Id, msg.Action == "delete")
 	}
+}
+
+// mayShow reports whether rec can be a row of a routed list. It is false
+// only when rec differs from a value the list's filter requires.
+func (c *liveClient) mayShow(rec *core.Record) bool {
+	for _, term := range c.must {
+		if rec.GetString(term.field) != term.value {
+			return false
+		}
+	}
+	return true
 }
 
 // signal queues a recheck of id; deleted says the record is gone for good.
@@ -740,35 +764,11 @@ func relatedIDs(row Row, paths []string) []string {
 	return ids
 }
 
-// user is the client's user as the broker holds it now. PocketBase
-// replaces it when the auth record changes, for example a new role.
+// user is the client's user now. refreshUser replaces the user's record
+// when it changes, for example a new role.
 func (c *liveClient) user() *core.Record {
 	auth, _ := c.Get(apis.RealtimeClientAuthKey).(*core.Record)
 	return auth
-}
-
-// liveCounts counts the live lists open on each collection, so the hooks
-// can skip writes to collections that no page shows.
-type liveCounts struct {
-	mu sync.Mutex
-	n  map[string]int
-}
-
-func (l *liveCounts) add(colID string, d int) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.n == nil {
-		l.n = map[string]int{}
-	}
-	if l.n[colID] += d; l.n[colID] <= 0 {
-		delete(l.n, colID)
-	}
-}
-
-func (l *liveCounts) has(colID string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.n[colID] > 0
 }
 
 func fieldNames(col *core.Collection) []string {

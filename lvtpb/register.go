@@ -196,9 +196,10 @@ type server struct {
 	// srv serves the app; page writes go through its handler.
 	srv *http.Server
 
-	liveCols liveCounts
-	// viewCols counts the collections that the views on open pages read.
-	viewCols liveCounts
+	// live holds the clients of the open lists, for the hooks.
+	live liveClients
+	// lists holds the live lists that are open, each shared by its pages.
+	lists liveLists
 }
 
 // recordRoutes is the handler that page writes go through: PocketBase's

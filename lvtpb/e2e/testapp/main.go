@@ -113,7 +113,8 @@ func main() {
 	})
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		if os.Getenv("PB_TEST_ROUTES") == "true" {
-			// The number of realtime subscribers, which live lists are.
+			// The number of realtime subscribers. A live list is one unless its
+			// filter takes a path value.
 			se.Router.GET("/test/broker-clients", func(e *core.RequestEvent) error {
 				return e.String(http.StatusOK, strconv.Itoa(e.App.SubscriptionsBroker().TotalClients()))
 			})
