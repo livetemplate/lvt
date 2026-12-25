@@ -1192,3 +1192,30 @@ func TestGenerateAuth_NoPassword(t *testing.T) {
 		t.Error("a magic link has no user")
 	}
 }
+
+// TestGenerateAuth_TokenColumn: sqlc makes the field HeroID from the column
+// hero_id, and auth.go reads this field.
+func TestGenerateAuth_TokenColumn(t *testing.T) {
+	dir := t.TempDir()
+	if err := GenerateAuth(dir, &AuthConfig{ModuleName: "testapp", StructName: "Hero", TableName: "heroes", EnablePassword: true, EnableMagicLink: true}); err != nil {
+		t.Fatal(err)
+	}
+	migrations, err := filepath.Glob(filepath.Join(dir, "database", "migrations", "*.sql"))
+	if err != nil || len(migrations) != 1 {
+		t.Fatalf("migrations %v: %v", migrations, err)
+	}
+	for path, want := range map[string]string{
+		filepath.Join(dir, "database", "schema.sql"):  "    hero_id TEXT",
+		filepath.Join(dir, "database", "queries.sql"): "    hero_id,",
+		migrations[0]:                          "    hero_id TEXT",
+		filepath.Join(dir, "app/auth/auth.go"): "userToken.HeroID",
+	} {
+		src, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(src), want) {
+			t.Errorf("%s has no %q", filepath.Base(path), want)
+		}
+	}
+}

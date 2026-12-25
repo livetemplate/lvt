@@ -144,23 +144,10 @@ type AppData struct {
 func (d ResourceData) ModelName() string { return modelName(d.TableName) }
 
 // modelName is the name that sqlc gives to the struct of one row of a table,
-// such as OrderItem for order_items. The singular comes from the same package
-// as in sqlc, with the exceptions that sqlc makes, because singularize gives
-// another word for some names, such as "movy" for movies.
+// such as OrderItem for order_items.
 func modelName(table string) string {
-	singular := ""
-	switch strings.ToLower(table) {
-	case "campus", "meta", "metadata":
-		singular = table
-	case "calories":
-		singular = "calorie"
-	case "waves":
-		singular = "wave"
-	default:
-		singular = inflection.Singular(table)
-	}
 	name := ""
-	for part := range strings.SplitSeq(singular, "_") {
+	for part := range strings.SplitSeq(sqlcSingular(table), "_") {
 		if part == "id" {
 			name += "ID"
 		} else if part != "" {
@@ -168,6 +155,21 @@ func modelName(table string) string {
 		}
 	}
 	return name
+}
+
+// sqlcSingular is the singular that sqlc uses for a table. It comes from the
+// same package as in sqlc, with the exceptions that sqlc makes, because
+// singularize gives another word for some names, such as "movy" for movies.
+func sqlcSingular(table string) string {
+	switch strings.ToLower(table) {
+	case "campus", "meta", "metadata":
+		return table
+	case "calories":
+		return "calorie"
+	case "waves":
+		return "wave"
+	}
+	return inflection.Singular(table)
 }
 
 var funcMap = template.FuncMap{

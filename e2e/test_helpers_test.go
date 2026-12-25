@@ -321,13 +321,7 @@ func startServeInBackground(t *testing.T, workDir string, args ...string) (*Serv
 func injectComponentsForTest(t *testing.T, appDir string) {
 	t.Helper()
 
-	// Find project root (e2e tests live in <root>/e2e/)
-	_, filename, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("Failed to get current file path for components injection")
-	}
-	projectRoot := filepath.Dir(filepath.Dir(filename))
-	componentsSrc := filepath.Join(projectRoot, "components")
+	componentsSrc := filepath.Join(localLvt(), "components")
 
 	// Check if components source exists
 	if _, err := os.Stat(componentsSrc); os.IsNotExist(err) {

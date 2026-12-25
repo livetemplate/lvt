@@ -45,7 +45,8 @@ type AuthLimiter struct {
 }
 
 // NewAuthLimiterFromEnv creates the limiter of an app. Keep one for the whole
-// app, for example with sync.OnceValue. The environment can change the count for one address:
+// app, for example with sync.OnceValue. The environment can change the count for
+// one address:
 //
 //	RATE_LIMIT_AUTH_RPS   - actions each second (default: 1)
 //	RATE_LIMIT_AUTH_BURST - actions at once (default: 50)

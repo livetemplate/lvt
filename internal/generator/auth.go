@@ -100,7 +100,7 @@ func GenerateAuth(projectRoot string, authConfig *AuthConfig) error {
 	}
 
 	funcMap := template.FuncMap{
-		"singular": singularize,
+		"singular": sqlcSingular, // the column gives the field that auth.go reads
 	}
 
 	tmpl, err := template.New("migration").Funcs(funcMap).Parse(string(templateContent))

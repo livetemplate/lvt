@@ -197,6 +197,27 @@ func TestFileInputKeepsFile(t *testing.T) {
 		waitNoFile(t, tab, "#file")
 	})
 
+	t.Run("a refused form during an upload", func(t *testing.T) {
+		tab, c := openFileForm(t, `<form method="post">
+			<input name="title" value="bad">
+			<input type="file" id="file" lvt-upload="doc" {{if .lvt.HasError "title"}}class="bad" aria-invalid="true"{{end}}>
+			<button name="save">Save</button>
+		</form>`, livetemplate.UploadConfig{Mode: livetemplate.UploadModeProxied, AutoUpload: true})
+		release := sync.OnceFunc(func() { close(c.hold) })
+		defer release()
+
+		chooseFile(t, tab, "#file", "a.txt")
+		if !waitFor(func() bool { return c.uploads.Load() > 0 }, 10*time.Second) {
+			t.Fatal("the upload did not start")
+		}
+		tab.Click(t, "[name=save]")
+		tab.WaitFor(t, `document.querySelector("#file.bad")?.ariaInvalid === "true"`)
+		checkFile(t, tab, "#file", "a.txt")
+		release()
+		tab.WaitText(t, "#uploaded", "a.txt=one")
+		waitNoFile(t, tab, "#file")
+	})
+
 	const attributes, text = `{{if .Bad}}class="bad" aria-invalid="true"{{end}}`, `{{if .Bad}}<p class="bad">no</p>{{end}}`
 	for _, c := range []struct{ name, front, attrs string }{
 		{"lvt-upload with a name, and a new class", "", `name="doc" ` + attributes},
@@ -343,8 +364,8 @@ func TestSameFileAgain(t *testing.T) {
 		chooseFile(t, tab, "#file", "a.txt")
 		tab.Click(t, "[name=mark]")
 		tab.WaitFor(t, `!!document.querySelector("#file.bad")`)
-		for deadline := time.Now().Add(10 * time.Second); c.puts.Load() == 0 && time.Now().Before(deadline); {
-			time.Sleep(20 * time.Millisecond)
+		if !waitFor(func() bool { return c.puts.Load() > 0 }, 10*time.Second) {
+			t.Fatal("the upload did not start")
 		}
 		waitNoFile(t, tab, "#file")
 		chooseFile(t, tab, "#file", "a.txt")
@@ -413,10 +434,8 @@ func TestSubmitDuringUpload(t *testing.T) {
 	defer release()
 
 	chooseFile(t, tab, "#file", "a.txt")
-	for deadline := time.Now().Add(10 * time.Second); c.uploads.Load() == 0; time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the upload did not start")
-		}
+	if !waitFor(func() bool { return c.uploads.Load() > 0 }, 10*time.Second) {
+		t.Fatal("the upload did not start")
 	}
 	tab.Click(t, "[name=save]")
 	if _, err := tab.WS.WaitForSentMessage(`"action":"save"`, 10*time.Second); err != nil {

@@ -171,8 +171,7 @@ func (r *Rating) IsStarFull(starIndex int) bool {
 
 // IsStarHalf returns true if a star is half filled.
 func (r *Rating) IsStarHalf(starIndex int) bool {
-	val := r.Value
-	return val >= float64(starIndex)-0.5 && val < float64(starIndex)
+	return r.Value >= float64(starIndex)-0.5 && r.Value < float64(starIndex)
 }
 
 // IsStarEmpty returns true if a star is empty.
