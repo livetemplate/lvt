@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -121,6 +122,9 @@ func (p *seatedPage) waitTitles(t *testing.T, want string) {
 func listsApp(t *testing.T, listRule string) (*auditApp, *server) {
 	t.Helper()
 	a := newAuditApp(t, listRule)
+	// Registered after the app's clean-up, so it runs before it and after
+	// the pages have closed.
+	t.Cleanup(func() { listsEnd(t) })
 	s, err := newServer(a, Config{}.withDefaults())
 	if err != nil {
 		t.Fatal(err)
@@ -128,6 +132,20 @@ func listsApp(t *testing.T, listRule string) (*auditApp, *server) {
 	a.bindBroker(t)
 	s.bindHooks()
 	return a, s
+}
+
+// listsEnd waits until no list is running. A page that closes stops its
+// list from a goroutine of its own, and the list may be reading then. That
+// read must not outlive the app's database, which the test closes next.
+func listsEnd(t testing.TB) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		stacks := make([]byte, 1<<20)
+		if !bytes.Contains(stacks[:runtime.Stack(stacks, true)], []byte("lvtpb.(*liveList).run(")) {
+			return
+		}
+	}
+	t.Error("a list is still running after its pages closed")
 }
 
 // countReads counts the app's read queries from here on.

@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -118,13 +117,7 @@ func newBoardServer(t *testing.T, authCollection string, with ...func(*Config)) 
 			_ = c.Close()
 		}
 		b.serving.Wait()
-		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-			stacks := make([]byte, 1<<20)
-			if !bytes.Contains(stacks[:runtime.Stack(stacks, true)], []byte("lvtpb.(*liveList).run(")) {
-				return
-			}
-		}
-		t.Error("a list is still running after its page closed")
+		listsEnd(t)
 	})
 	b.url = "ws" + strings.TrimPrefix(srv.URL, "http") + "/"
 	return b
