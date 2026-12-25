@@ -4,8 +4,11 @@ import "github.com/livetemplate/lvt/components/styles"
 
 func tooltipStyles() styles.TooltipStyles {
 	return styles.TooltipStyles{
-		Root:  "relative inline-block",
-		Panel: "absolute z-50 px-2 py-1 text-sm text-white bg-gray-900 rounded shadow-lg whitespace-nowrap",
+		Root:    "relative inline-block",
+		Trigger: "cursor-help underline decoration-dotted underline-offset-4",
+		// The before: classes fill the gap to the trigger, so that the pointer
+		// can move onto the panel.
+		Panel: "absolute z-50 w-max px-2 py-1 text-sm text-white bg-gray-900 rounded shadow-lg before:absolute before:-inset-2 before:-z-10 before:content-['']",
 		// Position classes
 		PosTop:         "bottom-full left-1/2 -translate-x-1/2 mb-2",
 		PosTopStart:    "bottom-full left-0 mb-2",

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 
 	"[[.ModuleName]]/database/models"
 	_ "modernc.org/sqlite"
@@ -18,7 +19,13 @@ var (
 func InitDB(dbPath string) (*models.Queries, error) {
 	var err error
 
-	database, err = sql.Open("sqlite", dbPath)
+	// SQLite has one writer at a time. The others wait up to 5 seconds, or their
+	// write fails with "database is locked".
+	separator := "?"
+	if strings.Contains(dbPath, "?") {
+		separator = "&"
+	}
+	database, err = sql.Open("sqlite", dbPath+separator+"_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %w", err)
 	}

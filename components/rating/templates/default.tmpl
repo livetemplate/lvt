@@ -1,30 +1,35 @@
 {{define "lvt:rating:default:v1"}}
 {{$c := .}}
+{{/* The wrapper has the empty color, and the character of each star has the
+     active color. An empty star takes the empty color back. On hover, the stars
+     up to the pointer have the active color, and the stars after it do not. */}}
+<style>
+[data-rating]>:not([data-rating-stars]:has(>:hover)) [data-rating-fill=empty]{color:inherit}
+[data-rating-stars]>:hover~* [data-rating-fill]{color:inherit}
+</style>
 <div class="{{$c.Styles.Root}}" data-rating="{{$c.ID}}">
   {{if $c.Label}}
   <span class="{{$c.Styles.Label}}">{{$c.Label}}</span>
   {{end}}
 
   <div
-    class="{{$c.Styles.StarsWrapper}} {{$c.SizeClass}} {{if not $c.Readonly}}{{$c.Styles.StarBtn}}{{else}}{{$c.Styles.StarReadonly}}{{end}}"
-    {{if not $c.Readonly}}lvt-on:mouseleave="leave_{{$c.ID}}"{{end}}
+    class="{{$c.Styles.StarsWrapper}} {{$c.SizeClass}} {{if not $c.Readonly}}{{$c.Styles.StarBtn}}{{else}}{{$c.Styles.StarReadonly}}{{end}} {{$c.EmptyColorClass}}"
+    {{if not $c.Readonly}}data-rating-stars{{end}}
   >
     {{range $star := $c.Stars}}
     <span
-      class="{{if $c.IsStarFull $star}}{{$c.ColorClass}}{{else if $c.IsStarHalf $star}}{{$c.ColorClass}}{{else}}{{$c.EmptyColorClass}}{{end}}"
       {{if not $c.Readonly}}
       lvt-on:click="click_{{$c.ID}}"
       data-star="{{$star}}"
-      lvt-on:mouseover="hover_{{$c.ID}}"
       {{end}}
     >
       {{if $c.IsStarHalf $star}}
       <span class="{{$c.Styles.HalfStarOuter}}">
-        <span class="{{$c.Styles.HalfStarInner}}" style="width: 50%">{{$c.Character}}</span>
-        <span class="{{$c.EmptyColorClass}}">{{$c.Character}}</span>
+        <span class="{{$c.Styles.HalfStarInner}} {{$c.ColorClass}}" style="width: 50%" data-rating-fill="full">{{$c.Character}}</span>
+        <span class="{{$c.ColorClass}}" data-rating-fill="empty">{{$c.Character}}</span>
       </span>
       {{else}}
-      {{$c.Character}}
+      <span class="{{$c.ColorClass}}" data-rating-fill="{{$c.StarState $star}}">{{$c.Character}}</span>
       {{end}}
     </span>
     {{end}}

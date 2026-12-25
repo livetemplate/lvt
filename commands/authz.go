@@ -29,6 +29,11 @@ func Authz(args []string) error {
 		tableName = args[0]
 	}
 
+	if hasRole, err := generator.HasRole(basePath, tableName); err == nil && hasRole {
+		fmt.Printf("The table %s has a role column already. Nothing to do.\n", tableName)
+		return nil
+	}
+
 	fmt.Println("Generating authorization system...")
 
 	cfg := &generator.AuthzConfig{
@@ -53,10 +58,12 @@ func Authz(args []string) error {
 	fmt.Println("     lvt migration up")
 	fmt.Println("  2. Regenerate sqlc code:")
 	fmt.Println("     sqlc generate")
-	fmt.Println("  3. Generate resources with authorization:")
-	fmt.Printf("     lvt gen resource posts title content:text --with-authz\n")
-	fmt.Println("  4. Set admin role:")
-	fmt.Println("     UPDATE users SET role = 'admin' WHERE email = 'admin@example.com';")
+	fmt.Println("  3. Set admin role:")
+	fmt.Printf("     UPDATE %s SET role = 'admin' WHERE email = 'admin@example.com';\n", tableName)
+	if tableName == "users" {
+		fmt.Println("  4. Generate resources with authorization:")
+		fmt.Println("     lvt gen resource posts title content:text --with-authz")
+	}
 	fmt.Println()
 
 	return nil
@@ -74,7 +81,7 @@ func printGenAuthzHelp() {
 	fmt.Println("Prerequisites:")
 	fmt.Println("  Run 'lvt gen auth' first to set up the authentication system.")
 	fmt.Println()
-	fmt.Println("After running this command, use --with-authz on resource generation:")
+	fmt.Println("After running this command, use --with-authz on resource generation (only with the table users):")
 	fmt.Println("  lvt gen resource posts title content:text --with-authz")
 	fmt.Println()
 }

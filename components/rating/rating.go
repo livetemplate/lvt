@@ -4,7 +4,7 @@
 //   - New() creates a star rating (template: "lvt:rating:default:v1")
 //   - NewReadonly() creates a read-only rating display (template: "lvt:rating:readonly:v1")
 //
-// Required lvt-* attributes: lvt-on:click, lvt-on:mouseover, lvt-on:mouseleave
+// Required lvt-* attributes: lvt-on:click. CSS shows the color on hover.
 //
 // Example usage:
 //
@@ -55,9 +55,6 @@ type Rating struct {
 	// EmptyColor is the inactive star color
 	EmptyColor string
 
-	// HoverValue is the value being hovered (-1 if not hovering)
-	HoverValue float64
-
 	// ShowValue displays the numeric value
 	ShowValue bool
 
@@ -89,7 +86,6 @@ func New(id string, opts ...Option) *Rating {
 		Size:       "md",
 		Color:      "yellow",
 		EmptyColor: "gray",
-		HoverValue: -1,
 		Character:  "★",
 	}
 
@@ -168,53 +164,20 @@ func (r *Rating) ClickHalf(starIndex int, isFirstHalf bool) {
 	r.SetValue(newValue)
 }
 
-// Hover sets the hover value.
-func (r *Rating) Hover(starIndex int) {
-	if r.Readonly {
-		return
-	}
-	r.HoverValue = float64(starIndex)
-}
-
-// HoverHalf sets the hover value for half stars.
-func (r *Rating) HoverHalf(starIndex int, isFirstHalf bool) {
-	if r.Readonly {
-		return
-	}
-	if r.AllowHalf && isFirstHalf {
-		r.HoverValue = float64(starIndex) - 0.5
-	} else {
-		r.HoverValue = float64(starIndex)
-	}
-}
-
-// Leave clears the hover value.
-func (r *Rating) Leave() {
-	r.HoverValue = -1
-}
-
-// DisplayValue returns the value to display (hover or actual).
-func (r *Rating) DisplayValue() float64 {
-	if r.HoverValue >= 0 {
-		return r.HoverValue
-	}
-	return r.Value
-}
-
 // IsStarFull returns true if a star is fully filled.
 func (r *Rating) IsStarFull(starIndex int) bool {
-	return r.DisplayValue() >= float64(starIndex)
+	return r.Value >= float64(starIndex)
 }
 
 // IsStarHalf returns true if a star is half filled.
 func (r *Rating) IsStarHalf(starIndex int) bool {
-	val := r.DisplayValue()
+	val := r.Value
 	return val >= float64(starIndex)-0.5 && val < float64(starIndex)
 }
 
 // IsStarEmpty returns true if a star is empty.
 func (r *Rating) IsStarEmpty(starIndex int) bool {
-	return r.DisplayValue() < float64(starIndex)-0.5
+	return r.Value < float64(starIndex)-0.5
 }
 
 // StarState returns "full", "half", or "empty" for a star.

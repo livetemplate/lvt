@@ -272,6 +272,7 @@ func main() {
 		"\"database/sql\"",
 		"\"github.com/riverqueue/river\"",
 		"\"testmodule/app/jobs\"",
+		"_pragma=busy_timeout(5000)", // the app writes to the same file
 	}
 	for _, check := range checks {
 		if !strings.Contains(resultStr, check) {

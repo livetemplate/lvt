@@ -9,9 +9,6 @@ tags:
   - minimal
   - example
 
-components:
-  - layout.tmpl
-
 templates:
   resource: false
   view: false

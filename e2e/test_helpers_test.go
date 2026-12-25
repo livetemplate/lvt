@@ -144,6 +144,9 @@ func runLvtCommandWithOutput(t *testing.T, workDir string, args ...string) (stri
 		if cmdErr == nil {
 			cmdErr = useLocalCore(t, filepath.Join(workDir, cmdArgs[0]))
 		}
+		if cmdErr == nil {
+			cmdErr = useLocalLvt(filepath.Join(workDir, cmdArgs[0]))
+		}
 	case "gen":
 		cmdErr = commands.Gen(cmdArgs)
 	case "migration":
@@ -389,7 +392,17 @@ func useLocalCore(t *testing.T, appDir string) error {
 	if _, err := os.Stat(filepath.Join(src, "go.mod")); err != nil {
 		return fmt.Errorf("LIVETEMPLATE_LOCAL_PATH has no core: %w", err)
 	}
-	dst := filepath.Join(appDir, "livetemplate-core")
+	if err := replaceWithCopy(appDir, "github.com/livetemplate/livetemplate", src, "livetemplate-core"); err != nil {
+		return err
+	}
+	t.Logf("✅ The app uses the core in %s", src)
+	return nil
+}
+
+// replaceWithCopy copies the Go module in src into the app folder as name, and
+// makes the app build with this copy.
+func replaceWithCopy(appDir, module, src, name string) error {
+	dst := filepath.Join(appDir, name)
 	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -415,15 +428,32 @@ func useLocalCore(t *testing.T, appDir string) error {
 		return os.WriteFile(filepath.Join(dst, rel), data, 0644)
 	})
 	if err != nil {
-		return fmt.Errorf("copy the core: %w", err)
+		return fmt.Errorf("copy %s: %w", module, err)
 	}
-	cmd := exec.Command("go", "mod", "edit", "-replace", "github.com/livetemplate/livetemplate=./livetemplate-core")
+	return replaceModule(appDir, module, "./"+name)
+}
+
+// replaceModule makes an app build with the Go module in path.
+func replaceModule(appDir, module, path string) error {
+	cmd := exec.Command("go", "mod", "edit", "-replace", module+"="+path)
 	cmd.Dir = appDir
 	if output, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("use the local core: %w\n%s", err, output)
+		return fmt.Errorf("replace %s: %w\n%s", module, err, output)
 	}
-	t.Logf("✅ The app uses the core in %s", src)
 	return nil
+}
+
+// useLocalLvt makes an app build with the lvt under test. Generated code can
+// import lvt/pkg, and the released lvt can be older than that code.
+func useLocalLvt(appDir string) error {
+	return replaceModule(appDir, lvtModule, localLvt())
+}
+
+const lvtModule = "github.com/livetemplate/lvt"
+
+func localLvt() string {
+	_, filename, _, _ := runtime.Caller(0)
+	return filepath.Dir(filepath.Dir(filename))
 }
 
 // createTestApp creates a new test application and sets it up for testing

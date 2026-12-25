@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"text/template"
 	"time"
@@ -18,8 +19,11 @@ type AuthzConfig struct {
 	TableName  string // Users table name (e.g., "users")
 }
 
+const roleDefinition = "role TEXT NOT NULL DEFAULT 'user'"
+
 // GenerateAuthz generates the authorization system: role migration,
-// role queries, and patches the schema for sqlc.
+// role queries, and patches the schema for sqlc. It changes nothing if it
+// returns an error before it writes, or if the table has the role already.
 func GenerateAuthz(projectRoot string, cfg *AuthzConfig) error {
 	if cfg.TableName == "" {
 		cfg.TableName = "users"
@@ -35,18 +39,32 @@ func GenerateAuthz(projectRoot string, cfg *AuthzConfig) error {
 		return fmt.Errorf("failed to load project config: %w", err)
 	}
 	kitName := projectConfig.GetKit()
-	kitLoader := kits.DefaultLoader()
 
-	funcMap := template.FuncMap{
-		"singular": singularize,
+	schemaPath := schemaFile(projectRoot)
+	schema, err := os.ReadFile(schemaPath)
+	if err != nil {
+		return fmt.Errorf("failed to read schema.sql: %w", err)
+	}
+	patched, err := addRole(string(schema), cfg.TableName)
+	if err != nil {
+		return err
+	}
+	if patched == string(schema) {
+		return nil
+	}
+	migration, err := renderAuthz(kitName, "authz/migration.sql.tmpl", cfg)
+	if err != nil {
+		return err
+	}
+	queries, err := renderAuthz(kitName, "authz/queries.sql.tmpl", cfg)
+	if err != nil {
+		return err
 	}
 
-	// Generate migration
 	migrationsDir := filepath.Join(projectRoot, "database", "migrations")
 	if err := os.MkdirAll(migrationsDir, 0755); err != nil {
 		return fmt.Errorf("failed to create migrations directory: %w", err)
 	}
-
 	timestamp := time.Now()
 	var migrationPath string
 	const maxRetries = 3600
@@ -63,95 +81,96 @@ func GenerateAuthz(projectRoot string, cfg *AuthzConfig) error {
 		timestamp = timestamp.Add(1 * time.Second)
 	}
 
-	templateContent, err := kitLoader.LoadKitTemplate(kitName, "authz/migration.sql.tmpl")
-	if err != nil {
-		return fmt.Errorf("failed to load authz migration template: %w", err)
-	}
-
-	tmpl, err := template.New("migration").Funcs(funcMap).Parse(string(templateContent))
-	if err != nil {
-		return fmt.Errorf("failed to parse authz migration template: %w", err)
-	}
-
-	file, err := os.Create(migrationPath)
-	if err != nil {
-		return fmt.Errorf("failed to create migration file: %w", err)
-	}
-	defer file.Close()
-
-	if err := tmpl.Execute(file, cfg); err != nil {
-		return fmt.Errorf("failed to execute migration template: %w", err)
-	}
-
-	// Append role queries to queries.sql
 	queriesPath := filepath.Join(projectRoot, "database", "queries.sql")
-	templateContent, err = kitLoader.LoadKitTemplate(kitName, "authz/queries.sql.tmpl")
-	if err != nil {
-		return fmt.Errorf("failed to load authz queries template: %w", err)
+	oldQueries, err := os.ReadFile(queriesPath)
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("failed to read queries.sql: %w", err)
+	}
+	if len(oldQueries) > 0 {
+		queries = string(oldQueries) + "\n\n" + queries
 	}
 
-	tmpl, err = template.New("queries").Funcs(funcMap).Parse(string(templateContent))
-	if err != nil {
-		return fmt.Errorf("failed to parse authz queries template: %w", err)
+	for _, file := range []struct{ path, text string }{
+		{migrationPath, migration}, {queriesPath, queries}, {schemaPath, patched},
+	} {
+		if err := os.WriteFile(file.path, []byte(file.text), 0644); err != nil {
+			return fmt.Errorf("failed to write %s: %w", filepath.Base(file.path), err)
+		}
 	}
-
-	qFile, err := os.OpenFile(queriesPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-	if err != nil {
-		return fmt.Errorf("failed to open queries.sql: %w", err)
-	}
-
-	stat, _ := qFile.Stat()
-	if stat != nil && stat.Size() > 0 {
-		qFile.WriteString("\n\n")
-	}
-
-	if err := tmpl.Execute(qFile, cfg); err != nil {
-		qFile.Close()
-		return fmt.Errorf("failed to execute authz queries template: %w", err)
-	}
-	qFile.Close()
-
-	// Patch schema.sql to add role column to the users CREATE TABLE
-	if err := patchSchemaWithRole(projectRoot, cfg.TableName); err != nil {
-		return fmt.Errorf("failed to patch schema.sql: %w", err)
-	}
-
 	return nil
 }
 
-// patchSchemaWithRole adds the role column to the existing users
-// CREATE TABLE in schema.sql so that sqlc generates the correct struct.
-func patchSchemaWithRole(projectRoot, tableName string) error {
-	schemaPath := filepath.Join(projectRoot, "database", "schema.sql")
-	data, err := os.ReadFile(schemaPath)
+func renderAuthz(kitName, name string, cfg *AuthzConfig) (string, error) {
+	content, err := kits.DefaultLoader().LoadKitTemplate(kitName, name)
 	if err != nil {
-		return fmt.Errorf("failed to read schema.sql: %w", err)
+		return "", fmt.Errorf("failed to load %s: %w", name, err)
 	}
-
-	content := string(data)
-
-	// Check if role column already exists
-	if strings.Contains(content, "role TEXT") {
-		return nil // Already patched
+	tmpl, err := template.New(name).Funcs(template.FuncMap{"singular": singularize}).Parse(string(content))
+	if err != nil {
+		return "", fmt.Errorf("failed to parse %s: %w", name, err)
 	}
-
-	// Find the users table and add role before created_at
-	// Pattern: "    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,"
-	// in the users table (identified by the table name)
-	target := "    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,\n    updated_at"
-	replacement := "    role TEXT NOT NULL DEFAULT 'user',\n    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,\n    updated_at"
-
-	if !strings.Contains(content, target) {
-		// Try alternative pattern without updated_at on next line
-		target = "    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP\n)"
-		replacement = "    role TEXT NOT NULL DEFAULT 'user',\n    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP\n)"
+	var out strings.Builder
+	if err := tmpl.Execute(&out, cfg); err != nil {
+		return "", fmt.Errorf("failed to execute %s: %w", name, err)
 	}
+	return out.String(), nil
+}
 
-	if !strings.Contains(content, target) {
-		return fmt.Errorf("could not find insertion point for role column in schema.sql — add manually: role TEXT NOT NULL DEFAULT 'user'")
+func schemaFile(projectRoot string) string {
+	return filepath.Join(projectRoot, "database", "schema.sql")
+}
+
+// HasRole reports whether table has the role column in schema.sql, which
+// GenerateAuthz adds. It gives an error if schema.sql has no such table.
+func HasRole(projectRoot, table string) (bool, error) {
+	schema, err := os.ReadFile(schemaFile(projectRoot))
+	if err != nil {
+		return false, fmt.Errorf("failed to read schema.sql: %w", err)
 	}
+	columns, _, err := tableColumns(string(schema), table)
+	return roleColumn.MatchString(columns), err
+}
 
-	content = strings.Replace(content, target, replacement, 1)
+// addRole adds the role column to a table of schema, so that sqlc generates
+// the correct struct. A table that has the column stays as it is.
+func addRole(schema, table string) (string, error) {
+	columns, start, err := tableColumns(schema, table)
+	if err != nil || roleColumn.MatchString(columns) {
+		return schema, err
+	}
+	m := createdAtColumn.FindStringSubmatchIndex(columns)
+	if m == nil {
+		return "", fmt.Errorf("the table %s in schema.sql has no column created_at, which the role queries need", table)
+	}
+	at := start + m[2]
+	space := schema[len(strings.TrimRight(schema[:at], " \t\r\n")):at]
+	return schema[:at] + roleDefinition + "," + space + schema[at:], nil
+}
 
-	return os.WriteFile(schemaPath, []byte(content), 0644)
+var (
+	sqlText         = regexp.MustCompile(`(?s)'[^']*'|--[^\n]*|/\*.*?\*/`)
+	roleColumn      = regexp.MustCompile("(?im)(?:^|,)\\s*[\"`\\[]?role[\"`\\]]?\\s")
+	createdAtColumn = regexp.MustCompile("(?im)(?:^|,)\\s*([\"`\\[]?created_at[\"`\\]]?\\s)")
+)
+
+// tableColumns returns the text between the brackets of CREATE TABLE for
+// table, and where it starts in schema. Spaces replace comments and strings.
+func tableColumns(schema, table string) (string, int, error) {
+	code := sqlText.ReplaceAllStringFunc(schema, func(s string) string { return strings.Repeat(" ", len(s)) })
+	create := regexp.MustCompile("(?i)CREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?[\"`\\[]?" + regexp.QuoteMeta(table) + "[\"`\\]]?\\s*\\(")
+	if m := create.FindStringIndex(code); m != nil {
+		depth := 1
+		for i, c := range code[m[1]:] {
+			switch c {
+			case '(':
+				depth++
+			case ')':
+				depth--
+			}
+			if depth == 0 {
+				return code[m[1] : m[1]+i], m[1], nil
+			}
+		}
+	}
+	return "", 0, fmt.Errorf("could not find the table %s in schema.sql", table)
 }

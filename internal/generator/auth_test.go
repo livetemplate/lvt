@@ -2,11 +2,18 @@ package generator
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/livetemplate/lvt/internal/kits"
 )
 
 func TestGenerateAuth_Handler(t *testing.T) {
@@ -656,10 +663,10 @@ func main() {
 	queries := &models.Queries{}
 	http.Handle("/", home.Handler(queries))
 	http.Handle("/auth/confirm", auth.ConfirmEmailHandler(queries))
-	http.Handle("/auth/reset", auth.ResetPasswordHandler(queries, authRL))
-	http.Handle("/auth/magic", auth.MagicLinkHandler(queries, authRL))
+	http.Handle("/auth/reset", auth.ResetPasswordHandler(queries))
+	http.Handle("/auth/magic", auth.MagicLinkHandler(queries))
 	http.Handle("/auth/logout", auth.LogoutHandler(queries))
-	http.Handle("/auth", auth.Handler(queries, authRL))
+	http.Handle("/auth", auth.Handler(queries))
 	http.Handle("/posts", posts.Handler(queries))
 	http.Handle("/comments", comments.Handler(queries))
 }
@@ -674,7 +681,7 @@ func main() {
 		{Name: "Comments", Path: "/comments", Type: "resource"},
 	}
 
-	err := ProtectResources(tmpDir, "testapp", resources)
+	err := ProtectResources(tmpDir, "User", resources)
 	if err != nil {
 		t.Fatalf("ProtectResources failed: %v", err)
 	}
@@ -734,7 +741,7 @@ import (
 
 func main() {
 	queries := &models.Queries{}
-	http.Handle("/auth", auth.Handler(queries, authRL))
+	http.Handle("/auth", auth.Handler(queries))
 
 	// Create auth controller for protecting routes
 	// Console email sender prints magic links to server logs (for development)
@@ -753,7 +760,7 @@ func main() {
 		{Name: "Posts", Path: "/posts", Type: "resource"},
 	}
 
-	err := ProtectResources(tmpDir, "testapp", resources)
+	err := ProtectResources(tmpDir, "User", resources)
 	if err != nil {
 		t.Fatalf("ProtectResources failed: %v", err)
 	}
@@ -798,7 +805,7 @@ import (
 
 func main() {
 	queries := &models.Queries{}
-	http.Handle("/auth", auth.Handler(queries, authRL))
+	http.Handle("/auth", auth.Handler(queries))
 	http.Handle("/posts", posts.Handler(queries))
 }
 `
@@ -810,7 +817,7 @@ func main() {
 		{Name: "Posts", Path: "/posts", Type: "resource"},
 	}
 
-	err := ProtectResources(tmpDir, "testapp", resources)
+	err := ProtectResources(tmpDir, "User", resources)
 	if err != nil {
 		t.Fatalf("ProtectResources failed: %v", err)
 	}
@@ -848,7 +855,7 @@ func TestProtectResources_NoMainGo(t *testing.T) {
 		{Name: "Posts", Path: "/posts", Type: "resource"},
 	}
 
-	err := ProtectResources(tmpDir, "testapp", resources)
+	err := ProtectResources(tmpDir, "User", resources)
 	if err == nil {
 		t.Error("ProtectResources should fail when main.go doesn't exist")
 	}
@@ -889,7 +896,7 @@ func main() {
 		{Name: "Posts", Path: "/posts", Type: "resource"},
 	}
 
-	err := ProtectResources(tmpDir, "testapp", resources)
+	err := ProtectResources(tmpDir, "User", resources)
 	if err == nil {
 		t.Error("ProtectResources should fail when no auth routes exist in main.go")
 	}
@@ -926,7 +933,7 @@ func main() {
 		{Name: "Posts", Path: "/posts", Type: "resource"},
 	}
 
-	err := ProtectResources(tmpDir, "testapp", resources)
+	err := ProtectResources(tmpDir, "User", resources)
 	if err == nil {
 		t.Error("ProtectResources should fail when import block is missing")
 	}
@@ -956,7 +963,7 @@ import (
 
 func main() {
 	queries := &models.Queries{}
-	http.Handle("/auth", auth.Handler(queries, authRL))
+	http.Handle("/auth", auth.Handler(queries))
 	http.Handle("/posts", posts.Handler(queries))
 }
 `
@@ -968,7 +975,7 @@ func main() {
 		{Name: "Posts", Path: "/posts", Type: "resource"},
 	}
 
-	err := ProtectResources(tmpDir, "testapp", resources)
+	err := ProtectResources(tmpDir, "User", resources)
 	if err != nil {
 		t.Fatalf("ProtectResources failed: %v", err)
 	}
@@ -1012,7 +1019,7 @@ import (
 
 func main() {
 	queries := &models.Queries{}
-	http.Handle("/auth", auth.Handler(queries, authRL))
+	http.Handle("/auth", auth.Handler(queries))
 	http.Handle("/posts", posts.Handler(queries))
 }
 
@@ -1032,7 +1039,7 @@ func getPort() string {
 		{Name: "Posts", Path: "/posts", Type: "resource"},
 	}
 
-	err := ProtectResources(tmpDir, "testapp", resources)
+	err := ProtectResources(tmpDir, "User", resources)
 	if err != nil {
 		t.Fatalf("ProtectResources failed: %v", err)
 	}
@@ -1047,5 +1054,127 @@ func getPort() string {
 	// Should use getPort() since it exists
 	if !strings.Contains(mainGoStr, `baseURL := "http://localhost:" + getPort()`) {
 		t.Error("main.go should use getPort() when it's available")
+	}
+}
+
+// TestGenerateAuth_LimitIsInTheActions: main.go has only the routes, and each
+// function that logs in, registers or sends a mail asks the limiter. This is so
+// also for an older main.go that has no rate limiter.
+func TestGenerateAuth_LimitIsInTheActions(t *testing.T) {
+	dir := t.TempDir()
+	mainGo := filepath.Join(dir, "cmd", "app", "main.go")
+	if err := os.MkdirAll(filepath.Dir(mainGo), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mainGo, []byte(`package main
+
+import (
+	"net/http"
+	"testapp/database"
+)
+
+func main() {
+	_, err := database.InitDB("app.db")
+	if err != nil {
+		panic(err)
+	}
+	// TODO: Add routes here
+	http.ListenAndServe(":8080", nil)
+}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := GenerateAuth(dir, &AuthConfig{ModuleName: "testapp", EnablePassword: true, EnableMagicLink: true, EnablePasswordReset: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	src, err := os.ReadFile(mainGo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range []string{"auth.Handler(queries)", "auth.PasswordLoginHandler(queries)", "auth.MagicLinkHandler(queries)", "auth.ResetPasswordHandler(queries)"} {
+		if !strings.Contains(string(src), route+")") {
+			t.Errorf("main.go has no %s:\n%s", route, src)
+		}
+	}
+
+	file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, "app", "auth", "auth.go"), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := map[string]string{}
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		ast.Inspect(fn, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok {
+				if call, ok := sel.X.(*ast.CallExpr); ok {
+					if x, ok := call.Fun.(*ast.Ident); ok && x.Name == "authLimiter" {
+						calls[fn.Name.Name] += sel.Sel.Name + " "
+					}
+				}
+			}
+			return true
+		})
+	}
+	want := map[string]string{
+		"Login": "AllowPassword ", "HandlePasswordLogin": "AllowPassword ", "Register": "AllowPassword ",
+		"MagicLink": "AllowMail ", "ForgotPassword": "AllowMail ",
+		"userOfMailToken": "AllowToken ",
+	}
+	if !reflect.DeepEqual(calls, want) {
+		t.Errorf("functions that ask the limiter:\n got %v\nwant %v", calls, want)
+	}
+}
+
+// TestAuthTemplate_EachCodeHasAMessage: a redirect to /auth with a code that has
+// no message shows the visitor nothing.
+func TestAuthTemplate_EachCodeHasAMessage(t *testing.T) {
+	src, err := kits.DefaultLoader().LoadKitTemplate("multi", "auth/handler.go.tmpl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes := regexp.MustCompile(`/auth\?(?:error|success)=(\w+)`).FindAllStringSubmatch(string(src), -1)
+	if len(codes) == 0 {
+		t.Fatal("no code found")
+	}
+	for _, code := range codes {
+		if !regexp.MustCompile(`"` + code[1] + `": +"`).Match(src) {
+			t.Errorf("the code %s has no message", code[1])
+		}
+	}
+}
+
+// TestAuthConfig_ModelName: these are the names that sqlc gives to the structs.
+func TestAuthConfig_ModelName(t *testing.T) {
+	for table, want := range map[string]string{
+		"users": "User", "admin_users": "AdminUser", "companies": "Company", "people": "Person", "staff": "Staff", "user_ids": "UserID", "api_users": "ApiUser",
+	} {
+		if got := (&AuthConfig{TableName: table}).ModelName(); got != want {
+			t.Errorf("%s: %s, want %s", table, got, want)
+		}
+	}
+}
+
+// TestGenerateAuth_NoPassword: without passwords there are no password queries,
+// so no code may use them.
+func TestGenerateAuth_NoPassword(t *testing.T) {
+	dir := t.TempDir()
+	if err := GenerateAuth(dir, &AuthConfig{ModuleName: "testapp", EnableMagicLink: true, EnablePasswordReset: true}); err != nil {
+		t.Fatal(err)
+	}
+	src, err := os.ReadFile(filepath.Join(dir, "app", "auth", "auth.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{"lvt/pkg/password", "HashedPassword", "UpdateUserPassword", "security."} {
+		if strings.Contains(string(src), gone) {
+			t.Errorf("auth.go uses %s", gone)
+		}
+	}
+	if !strings.Contains(string(src), `return userToken.UserID, ""`) {
+		t.Error("a magic link has no user")
 	}
 }

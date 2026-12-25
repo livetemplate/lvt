@@ -3,13 +3,17 @@
 // Available variants:
 //   - New() creates a tooltip (template: "lvt:tooltip:default:v1")
 //
-// Required lvt-* attributes: lvt-on:mouseenter, lvt-on:mouseleave, lvt-on:focus, lvt-on:blur
+// The template draws the trigger, a button with the text of WithLabel, and CSS
+// shows the content on hover and on keyboard focus. A key such as Escape hides
+// it while the trigger has the focus. None of this sends a message to the
+// server. Only TriggerClick does: its action is "toggle_<id>".
 //
 // Example usage:
 //
 //	// In your controller/state
 //	HelpTip: tooltip.New("help-tip",
-//	    tooltip.WithContent("Click to learn more"),
+//	    tooltip.WithLabel("Trial"),
+//	    tooltip.WithContent("The trial ends after 30 days"),
 //	    tooltip.WithPosition(tooltip.PositionTop),
 //	)
 //
@@ -44,15 +48,18 @@ const (
 type Trigger string
 
 const (
-	TriggerHover Trigger = "hover"
-	TriggerFocus Trigger = "focus"
-	TriggerClick Trigger = "click"
+	TriggerHover Trigger = "hover" // on hover and on focus
+	TriggerFocus Trigger = "focus" // on focus only
+	TriggerClick Trigger = "click" // the server shows it, see Toggle
 )
 
 // Tooltip is a contextual hint component.
 // Use template "lvt:tooltip:default:v1" to render.
 type Tooltip struct {
 	base.Base
+
+	// Label is the text of the trigger, "?" if empty
+	Label string
 
 	// Content is the tooltip text
 	Content string
@@ -63,13 +70,13 @@ type Tooltip struct {
 	// Trigger is what action shows the tooltip
 	Trigger Trigger
 
-	// Visible indicates whether the tooltip is shown
+	// Visible shows the tooltip without hover and focus
 	Visible bool
 
-	// Delay in milliseconds before showing (for hover)
+	// Delay in milliseconds before showing
 	Delay int
 
-	// HideDelay in milliseconds before hiding (for hover)
+	// HideDelay in milliseconds before hiding
 	HideDelay int
 
 	// Arrow shows a pointing arrow
@@ -84,6 +91,7 @@ type Tooltip struct {
 // Example:
 //
 //	t := tooltip.New("help",
+//	    tooltip.WithLabel("Trial"),
 //	    tooltip.WithContent("Help text"),
 //	    tooltip.WithPosition(tooltip.PositionTop),
 //	)
@@ -103,16 +111,6 @@ func New(id string, opts ...Option) *Tooltip {
 	}
 
 	return t
-}
-
-// Show makes the tooltip visible.
-func (t *Tooltip) Show() {
-	t.Visible = true
-}
-
-// Hide makes the tooltip invisible.
-func (t *Tooltip) Hide() {
-	t.Visible = false
 }
 
 // Toggle toggles tooltip visibility.
@@ -146,16 +144,6 @@ func (t *Tooltip) IsRight() bool {
 	return t.Position == PositionRight ||
 		t.Position == PositionRightStart ||
 		t.Position == PositionRightEnd
-}
-
-// IsHoverTrigger returns true if trigger is hover.
-func (t *Tooltip) IsHoverTrigger() bool {
-	return t.Trigger == TriggerHover
-}
-
-// IsFocusTrigger returns true if trigger is focus.
-func (t *Tooltip) IsFocusTrigger() bool {
-	return t.Trigger == TriggerFocus
 }
 
 // IsClickTrigger returns true if trigger is click.

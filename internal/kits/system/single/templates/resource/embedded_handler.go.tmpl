@@ -49,8 +49,8 @@ type IDInput struct {
 type EmbeddedState struct {
 	Items          [][[.ResourceName]]Item `json:"items"`
 	ParentID       string              `json:"parent_id"`
-	EditingItemID  string              `json:"editing_item_id" lvt:"transient"`
-	EditingItem    *[[.ResourceName]]Item  `json:"editing_item" lvt:"transient"`
+	EditingItemID  string              `json:"editing_item_id"`
+	EditingItem    *[[.ResourceName]]Item  `json:"editing_item"`
 	TotalCount     int                 `json:"total_count"`
 }
 

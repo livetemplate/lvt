@@ -7,6 +7,7 @@ set -e
 APP_NAME="${1:-testblog}"
 KIT="${2:-multi}"
 TEST_DIR="/tmp/lvt-test-$$"
+LVT_DIR="$(pwd)"
 
 echo "=== LiveTemplate Generated App Test ==="
 echo "App: $APP_NAME"
@@ -49,6 +50,8 @@ echo "✅ Resource generated"
 echo ""
 echo "=== Step 3: Generating auth ==="
 sleep 2
+# The auth code imports lvt/pkg, and the released lvt can be older than this one
+go mod edit -replace github.com/livetemplate/lvt="$LVT_DIR"
 lvt gen auth
 echo "✅ Auth generated"
 

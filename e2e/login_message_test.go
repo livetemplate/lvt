@@ -17,9 +17,6 @@ import (
 // reload. Then it logs in as a new user, and the home page shows the user until
 // the logout.
 func TestLoginMessageShowsOnce(t *testing.T) {
-	// The default limit of 5 also counts page loads and WebSocket connects of
-	// /auth, so one wrong login uses it up.
-	t.Setenv("RATE_LIMIT_AUTH_BURST", "1000")
 	appDir := createTestApp(t, t.TempDir(), "loginapp", nil)
 	require.NoError(t, runLvtCommand(t, appDir, "gen", "auth", "--no-email-confirm"))
 	require.NoError(t, runLvtCommand(t, appDir, "migration", "up"))

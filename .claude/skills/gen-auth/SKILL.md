@@ -734,7 +734,7 @@ After successful auth generation, provide:
 **Scenario 4: Custom struct/table names**
 - User: "Add auth for admins instead of users"
 - Command: `lvt gen auth Admin admin_users`
-- Features: All features but with Admin struct and admin_users table
+- Features: All features but with AdminController and admin_users table
 - Next: Same wiring, but use Admin instead of User in code
 
 **Scenario 5: Auth for multi-tenant app**

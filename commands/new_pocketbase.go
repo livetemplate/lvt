@@ -6,9 +6,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime/debug"
 	"strings"
 
+	"github.com/livetemplate/lvt/internal/generator"
 	"github.com/livetemplate/lvt/internal/starters/pocketbase"
 	"golang.org/x/mod/module"
 )
@@ -44,7 +44,7 @@ func newPocketBase(appName, moduleName string) error {
 			[]string{"go", "mod", "edit", "-replace", lvtpbModule + "=" + dir},
 			[]string{"go", "mod", "edit", "-require", lvtpbModule + "@v0.0.0"})
 	} else {
-		steps = append(steps, []string{"go", "get", lvtpbModule + "@" + lvtpbVersion()})
+		steps = append(steps, []string{"go", "get", lvtpbModule + "@" + generator.LvtVersion()})
 	}
 	steps = append(steps, []string{"go", "mod", "tidy"})
 
@@ -78,23 +78,4 @@ func checkPocketBaseNames(appName, moduleName string) error {
 		return fmt.Errorf("module path: %w", err)
 	}
 	return nil
-}
-
-// lvtpbVersion is the version of this lvt binary, which tags lvtpb too, or
-// "latest" for a development build.
-func lvtpbVersion() string {
-	if info, ok := debug.ReadBuildInfo(); ok {
-		return releaseOrLatest(info.Main.Version)
-	}
-	return "latest"
-}
-
-// releaseOrLatest returns v when it is a release tag such as v0.3.6, and
-// "latest" for a dev build: (devel), a pseudo-version, a pre-release or
-// +dirty, none of which `go get` can fetch as lvtpb.
-func releaseOrLatest(v string) string {
-	if strings.HasPrefix(v, "v") && !strings.ContainsAny(v, "-+") {
-		return v
-	}
-	return "latest"
 }

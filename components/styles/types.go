@@ -627,8 +627,9 @@ type CheckboxStyles struct {
 
 // TooltipStyles defines CSS classes for the tooltip component.
 type TooltipStyles struct {
-	Root  string // outer container: relative, inline-block
-	Panel string // tooltip panel: absolute, z, padding, text, color, bg, rounded, shadow, whitespace
+	Root    string // outer container: relative, inline-block
+	Trigger string // trigger button: cursor, underline
+	Panel   string // tooltip panel: absolute, z, padding, text, color, bg, rounded, shadow, whitespace
 	// Position classes (from PositionClasses) — 12 positions
 	PosTop         string
 	PosTopStart    string

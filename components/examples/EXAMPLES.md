@@ -287,7 +287,8 @@ Template:
 import "github.com/livetemplate/components/tooltip"
 
 helpTip := tooltip.New("help-tip",
-    tooltip.WithContent("Click here for help"),
+    tooltip.WithLabel("Trial"),
+    tooltip.WithContent("The trial ends after 30 days"),
     tooltip.WithPosition(tooltip.PositionTop),
 )
 ```
@@ -296,6 +297,10 @@ Template:
 ```html
 {{template "lvt:tooltip:default:v1" .HelpTip}}
 ```
+
+The template draws a button with the label. The content shows when the pointer is on the
+button, and when the button has the keyboard focus. Escape hides it while the button has
+the focus. The server gets no message for this.
 
 ### Popover
 

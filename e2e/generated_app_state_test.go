@@ -49,19 +49,8 @@ func formatTime()`)
 	replaceInFile(t, filepath.Join(appDir, "app/counter/counter.tmpl"),
 		"<!-- Add your content here -->", `<p>Count: {{.Count}}</p><form method="POST"><button name="increment">+</button></form>`)
 
-	injectComponentsForTest(t, appDir)
-	runSqlc(t, appDir)
-	binary := filepath.Join(appDir, "server")
-	build := exec.Command("go", "build", "-o", binary, "./cmd/...")
-	build.Dir, build.Env = appDir, append(os.Environ(), "GOWORK=off")
-	out, err := build.CombinedOutput()
-	require.NoError(t, err, "%s", out)
-	server := e2etest.StartServer(t, e2etest.ServerOptions{
-		BinaryPath: binary,
-		Dir:        appDir,
-		ReadyPath:  "/health/live",
-		Env:        []string{"RATE_LIMIT_AUTH_BURST=1000"},
-	})
+	server := startApp(t, appDir)
+	require.NotContains(t, server.Logs.String(), "Invalid lvt tag")
 
 	newUser := func() *http.Client {
 		jar, err := cookiejar.New(nil)
@@ -124,6 +113,19 @@ func formatTime()`)
 	page := post("/auth/login", url.Values{"email": {"nobody@example.com"}, "password": {"wrong-password"}})
 	require.Equal(t, 1, strings.Count(page, message), "the page after a wrong password:\n%s", page)
 	require.NotContains(t, get("/auth"), message, "the message should not come back on a reload")
+}
+
+// startApp builds a generated app and starts it on a free port.
+func startApp(t *testing.T, appDir string) *e2etest.Server {
+	t.Helper()
+	injectComponentsForTest(t, appDir)
+	runSqlc(t, appDir)
+	binary := filepath.Join(appDir, "server")
+	build := exec.Command("go", "build", "-o", binary, "./cmd/...")
+	build.Dir, build.Env = appDir, append(os.Environ(), "GOWORK=off")
+	out, err := build.CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	return e2etest.StartServer(t, e2etest.ServerOptions{BinaryPath: binary, Dir: appDir, ReadyPath: "/health/live"})
 }
 
 // replaceInFile replaces text in a file. pairs holds the old text and the new

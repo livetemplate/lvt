@@ -66,8 +66,7 @@ func main() {
 	globalRL := newRateLimiter(appCtx,
 		getEnvFloat("RATE_LIMIT_RPS", 100),
 		getEnvInt("RATE_LIMIT_BURST", 200),
-		getEnvInt("RATE_LIMIT_MAX_IPS", 10000),
-		nil)
+		getEnvInt("RATE_LIMIT_MAX_IPS", 10000))
 
 	// Compose middleware pipeline.
 	// Customize by reordering or adding middleware to the chain.
@@ -344,9 +343,8 @@ type ipLimiter struct {
 }
 
 // newRateLimiter creates a per-IP rate limiting middleware with LRU eviction.
-// deny is called when a request is rate-limited; pass nil for a default 429 response.
 // A background goroutine cleans up stale entries; it exits when ctx is cancelled.
-func newRateLimiter(ctx context.Context, rps float64, burst, maxIPs int, deny http.HandlerFunc) func(http.Handler) http.Handler {
+func newRateLimiter(ctx context.Context, rps float64, burst, maxIPs int) func(http.Handler) http.Handler {
 	if maxIPs <= 0 {
 		maxIPs = 10000
 	}
@@ -360,12 +358,6 @@ func newRateLimiter(ctx context.Context, rps float64, burst, maxIPs int, deny ht
 	}
 	if rps == 0 {
 		slog.Warn("Rate limit RPS is 0 — only burst tokens are allowed, no refill", "burst", burst)
-	}
-	if deny == nil {
-		deny = func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Retry-After", "1")
-			http.Error(w, "Too Many Requests", http.StatusTooManyRequests)
-		}
 	}
 
 	var (
@@ -431,7 +423,8 @@ func newRateLimiter(ctx context.Context, rps float64, burst, maxIPs int, deny ht
 			mu.Unlock()
 
 			if !lim.Allow() {
-				deny(w, r)
+				w.Header().Set("Retry-After", "1")
+				http.Error(w, "Too Many Requests", http.StatusTooManyRequests)
 				return
 			}
 			next.ServeHTTP(w, r)

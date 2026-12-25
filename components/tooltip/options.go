@@ -3,6 +3,13 @@ package tooltip
 // Option is a functional option for configuring tooltips.
 type Option func(*Tooltip)
 
+// WithLabel sets the text of the trigger.
+func WithLabel(label string) Option {
+	return func(t *Tooltip) {
+		t.Label = label
+	}
+}
+
 // WithContent sets the tooltip content.
 func WithContent(content string) Option {
 	return func(t *Tooltip) {

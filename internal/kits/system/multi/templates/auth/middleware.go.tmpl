@@ -88,8 +88,8 @@ func (c *{{.StructName}}Controller) OptionalAuth(next http.Handler) http.Handler
 //			fmt.Fprintf(w, "Hello, %s", user.Email)
 //		}
 //	}
-func CurrentUser(r *http.Request) *models.{{.StructName}} {
-	user, ok := r.Context().Value(userContextKey).(*models.{{.StructName}})
+func CurrentUser(r *http.Request) *models.{{.ModelName}} {
+	user, ok := r.Context().Value(userContextKey).(*models.{{.ModelName}})
 	if !ok {
 		return nil
 	}

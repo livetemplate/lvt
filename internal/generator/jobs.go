@@ -253,7 +253,7 @@ func injectJobWorker(mainGoPath string, moduleName string) error {
 			riverSetup := []string{
 				"",
 				"\t// Background job processing (River)",
-				"\triverDB, err := sql.Open(\"sqlite\", dbPath+\"?_pragma=journal_mode(WAL)\")",
+				"\triverDB, err := sql.Open(\"sqlite\", dbPath+\"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)\")",
 				"\tif err != nil {",
 				"\t\tslog.Error(\"Failed to open River database\", \"error\", err)",
 				"\t\tos.Exit(1)",

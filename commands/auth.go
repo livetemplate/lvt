@@ -209,7 +209,7 @@ func Auth(args []string) error {
 
 				if len(selectedResources) > 0 {
 					fmt.Printf("\nProtecting %d resource(s)...\n", len(selectedResources))
-					if err := generator.ProtectResources(wd, genConfig.ModuleName, selectedResources); err != nil {
+					if err := generator.ProtectResources(wd, structName, selectedResources); err != nil {
 						fmt.Printf("⚠️  Could not protect resources: %v\n", err)
 						fmt.Println("   You can manually wrap routes with authController.RequireAuth()")
 					} else {

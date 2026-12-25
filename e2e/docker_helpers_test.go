@@ -132,6 +132,11 @@ func buildDockerImage(t *testing.T, appDir, imageName string) {
 	// Inject components module so Docker build can resolve component imports
 	injectComponentsForTest(t, appDir)
 
+	// A Docker build sees only the app folder, so the local lvt goes into it
+	if err := replaceWithCopy(appDir, lvtModule, localLvt(), "livetemplate-lvt"); err != nil {
+		t.Fatal(err)
+	}
+
 	// Ensure base image exists
 	buildBaseImage(t)
 

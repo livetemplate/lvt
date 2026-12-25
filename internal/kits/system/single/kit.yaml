@@ -12,7 +12,6 @@ tags:
 components:
   - detail.tmpl
   - form.tmpl
-  - layout.tmpl
   - pagination.tmpl
   - search.tmpl
   - sort.tmpl

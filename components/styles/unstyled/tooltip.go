@@ -4,8 +4,9 @@ import "github.com/livetemplate/lvt/components/styles"
 
 func tooltipStyles() styles.TooltipStyles {
 	return styles.TooltipStyles{
-		Root:  "lvt-tooltip",
-		Panel: "lvt-tooltip__panel",
+		Root:    "lvt-tooltip",
+		Trigger: "lvt-tooltip__trigger",
+		Panel:   "lvt-tooltip__panel",
 		// Position classes
 		PosTop:         "lvt-tooltip--top",
 		PosTopStart:    "lvt-tooltip--top-start",

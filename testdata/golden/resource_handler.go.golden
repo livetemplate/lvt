@@ -65,8 +65,8 @@ type UserState struct {
 	PaginatedUsers []UserItem `json:"paginated_users"`
 	TotalCount   int                   `json:"total_count"`
 	LastUpdated  string                `json:"last_updated"`
-	EditingID    string                `json:"editing_id" lvt:"transient"`
-	EditingUser *UserItem   `json:"editing_user" lvt:"transient"`
+	EditingID    string                `json:"editing_id"`
+	EditingUser *UserItem   `json:"editing_user"`
 	IsEditingMode bool                 `json:"is_editing_mode"` // For page mode: true when at /resource/:id/edit
 	PaginationMode string              `json:"pagination_mode"` // "infinite", "load-more", "prev-next", "numbers"
 	LoadedCount    int                 `json:"loaded_count"`    // For infinite/load-more modes
@@ -75,8 +75,8 @@ type UserState struct {
 	CSSFramework    string              `json:"-"`               // CSS framework for templates
 	Toasts          *toast.Container    `json:"toasts"`
 	// Sort reversion protection: morphdom can trigger spurious change events
-	PrevSortBy   string                `json:"prev_sort_by" lvt:"transient"`   // Previous sort value before last change
-	LastSortTime int64                 `json:"last_sort_time" lvt:"transient"` // Unix nano of last sort action
+	PrevSortBy   string                `json:"prev_sort_by"`   // Previous sort value before last change
+	LastSortTime int64                 `json:"last_sort_time"` // Unix nano of last sort action
 }
 
 // Add handles the "add" action to create a new resource

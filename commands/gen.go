@@ -163,6 +163,13 @@ func GenResource(args []string) error {
 		if _, err := os.Stat(filepath.Join(basePath, "app", "auth")); os.IsNotExist(err) {
 			return fmt.Errorf("--with-authz requires authentication. Run 'lvt gen auth' and 'lvt gen authz' first")
 		}
+		hasRole, err := generator.HasRole(basePath, "users")
+		if err != nil {
+			return fmt.Errorf("--with-authz works only with the table users of 'lvt gen auth': %w", err)
+		}
+		if !hasRole {
+			return fmt.Errorf("--with-authz needs a role for each user, and the users table has none. Run 'lvt gen authz' first")
+		}
 	}
 
 	// Validate that resource name doesn't look like a flag

@@ -51,11 +51,9 @@ type TagsInput struct {
 	// Separator characters that trigger tag creation (default: comma, Enter)
 	Separators []string
 
-	// Suggestions for autocomplete (optional)
+	// Suggestions for autocomplete (optional). The ones that match the input
+	// show while the component has the focus.
 	Suggestions []string
-
-	// ShowSuggestions controls visibility of suggestion dropdown
-	ShowSuggestions bool
 }
 
 // New creates a new tags input.

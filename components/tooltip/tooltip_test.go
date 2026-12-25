@@ -1,6 +1,8 @@
 package tooltip
 
 import (
+	"html/template"
+	"strings"
 	"testing"
 
 	_ "github.com/livetemplate/lvt/components/styles/tailwind"
@@ -151,22 +153,6 @@ func TestWithStyled(t *testing.T) {
 // Method Tests
 // =============================================================================
 
-func TestShow(t *testing.T) {
-	tip := New("test")
-	tip.Show()
-	if !tip.Visible {
-		t.Error("expected visible after Show")
-	}
-}
-
-func TestHide(t *testing.T) {
-	tip := New("test", WithVisible(true))
-	tip.Hide()
-	if tip.Visible {
-		t.Error("expected hidden after Hide")
-	}
-}
-
 func TestToggle(t *testing.T) {
 	tip := New("test")
 	if tip.Visible {
@@ -284,28 +270,6 @@ func TestIsRight(t *testing.T) {
 // Trigger Helper Tests
 // =============================================================================
 
-func TestIsHoverTrigger(t *testing.T) {
-	tip := New("test", WithTrigger(TriggerHover))
-	if !tip.IsHoverTrigger() {
-		t.Error("expected IsHoverTrigger true")
-	}
-	tip.Trigger = TriggerClick
-	if tip.IsHoverTrigger() {
-		t.Error("expected IsHoverTrigger false for click")
-	}
-}
-
-func TestIsFocusTrigger(t *testing.T) {
-	tip := New("test", WithTrigger(TriggerFocus))
-	if !tip.IsFocusTrigger() {
-		t.Error("expected IsFocusTrigger true")
-	}
-	tip.Trigger = TriggerHover
-	if tip.IsFocusTrigger() {
-		t.Error("expected IsFocusTrigger false for hover")
-	}
-}
-
 func TestIsClickTrigger(t *testing.T) {
 	tip := New("test", WithTrigger(TriggerClick))
 	if !tip.IsClickTrigger() {
@@ -417,9 +381,42 @@ func TestHasContent(t *testing.T) {
 // Template Tests
 // =============================================================================
 
-func TestTemplates(t *testing.T) {
+func TestTemplate(t *testing.T) {
 	ts := Templates()
-	if ts == nil {
-		t.Fatal("Templates() returned nil")
+	tmpl := template.Must(template.New("test").ParseFS(ts.FS, ts.Pattern))
+	render := func(opts ...Option) string {
+		t.Helper()
+		var b strings.Builder
+		if err := tmpl.ExecuteTemplate(&b, "lvt:tooltip:default:v1", New("help", opts...)); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	content := WithContent("Ends after 30 days")
+
+	for name, c := range map[string]struct {
+		html      string
+		has, lack []string
+	}{
+		"hover": {render(content, WithLabel("Trial")),
+			[]string{">Trial</button>", `aria-describedby="help-tooltip"`, `id="help-tooltip"`, `role="tooltip"`, "Ends after 30 days", `data-tooltip-on="hover"`},
+			[]string{"lvt-on:"}},
+		"focus": {render(content, WithTrigger(TriggerFocus)), []string{`data-tooltip-on="focus"`}, []string{"lvt-on:"}},
+		"click": {render(content, WithTrigger(TriggerClick), WithVisible(true)),
+			[]string{`lvt-on:click="toggle_help"`, `data-tooltip-panel="open"`}, []string{`data-tooltip-on="`}},
+		"no label":   {render(content), []string{">?</button>"}, nil},
+		"no content": {render(WithLabel("Trial")), []string{">Trial</button>"}, []string{"aria-describedby", `role="tooltip"`}},
+		"delays":     {render(content, WithDelay(300), WithHideDelay(100)), []string{"animation-delay: 300ms; transition-duration: 100ms"}, nil},
+	} {
+		for _, s := range c.has {
+			if !strings.Contains(c.html, s) {
+				t.Errorf("%s: no %s in\n%s", name, s, c.html)
+			}
+		}
+		for _, s := range c.lack {
+			if strings.Contains(c.html, s) {
+				t.Errorf("%s: %s in\n%s", name, s, c.html)
+			}
+		}
 	}
 }

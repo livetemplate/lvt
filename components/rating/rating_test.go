@@ -225,58 +225,6 @@ func TestClickHalf(t *testing.T) {
 	}
 }
 
-func TestHover(t *testing.T) {
-	r := New("test")
-	r.Hover(4)
-
-	if r.HoverValue != 4 {
-		t.Errorf("Expected HoverValue 4, got %f", r.HoverValue)
-	}
-}
-
-func TestHoverReadonly(t *testing.T) {
-	r := New("test", WithReadonly(true))
-	r.Hover(4)
-
-	if r.HoverValue != -1 {
-		t.Error("Expected HoverValue unchanged for readonly")
-	}
-}
-
-func TestHoverHalf(t *testing.T) {
-	r := New("test", WithAllowHalf(true))
-	r.HoverHalf(3, true)
-
-	if r.HoverValue != 2.5 {
-		t.Errorf("Expected HoverValue 2.5, got %f", r.HoverValue)
-	}
-}
-
-func TestLeave(t *testing.T) {
-	r := New("test")
-	r.Hover(4)
-	r.Leave()
-
-	if r.HoverValue != -1 {
-		t.Errorf("Expected HoverValue -1, got %f", r.HoverValue)
-	}
-}
-
-func TestDisplayValue(t *testing.T) {
-	r := New("test", WithValue(3))
-
-	// Without hover, returns actual value
-	if r.DisplayValue() != 3 {
-		t.Errorf("Expected DisplayValue 3, got %f", r.DisplayValue())
-	}
-
-	// With hover, returns hover value
-	r.Hover(5)
-	if r.DisplayValue() != 5 {
-		t.Errorf("Expected DisplayValue 5 (hover), got %f", r.DisplayValue())
-	}
-}
-
 func TestIsStarFull(t *testing.T) {
 	r := New("test", WithValue(3))
 

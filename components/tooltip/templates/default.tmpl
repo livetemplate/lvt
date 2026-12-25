@@ -1,28 +1,38 @@
 {{define "lvt:tooltip:default:v1"}}
-<div class="{{.Styles.Root}}" data-tooltip="{{.ID}}">
-  {{/* Trigger element wrapper */}}
-  <div
-    {{if .IsHoverTrigger}}
-    lvt-on:mouseenter="show_{{.ID}}"
-    lvt-on:mouseleave="hide_{{.ID}}"
-    {{end}}
-    {{if .IsFocusTrigger}}
-    lvt-on:focus="show_{{.ID}}"
-    lvt-on:blur="hide_{{.ID}}"
-    {{end}}
-    {{if .IsClickTrigger}}
-    lvt-on:click="toggle_{{.ID}}"
-    {{end}}
-  >
-    {{/* Slot for trigger content - use nested template */}}
-  </div>
+<style>
+[data-tooltip-panel]{display:none;transition:display 0s allow-discrete}
+[data-tooltip-panel=open],
+[data-tooltip-on=focus]:focus-within>[data-tooltip-panel],
+[data-tooltip-on=hover]>:focus-visible~[data-tooltip-panel],
+[data-tooltip-on=hover]:hover>[data-tooltip-panel]{display:block;animation:tooltip-delay 0s both}
+[data-tooltip].dismissed>[data-tooltip-panel]{display:none;transition:none}
+@keyframes tooltip-delay{from{visibility:hidden}}
+</style>
+<div
+  class="{{.Styles.Root}}"
+  data-tooltip="{{.ID}}"
+  {{if not .IsClickTrigger}}
+  data-tooltip-on="{{.Trigger}}"
+  {{/* A key hides the tooltip until the pointer or the focus comes back */}}
+  lvt-el:addClass:on:keydown="dismissed"
+  lvt-el:removeClass:on:mouseenter="dismissed"
+  lvt-el:removeClass:on:focusin="dismissed"
+  {{end}}
+>
+  <button
+    type="button"
+    class="{{.Styles.Trigger}}"
+    {{if .HasContent}}aria-describedby="{{.ID}}-tooltip"{{end}}
+    {{if .IsClickTrigger}}lvt-on:click="toggle_{{.ID}}"{{end}}
+  >{{or .Label "?"}}</button>
 
-  {{/* Tooltip content */}}
-  {{if .Visible}}
+  {{if .HasContent}}
   <div
+    id="{{.ID}}-tooltip"
     role="tooltip"
+    data-tooltip-panel="{{if .Visible}}open{{end}}"
     class="{{.Styles.Panel}} {{.PositionClasses}}"
-    style="max-width: {{.MaxWidth}}"
+    style="max-width: {{.MaxWidth}}; animation-delay: {{.Delay}}ms; transition-duration: {{.HideDelay}}ms"
   >
     {{.Content}}
     {{if .Arrow}}

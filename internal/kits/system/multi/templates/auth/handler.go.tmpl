@@ -20,6 +20,8 @@ package auth
 //   - Set BASE_URL environment variable for email links (default: http://localhost:8080)
 //   - Set EMAIL_PROVIDER=smtp and configure SMTP_* env vars for production email sending.
 //   - Default EMAIL_PROVIDER is "console" (logs emails to stdout for development).
+//   - RATE_LIMIT_AUTH_RPS and RATE_LIMIT_AUTH_BURST change how often one address
+//     can log in, register or ask for a mail (default: 1 each second, 50 at once).
 //
 // For protected routes, use the auth middleware or GetCurrentUser:
 //
@@ -34,10 +36,13 @@ package auth
 import (
 	"context"
 	"database/sql"
+	{{- if or .EnableMagicLink .EnablePasswordReset .EnableEmailConfirm }}
 	"fmt"
+	{{- end }}
 	"log"
 	"net/http"
 	"os"
+	"sync"
 	"time"
 
 	"{{.ModuleName}}/database/models"
@@ -46,7 +51,10 @@ import (
 	{{- if .EnablePassword }}
 	"github.com/livetemplate/lvt/pkg/password"
 	{{- end }}
+	"github.com/livetemplate/lvt/pkg/ratelimit"
+	{{- if .EnablePassword }}
 	"github.com/livetemplate/lvt/pkg/security"
+	{{- end }}
 	"github.com/livetemplate/lvt/pkg/token"
 	"github.com/go-playground/validator/v10"
 	"github.com/google/uuid"
@@ -54,6 +62,11 @@ import (
 )
 
 var validate = validator.New()
+
+// authLimiter counts each login, registration and mail, over HTTP and over the
+// WebSocket. A page load does not count. All controllers share it. It reads the
+// environment at the first use, so main can set it.
+var authLimiter = sync.OnceValue(ratelimit.NewAuthLimiterFromEnv)
 
 // {{.StructName}}Controller is a singleton that holds dependencies
 type {{.StructName}}Controller struct {
@@ -96,14 +109,13 @@ var errorMessages = map[string]string{
 	"email_not_confirmed":     "Please confirm your email before logging in",
 	"login_failed":            "Login failed. Please try again.",
 	"invalid_token":           "Invalid or expired token",
-	"expired_token":           "Token has expired",
 	"confirm_failed":          "Failed to confirm email",
+	"reset_failed":            "Failed to set the new password. Please try again.",
 	"rate_limited":            "Too many requests. Please wait a moment and try again.",
 }
 
 var successMessages = map[string]string{
 	"email_confirmed": "Email confirmed! You can now log in.",
-	"password_reset":  "Password reset successfully. You can now log in.",
 }
 
 // Mount turns the message code of a redirect, such as /auth?error=login_failed,
@@ -167,6 +179,11 @@ func (c *{{.StructName}}Controller) Register(state {{.StructName}}State, ctx *li
 	var input RegisterInput
 	if err := ctx.BindAndValidate(&input, validate); err != nil {
 		ctx.SetFlash("error", "Email and password are required")
+		return state, nil
+	}
+
+	if !authLimiter().AllowPassword(ctx.ConnectRequest(), input.Email) {
+		ctx.SetFlash("error", errorMessages["rate_limited"])
 		return state, nil
 	}
 
@@ -246,6 +263,11 @@ func (c *{{.StructName}}Controller) Login(state {{.StructName}}State, ctx *livet
 		return state, nil
 	}
 
+	if !authLimiter().AllowPassword(ctx.ConnectRequest(), input.Email) {
+		ctx.SetFlash("error", errorMessages["rate_limited"])
+		return state, nil
+	}
+
 	// Get user
 	user, err := c.queries.Get{{.StructName}}ByEmail(context.Background(), input.Email)
 	if err != nil {
@@ -322,6 +344,11 @@ func (c *{{.StructName}}Controller) MagicLink(state {{.StructName}}State, ctx *l
 		return state, nil
 	}
 
+	if !authLimiter().AllowMail(ctx.ConnectRequest(), "magic_link", input.Email) {
+		ctx.SetFlash("error", errorMessages["rate_limited"])
+		return state, nil
+	}
+
 	// Get or create user
 	user, err := c.queries.Get{{.StructName}}ByEmail(context.Background(), input.Email)
 	if err != nil {
@@ -373,48 +400,16 @@ func (c *{{.StructName}}Controller) MagicLink(state {{.StructName}}State, ctx *l
 // HandleMagicLinkVerify verifies magic link token (HTTP-only, no LiveTemplate)
 func (c *{{.StructName}}Controller) HandleMagicLinkVerify(w http.ResponseWriter, r *http.Request) {
 	token := r.URL.Query().Get("token")
-	if token == "" {
-		http.Redirect(w, r, "/auth?error=invalid_token", http.StatusSeeOther)
-		return
-	}
-
-	// Verify token
-	userToken, err := c.queries.Get{{.StructName}}Token(context.Background(), models.Get{{.StructName}}TokenParams{
-		Token:     token,
-		ExpiresAt: sql.NullTime{Time: time.Now(), Valid: true},
-	})
-	if err != nil {
-		http.Redirect(w, r, "/auth?error=invalid_token", http.StatusSeeOther)
+	userID, errCode := c.userOfMailToken(r, token, "magic")
+	if errCode != "" {
+		http.Redirect(w, r, "/auth?error="+errCode, http.StatusSeeOther)
 		return
 	}
 
 	// Delete the magic link token (one-time use)
 	c.queries.Delete{{.StructName}}Token(context.Background(), token)
 
-	// Create session token
-	sessionToken, err := c.generateToken(userToken.{{.StructName}}ID, "session", 30*24*time.Hour)
-	if err != nil {
-		log.Printf("Generate session token error: %v", err)
-		http.Redirect(w, r, "/auth?error=login_failed", http.StatusSeeOther)
-		return
-	}
-
-	// Set session cookie
-	http.SetCookie(w, &http.Cookie{
-		Name:     "{{.TableName}}_token",
-		Value:    sessionToken,
-		Path:     "/",
-		MaxAge:   30 * 24 * 60 * 60,
-		HttpOnly: true,
-		Secure:   true,
-		SameSite: http.SameSiteStrictMode,
-	})
-
-	// Clear LiveTemplate session to force fresh state on home page
-	cookie.ClearLiveTemplateSession(w)
-
-	// Redirect to home
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	c.startSession(w, r, userID)
 }
 
 {{- end }}
@@ -430,6 +425,11 @@ func (c *{{.StructName}}Controller) ForgotPassword(state {{.StructName}}State, c
 	var input ForgotPasswordInput
 	if err := ctx.BindAndValidate(&input, validate); err != nil {
 		ctx.SetFlash("error", "Email is required")
+		return state, nil
+	}
+
+	if !authLimiter().AllowMail(ctx.ConnectRequest(), "forgot_password", input.Email) {
+		ctx.SetFlash("error", errorMessages["rate_limited"])
 		return state, nil
 	}
 
@@ -471,18 +471,8 @@ func (c *{{.StructName}}Controller) HandleResetPassword(w http.ResponseWriter, r
 	if r.Method == "GET" {
 		// Show reset form
 		token := r.URL.Query().Get("token")
-		if token == "" {
-			http.Redirect(w, r, "/auth?error=invalid_token", http.StatusSeeOther)
-			return
-		}
-
-		// Verify token exists and not expired
-		_, err := c.queries.Get{{.StructName}}Token(context.Background(), models.Get{{.StructName}}TokenParams{
-			Token:     token,
-			ExpiresAt: sql.NullTime{Time: time.Now(), Valid: true},
-		})
-		if err != nil {
-			http.Redirect(w, r, "/auth?error=expired_token", http.StatusSeeOther)
+		if _, errCode := c.userOfMailToken(r, token, "reset"); errCode != "" {
+			http.Redirect(w, r, "/auth?error="+errCode, http.StatusSeeOther)
 			return
 		}
 
@@ -505,9 +495,14 @@ func (c *{{.StructName}}Controller) HandleResetPassword(w http.ResponseWriter, r
 		return
 	}
 
-	// Handle POST - update password
+	// Handle POST - update password. It logs the user in, so it must come from this site.
+	if !security.ValidateOriginAllowEmpty(r) {
+		log.Printf("CSRF protection: Origin/Referer mismatch for host %s", r.Host)
+		http.Redirect(w, r, "/auth?error=invalid_form", http.StatusSeeOther)
+		return
+	}
 	if err := r.ParseForm(); err != nil {
-		http.Redirect(w, r, "/auth?error=invalid_request", http.StatusSeeOther)
+		http.Redirect(w, r, "/auth?error=invalid_form", http.StatusSeeOther)
 		return
 	}
 
@@ -515,17 +510,12 @@ func (c *{{.StructName}}Controller) HandleResetPassword(w http.ResponseWriter, r
 	newPassword := r.FormValue("password")
 
 	if token == "" || newPassword == "" {
-		http.Redirect(w, r, "/auth?error=missing_fields", http.StatusSeeOther)
+		http.Redirect(w, r, "/auth?error=invalid_form", http.StatusSeeOther)
 		return
 	}
-
-	// Verify token
-	userToken, err := c.queries.Get{{.StructName}}Token(context.Background(), models.Get{{.StructName}}TokenParams{
-		Token:     token,
-		ExpiresAt: sql.NullTime{Time: time.Now(), Valid: true},
-	})
-	if err != nil {
-		http.Redirect(w, r, "/auth?error=invalid_token", http.StatusSeeOther)
+	userID, errCode := c.userOfMailToken(r, token, "reset")
+	if errCode != "" {
+		http.Redirect(w, r, "/auth?error="+errCode, http.StatusSeeOther)
 		return
 	}
 
@@ -533,7 +523,7 @@ func (c *{{.StructName}}Controller) HandleResetPassword(w http.ResponseWriter, r
 	hashedPassword, err := password.Hash(newPassword)
 	if err != nil {
 		log.Printf("Password hash error: %v", err)
-		http.Redirect(w, r, "/auth?error=password_failed", http.StatusSeeOther)
+		http.Redirect(w, r, "/auth?error=reset_failed", http.StatusSeeOther)
 		return
 	}
 
@@ -541,22 +531,22 @@ func (c *{{.StructName}}Controller) HandleResetPassword(w http.ResponseWriter, r
 	err = c.queries.Update{{.StructName}}Password(context.Background(), models.Update{{.StructName}}PasswordParams{
 		HashedPassword: hashedPassword,
 		UpdatedAt:      time.Now(),
-		ID:             userToken.{{.StructName}}ID,
+		ID:             userID,
 	})
 	if err != nil {
 		log.Printf("Update password error: %v", err)
-		http.Redirect(w, r, "/auth?error=update_failed", http.StatusSeeOther)
+		http.Redirect(w, r, "/auth?error=reset_failed", http.StatusSeeOther)
 		return
 	}
 
 	// Delete all reset tokens for this user
 	c.queries.Delete{{.StructName}}TokensByContext(context.Background(), models.Delete{{.StructName}}TokensByContextParams{
-		{{.StructName}}ID: userToken.{{.StructName}}ID,
+		{{.ModelName}}ID: userID,
 		Context:          "reset",
 	})
 
-	// Redirect to login with success
-	http.Redirect(w, r, "/auth?success=password_reset", http.StatusSeeOther)
+	// The link came from the user's mailbox, so log the user in, as a magic link does
+	c.startSession(w, r, userID)
 }
 
 {{- end }}
@@ -566,27 +556,18 @@ func (c *{{.StructName}}Controller) HandleResetPassword(w http.ResponseWriter, r
 // HandleConfirmEmail confirms user email with token (HTTP-only, no LiveTemplate)
 func (c *{{.StructName}}Controller) HandleConfirmEmail(w http.ResponseWriter, r *http.Request) {
 	token := r.URL.Query().Get("token")
-	if token == "" {
-		http.Redirect(w, r, "/auth?error=invalid_token", http.StatusSeeOther)
-		return
-	}
-
-	// Verify token
-	userToken, err := c.queries.Get{{.StructName}}Token(context.Background(), models.Get{{.StructName}}TokenParams{
-		Token:     token,
-		ExpiresAt: sql.NullTime{Time: time.Now(), Valid: true},
-	})
-	if err != nil {
-		http.Redirect(w, r, "/auth?error=invalid_token", http.StatusSeeOther)
+	userID, errCode := c.userOfMailToken(r, token, "confirm")
+	if errCode != "" {
+		http.Redirect(w, r, "/auth?error="+errCode, http.StatusSeeOther)
 		return
 	}
 
 	// Confirm user
 	now := time.Now()
-	err = c.queries.Confirm{{.StructName}}(context.Background(), models.Confirm{{.StructName}}Params{
+	err := c.queries.Confirm{{.StructName}}(context.Background(), models.Confirm{{.StructName}}Params{
 		ConfirmedAt: sql.NullTime{Time: now, Valid: true},
 		UpdatedAt:   now,
-		ID:          userToken.{{.StructName}}ID,
+		ID:          userID,
 	})
 	if err != nil {
 		log.Printf("Confirm user error: %v", err)
@@ -602,6 +583,8 @@ func (c *{{.StructName}}Controller) HandleConfirmEmail(w http.ResponseWriter, r 
 }
 
 {{- end }}
+
+{{- if .EnablePassword }}
 
 // HandlePasswordLogin handles password-based login via HTTP POST
 // This is needed because cookies cannot be set over WebSocket
@@ -631,6 +614,10 @@ func (c *{{.StructName}}Controller) HandlePasswordLogin(w http.ResponseWriter, r
 		http.Redirect(w, r, "/auth?error=email_password_required", http.StatusSeeOther)
 		return
 	}
+	if !authLimiter().AllowPassword(r, email) {
+		http.Redirect(w, r, "/auth?error=rate_limited", http.StatusSeeOther)
+		return
+	}
 
 	// Get user
 	user, err := c.queries.Get{{.StructName}}ByEmail(context.Background(), email)
@@ -653,21 +640,52 @@ func (c *{{.StructName}}Controller) HandlePasswordLogin(w http.ResponseWriter, r
 		return
 	}
 
-	// Create session token
-	tok, err := c.generateToken(user.ID, "session", 30*24*time.Hour)
+	c.startSession(w, r, user.ID)
+}
+
+{{- end }}
+
+{{- if or .EnableMagicLink .EnablePasswordReset .EnableEmailConfirm }}
+
+// userOfMailToken returns the user of a token of this kind from a mail, or an
+// error code. Only a wrong token counts for the limit, not a missing one. So a
+// link from a mail also works when other people at the same address send too
+// many requests.
+func (c *{{.StructName}}Controller) userOfMailToken(r *http.Request, token, kind string) (userID, errCode string) {
+	if token == "" {
+		return "", "invalid_token"
+	}
+	userToken, err := c.queries.Get{{.StructName}}Token(context.Background(), models.Get{{.StructName}}TokenParams{
+		Token:     token,
+		Context:   kind,
+		ExpiresAt: sql.NullTime{Time: time.Now(), Valid: true},
+	})
+	if err == nil {
+		return userToken.{{.ModelName}}ID, ""
+	}
+	if !authLimiter().AllowToken(r) {
+		return "", "rate_limited"
+	}
+	return "", "invalid_token"
+}
+
+{{- end }}
+
+// startSession logs the user in for 30 days and goes to the home page
+func (c *{{.StructName}}Controller) startSession(w http.ResponseWriter, r *http.Request, userID string) {
+	tok, err := c.generateToken(userID, "session", 30*24*time.Hour)
 	if err != nil {
 		log.Printf("Generate session token error: %v", err)
 		http.Redirect(w, r, "/auth?error=login_failed", http.StatusSeeOther)
 		return
 	}
 
-	// Set session cookie (30 days) - Secure flag is auto-detected from request
+	// Secure flag is auto-detected from request
 	cookie.SetSession(w, r, "{{.TableName}}_token", tok, 30)
 
 	// Clear LiveTemplate session cookie to force fresh state on home page
 	cookie.ClearLiveTemplateSession(w)
 
-	// Redirect to home
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
@@ -703,7 +721,7 @@ func (c *{{.StructName}}Controller) generateToken(userID, tokenContext string, d
 
 	_, err = c.queries.Create{{.StructName}}Token(context.Background(), models.Create{{.StructName}}TokenParams{
 		ID:        tokenID,
-		{{.StructName}}ID:   userID,
+		{{.ModelName}}ID:   userID,
 		Token:     tok,
 		Context:   tokenContext,
 		CreatedAt: now,
@@ -717,7 +735,7 @@ func (c *{{.StructName}}Controller) generateToken(userID, tokenContext string, d
 }
 
 // GetCurrentUser returns the authenticated user or nil
-func (c *{{.StructName}}Controller) GetCurrentUser(r *http.Request) (*models.{{.StructName}}, error) {
+func (c *{{.StructName}}Controller) GetCurrentUser(r *http.Request) (*models.{{.ModelName}}, error) {
 	tok := cookie.Get(r, "{{.TableName}}_token")
 	if tok == "" {
 		return nil, http.ErrNoCookie
@@ -725,13 +743,14 @@ func (c *{{.StructName}}Controller) GetCurrentUser(r *http.Request) (*models.{{.
 
 	userToken, err := c.queries.Get{{.StructName}}Token(context.Background(), models.Get{{.StructName}}TokenParams{
 		Token:     tok,
+		Context:   "session",
 		ExpiresAt: sql.NullTime{Time: time.Now(), Valid: true},
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	user, err := c.queries.Get{{.StructName}}ByID(context.Background(), userToken.{{.StructName}}ID)
+	user, err := c.queries.Get{{.StructName}}ByID(context.Background(), userToken.{{.ModelName}}ID)
 	if err != nil {
 		return nil, err
 	}
@@ -756,26 +775,14 @@ func newController(queries *models.Queries) *{{.StructName}}Controller {
 }
 
 // Handler creates an http.Handler for the auth LiveTemplate view.
-// authRL is an optional rate limiting middleware applied to this handler.
-// Pass nil to disable auth-specific rate limiting.
-func Handler(queries *models.Queries, authRL func(http.Handler) http.Handler) http.Handler {
+func Handler(queries *models.Queries) http.Handler {
 	controller := newController(queries)
 
 	tmpl := livetemplate.Must(livetemplate.New("auth",
 		livetemplate.WithParseFiles("app/auth/auth.tmpl"),
 		livetemplate.WithDevMode(false),
 	))
-	h := tmpl.Handle(controller, livetemplate.AsState(New{{.StructName}}State()))
-
-	return withMiddleware(h, authRL)
-}
-
-// withMiddleware wraps a handler with optional middleware. Returns h unchanged if mw is nil.
-func withMiddleware(h http.Handler, mw func(http.Handler) http.Handler) http.Handler {
-	if mw != nil {
-		return mw(h)
-	}
-	return h
+	return tmpl.Handle(controller, livetemplate.AsState(New{{.StructName}}State()))
 }
 
 // LogoutHandler returns an http.Handler for the logout endpoint.
@@ -785,27 +792,28 @@ func LogoutHandler(queries *models.Queries) http.Handler {
 
 {{- if .EnableMagicLink }}
 // MagicLinkHandler returns an http.Handler for magic link verification.
-func MagicLinkHandler(queries *models.Queries, authRL func(http.Handler) http.Handler) http.Handler {
-	return withMiddleware(http.HandlerFunc(newController(queries).HandleMagicLinkVerify), authRL)
+func MagicLinkHandler(queries *models.Queries) http.Handler {
+	return http.HandlerFunc(newController(queries).HandleMagicLinkVerify)
 }
 {{- end }}
 
 {{- if .EnablePasswordReset }}
 // ResetPasswordHandler returns an http.Handler for password reset.
-func ResetPasswordHandler(queries *models.Queries, authRL func(http.Handler) http.Handler) http.Handler {
-	return withMiddleware(http.HandlerFunc(newController(queries).HandleResetPassword), authRL)
+func ResetPasswordHandler(queries *models.Queries) http.Handler {
+	return http.HandlerFunc(newController(queries).HandleResetPassword)
 }
 {{- end }}
 
 {{- if .EnableEmailConfirm }}
 // ConfirmEmailHandler returns an http.Handler for email confirmation.
-// No rate limiting: confirmation tokens are single-use and clicked from a known inbox.
+// Only a wrong token counts for the limit, see userOfMailToken.
 func ConfirmEmailHandler(queries *models.Queries) http.Handler {
 	return http.HandlerFunc(newController(queries).HandleConfirmEmail)
 }
 {{- end }}
-
+{{- if .EnablePassword }}
 // PasswordLoginHandler returns an http.Handler for password-based login.
-func PasswordLoginHandler(queries *models.Queries, authRL func(http.Handler) http.Handler) http.Handler {
-	return withMiddleware(http.HandlerFunc(newController(queries).HandlePasswordLogin), authRL)
+func PasswordLoginHandler(queries *models.Queries) http.Handler {
+	return http.HandlerFunc(newController(queries).HandlePasswordLogin)
 }
+{{- end }}

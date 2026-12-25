@@ -1,5 +1,6 @@
 {{define "lvt:tagsinput:default:v1"}}
 {{$c := .}}
+<style>[data-tagsinput]:not(:focus-within) [data-tagsinput-suggestions]{display:none}</style>
 <div class="{{$c.Styles.Root}}" data-tagsinput="{{$c.ID}}">
   <div class="{{$c.Styles.Wrapper}}">
     {{range $i, $tag := $c.Tags}}
@@ -20,6 +21,7 @@
     {{end}}
     {{if $c.CanAddMore}}
     <input
+      id="{{$c.ID}}-input"
       type="text"
       class="{{$c.Styles.Input}}"
       placeholder="{{$c.Placeholder}}"
@@ -27,15 +29,14 @@
       lvt-on:input="input_tag_{{$c.ID}}"
       lvt-on:keydown="keydown_tag_{{$c.ID}}"
       lvt-key="Enter,Backspace"
-      lvt-on:focus="focus_tag_{{$c.ID}}"
-      lvt-on:blur="blur_tag_{{$c.ID}}"
       autocomplete="off"
     />
     {{end}}
   </div>
-  {{if and $c.ShowSuggestions $c.FilteredSuggestions}}
-  <div class="{{$c.Styles.Dropdown}}">
-    {{range $c.FilteredSuggestions}}
+  {{with $c.FilteredSuggestions}}
+  {{/* tabindex keeps the focus in the component during a click on a suggestion */}}
+  <div class="{{$c.Styles.Dropdown}}" data-tagsinput-suggestions tabindex="-1">
+    {{range .}}
     <div
       class="{{$c.Styles.Suggestion}}"
       lvt-on:click="select_suggestion_{{$c.ID}}"

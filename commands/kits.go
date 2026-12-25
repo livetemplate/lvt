@@ -525,6 +525,11 @@ func customizeKit(args []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to load kit %q: %w", kitName, err)
 	}
+	if componentsOnly {
+		if _, err := loader.ListComponents(kitName); err != nil {
+			return err
+		}
+	}
 
 	// Determine destination directory
 	var destDir string
@@ -732,14 +737,12 @@ func copyDir(src, dst string) error {
 
 // copyEmbeddedDir copies a directory from embedded FS to regular filesystem
 func copyEmbeddedDir(loader *kits.KitLoader, embeddedPath, dst string) error {
-	// Create destination directory
-	if err := os.MkdirAll(dst, 0755); err != nil {
-		return err
-	}
-
-	// Read embedded directory
+	// Read before the folder is made: a kit can lack this directory.
 	entries, err := loader.ReadEmbeddedDir(embeddedPath)
 	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dst, 0755); err != nil {
 		return err
 	}
 

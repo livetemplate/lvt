@@ -240,7 +240,8 @@ lvt gen auth
 lvt gen auth Account              # Creates Account struct, accounts table
 
 # Custom struct and table names
-lvt gen auth Admin admin_users    # Creates Admin struct, admin_users table
+# sqlc names the row struct after the table, here models.AdminUser
+lvt gen auth Admin admin_users    # Creates AdminController, admin_users table
 
 # With feature flags
 lvt gen auth --no-magic-link                    # Password only
@@ -250,7 +251,7 @@ lvt gen auth Admin admin_users --no-password    # Custom names + magic-link only
 
 **Flags:**
 
-- `--no-password` - Disable password authentication
+- `--no-password` - Disable password authentication and password reset
 - `--no-magic-link` - Disable magic-link authentication
 - `--no-email-confirm` - Disable email confirmation flow
 - `--no-password-reset` - Disable password reset functionality
@@ -292,6 +293,60 @@ Default names (can be customized):
 - **EmailSender interface** (console logger + SMTP/Mailgun examples)
 - **Case-insensitive email matching**
 - **Secure session cookies** (HTTP-only, Secure, SameSite)
+
+**Login limit:**
+
+The app limits logins, registrations, magic links and password resets. The limit is the same over HTTP and over the WebSocket. A page load does not count.
+
+| Count for | At once | Then |
+|---|---|---|
+| One address, all actions | 50 | one each second |
+| One email at one address, for logins and registrations | 5 | one in 10 seconds |
+| One email from all addresses, for logins and registrations | 50 | one each second |
+| One email from all addresses, for each kind of mail | 5 | one in 10 seconds |
+
+A person who tries more often sees "Too many requests" on the login page. The message is the same for an email without an account.
+
+An attacker who only knows an email cannot lock its owner out from one address. With ten or more addresses (or ten IPv6 networks), an attacker can close the password form for that email. The owner can still log in with a magic link, or set a new password with a mail. If you use `--no-magic-link` and `--no-password-reset` together, the owner does not have this way.
+
+Somebody at the same address as the owner, for example in the same office, can close all four actions there while they keep sending requests. The owner can use a different network.
+
+A link from a mail, to `/auth/magic`, `/auth/reset` or `/auth/confirm`, still works there. Only a wrong token counts for the address.
+
+Two environment variables change the count for one address. The other counts are fixed.
+
+```bash
+RATE_LIMIT_AUTH_RPS=1      # each second
+RATE_LIMIT_AUTH_BURST=50   # at once
+```
+
+The counts use 6 MB of memory, also under an attack. They are for one server, and a restart empties them. `RATE_LIMIT_MAX_IPS` is for the limit of the whole app and does not change them.
+
+**Address of a visitor behind a proxy:**
+
+The proxy must replace the header `X-Forwarded-For`, because the app reads the first address in it. If the proxy only adds to the header, a client can choose its address, and the limits for one address do nothing.
+
+| Proxy | `X-Forwarded-For` |
+|---|---|
+| nginx with `proxy_set_header X-Forwarded-For $remote_addr;` | is replaced |
+| Kubernetes with ingress-nginx or Traefik, default settings | is replaced |
+| Fly.io | a client can [write in it](https://docs.fly.io/networking/request-headers); use `Fly-Client-IP` |
+| DigitalOcean App Platform | has [the address of the platform](https://docs.digitalocean.com/support/where-can-i-find-the-client-ip-address-of-a-request-connecting-to-my-app/), so all visitors share one count; use `do-connecting-ip` |
+
+A container from `lvt gen stack docker` has no proxy in front. The app uses the address of the connection then, and reads the header only when this address is a private one. Docker can show such an address for all visitors, so put a proxy in front for a public site.
+
+On Fly.io, make this middleware the first one in `chainMiddleware` in `main.go`. On App Platform, change the name of the header:
+
+```go
+func clientAddress(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ip := r.Header.Get("Fly-Client-IP"); ip != "" {
+			r.RemoteAddr = net.JoinHostPort(ip, "0")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+```
 
 **Next Steps:**
 
