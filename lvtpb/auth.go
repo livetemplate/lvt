@@ -52,6 +52,25 @@ func (s *server) signsIn(rec *core.Record) bool {
 // prefix.
 func (s *server) guestPrefix() string { return s.cfg.GuestCollection + ":" }
 
+// signInEnded reports whether the sign-in that gave the page of ctx its
+// user is over, and closes the user's pages when it is. A WebSocket gets
+// its user from its cookie before the connection is registered. The hooks
+// close a user's registered connections, so a sign-in that ends in between
+// closes no page. Mount asks the cookie again: by then the connection is
+// registered, and the hooks close it for any later end. A request over
+// HTTP was identified a moment ago and keeps no connection.
+func (s *server) signInEnded(ctx *livetemplate.Context) bool {
+	r := ctx.ConnectRequest()
+	if ctx.UserID() == "" || ctx.IsHTTP() || r == nil {
+		return false
+	}
+	if id, err := s.auth.Identify(r); err == nil && id == ctx.UserID() {
+		return false
+	}
+	s.closeUser(ctx.UserID())
+	return true
+}
+
 // authRecord returns the signed-in user or guest, or nil when nobody is
 // signed in. Pages and their writes act as this record.
 func (s *server) authRecord(userID string) *core.Record {
@@ -182,7 +201,11 @@ func (s *server) confirmedPassword(ctx *livetemplate.Context) (string, error) {
 type authController struct{ s *server }
 
 func (c *authController) Mount(st State, ctx *livetemplate.Context) (State, error) {
-	st.Auth = c.s.authRow(c.s.userRecord(ctx.UserID()))
+	user := c.s.userRecord(ctx.UserID())
+	if c.s.signInEnded(ctx) {
+		user = nil
+	}
+	st.Auth = c.s.authRow(user)
 	c.s.setLanguage(&st, ctx.ConnectRequest())
 	if col, err := c.s.authCollection(); err == nil {
 		st.CodeSignIn = col.OTP.Enabled
