@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -479,6 +480,90 @@ func TestListKey_HoldsTheSignIn(t *testing.T) {
 	}
 	if key(user) == key(member) {
 		t.Error("users of two auth collections with the same record id share a key")
+	}
+}
+
+// TestLiveLists_PagesWaitForAListThatOpensSignedOut: pages that ask for a
+// list while another page opens it wait, and open no list of their own. A
+// list whose user is signed out as it opens goes to the page that opened
+// it and to no other: the pages that waited share one list that the next
+// of them opens. A page that gives up while it waits holds no lock.
+func TestLiveLists_PagesWaitForAListThatOpensSignedOut(t *testing.T) {
+	var ls liveLists
+	const key = "key"
+	signedOut := &liveList{c: &liveClient{auth: core.NewRecord(core.NewAuthCollection("users"))}}
+	kept := &liveList{c: &liveClient{}}
+	release := make(chan struct{})
+	var opens atomic.Int32
+	open := func() (*liveList, uint64, error) {
+		if opens.Add(1) == 1 {
+			<-release
+			return signedOut, 1, nil
+		}
+		return kept, 2, nil
+	}
+
+	const pages = 6
+	type seat struct {
+		l     *liveList
+		first uint64
+	}
+	seats := make(chan seat, pages)
+	for range pages {
+		go func() {
+			l, first, err := ls.find(context.Background(), key, open)
+			if err != nil {
+				t.Errorf("find: %v", err)
+				seats <- seat{}
+				return
+			}
+			ls.mu.Unlock()
+			seats <- seat{l, first}
+		}()
+	}
+	for deadline := time.Now().Add(2 * time.Second); opens.Load() == 0 && time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+	}
+	time.Sleep(50 * time.Millisecond) // the other pages reach the list that is opening
+	if n := opens.Load(); n != 1 {
+		t.Fatalf("%d pages opened the list while one was opening it, want 1", n)
+	}
+
+	gaveUp, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := ls.find(gaveUp, key, open); !errors.Is(err, context.Canceled) {
+		t.Errorf("a page that gave up while it waited: error %v, want %v", err, context.Canceled)
+	}
+	if !ls.mu.TryLock() {
+		t.Fatal("a page that gave up while it waited still holds the lock")
+	}
+	ls.mu.Unlock()
+
+	close(release)
+	var gotSignedOut, gotKept, openedKept int
+	for range pages {
+		switch got := <-seats; {
+		case got.l == signedOut && got.first == 1:
+			gotSignedOut++
+		case got.l == kept:
+			gotKept++
+			if got.first == 2 {
+				openedKept++
+			}
+		default:
+			t.Errorf("a page got the list %p as of version %d", got.l, got.first)
+		}
+	}
+	if gotSignedOut != 1 || gotKept != pages-1 || openedKept != 1 {
+		t.Errorf("%d pages got the signed-out list, %d the other, %d as the page that opened it; want 1, %d and 1",
+			gotSignedOut, gotKept, openedKept, pages-1)
+	}
+	if n := opens.Load(); n != 2 {
+		t.Errorf("%d lists were opened, want 2", n)
+	}
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	if ls.m[key] != kept || len(ls.opening) != 0 {
+		t.Errorf("afterwards the key has the list %p and %d keys are opening, want %p and 0", ls.m[key], len(ls.opening), kept)
 	}
 }
 

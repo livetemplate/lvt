@@ -41,7 +41,9 @@ type listSeat struct {
 func newListSeat() *listSeat { return &listSeat{kick: make(chan wakeup, 1)} }
 
 // rows returns the page's own copy of the list's rows, and whether
-// show-more has rows to show. The copy is the page's to change.
+// show-more has rows to show. The copy is the page's to change. A page
+// calls it when it is woken, and a seat is woken only once join gave it
+// its list.
 func (seat *listSeat) rows() ([]Row, bool) {
 	l := seat.list.Load()
 	l.mu.Lock()
@@ -91,7 +93,8 @@ func listKey(src source, auth *core.Record, window int) string {
 		user = userKey(auth) + "/" + hex.EncodeToString(signIn[:8])
 	}
 	// encoding/json writes a map's keys in sorted order, so the same bound
-	// values give the same key.
+	// values give the same key. The values are text and numbers, which
+	// Marshal does not refuse.
 	key, _ := json.Marshal([]any{src.col.Id, src.filter, src.params, src.sort, src.expand, window, user})
 	return string(key)
 }
