@@ -410,7 +410,9 @@ func ensureChromeImage(t *testing.T) {
 func runChromeContainer(containerName, portMapping string, mounts ...string) error {
 	// Run in detached mode (-d) to avoid I/O wait, --rm for auto-cleanup.
 	//
-	// Resource limits: --memory 512m guards runaway containers; --shm-size
+	// Resource limits: --memory 1g guards runaway containers. A page with
+	// 10,000 rows needs about 550 MB, and above the limit the tab dies and
+	// the test waits until its timeout. --shm-size
 	// 256m bumps the default 64m /dev/shm so renderers don't crash under
 	// high-frequency DOM updates. CPU is intentionally uncapped — the
 	// previous --cpus 0.5 caused server-pushed renders (TriggerAction-
@@ -435,7 +437,7 @@ func runChromeContainer(containerName, portMapping string, mounts ...string) err
 	cmd := exec.Command("docker", append(args,
 		"--rm",
 		"--label", ContainerOwnerLabel(),
-		"--memory", "512m",
+		"--memory", "1g",
 		"--shm-size", "256m",
 		"-p", portMapping,
 		"--name", containerName,
