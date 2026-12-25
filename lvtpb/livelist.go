@@ -59,6 +59,10 @@ func (seat *listSeat) wake() {
 }
 
 // liveLists holds the open live lists by key.
+//
+// Lock order: mu, then a list's mu. Code that holds a list's mu does not
+// take mu, and neither lock is held while a page is woken or a record is
+// read.
 type liveLists struct {
 	mu sync.Mutex
 	m  map[string]*liveList
@@ -88,7 +92,8 @@ func listKey(src source, auth *core.Record, window int) string {
 // join returns a Stream source that seats a page at the list key, opening
 // the list with start's client and rows when the page is the first one
 // there. The page comes with the rows it read in Mount and with whether
-// show-more has rows to show. It is woken when the list's rows change.
+// show-more has rows to show. It is woken when the list's rows change, and
+// waits at its seat without a goroutine of its own.
 //
 // A page whose rows are not the list's makes the list read again, and is
 // woken after that read. The list is never taken at its word there: its
@@ -98,7 +103,7 @@ func listKey(src source, auth *core.Record, window int) string {
 // moment, and a difference corrects every page of the list.
 //
 // The seat is given up when the page closes, and the last page to leave
-// closes the list, also a retired one. A page waits there without a goroutine of its own.
+// closes the list, also a retired one.
 func (s *server) join(key string, seat *listSeat, rows []Row, more bool, start func() (*liveClient, []Row)) func(context.Context) (<-chan wakeup, error) {
 	return func(ctx context.Context) (<-chan wakeup, error) {
 		ls := &s.lists

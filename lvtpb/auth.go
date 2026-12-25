@@ -52,13 +52,41 @@ func (s *server) signsIn(rec *core.Record) bool {
 // prefix.
 func (s *server) guestPrefix() string { return s.cfg.GuestCollection + ":" }
 
+// signInPrefix starts the topic that the pages signed in through one
+// collection hold. The rest is the collection's id in hex (see
+// remountPrefix). Closing the topic ends those pages and reads no record:
+// a new token secret and a deleted collection end every sign-in at once.
+const signInPrefix = "lvtpb-signin/"
+
+func signInTopic(collectionID string) string {
+	return signInPrefix + hex.EncodeToString([]byte(collectionID))
+}
+
+// pageUser returns the record that the page of ctx is signed in as, or nil
+// for a visitor. The page first takes the topic of the record's
+// collection, and then its cookie is asked again (signInEnded). In that
+// order no end of a sign-in is missed: one that comes before the topic is
+// held fails the cookie, and a later one closes the topic or the user.
+func (s *server) pageUser(ctx *livetemplate.Context) (*core.Record, error) {
+	rec := s.authRecord(ctx.UserID())
+	if rec != nil {
+		if err := ctx.Subscribe(signInTopic(rec.Collection().Id)); err != nil {
+			return nil, err
+		}
+	}
+	if s.signInEnded(ctx) {
+		return nil, nil
+	}
+	return rec, nil
+}
+
 // signInEnded reports whether the sign-in that gave the page of ctx its
 // user is over, and closes the user's pages when it is. A WebSocket gets
-// its user from its cookie before the connection is registered. The hooks
-// close a user's registered connections, so a sign-in that ends in between
+// its user from its cookie before the connection is registered, and only a
+// registered connection can be closed, so a sign-in that ends in between
 // closes no page. Mount asks the cookie again: by then the connection is
-// registered, and the hooks close it for any later end. A request over
-// HTTP was identified a moment ago and keeps no connection.
+// registered. A request over HTTP was identified a moment ago and keeps no
+// connection.
 func (s *server) signInEnded(ctx *livetemplate.Context) bool {
 	r := ctx.ConnectRequest()
 	if ctx.UserID() == "" || ctx.IsHTTP() || r == nil {
@@ -201,9 +229,12 @@ func (s *server) confirmedPassword(ctx *livetemplate.Context) (string, error) {
 type authController struct{ s *server }
 
 func (c *authController) Mount(st State, ctx *livetemplate.Context) (State, error) {
-	user := c.s.userRecord(ctx.UserID())
-	if c.s.signInEnded(ctx) {
-		user = nil
+	user, err := c.s.pageUser(ctx)
+	if err != nil {
+		return st, err
+	}
+	if user != nil && user.Collection().Name != c.s.cfg.AuthCollection {
+		user = nil // a guest has no account to show
 	}
 	st.Auth = c.s.authRow(user)
 	c.s.setLanguage(&st, ctx.ConnectRequest())

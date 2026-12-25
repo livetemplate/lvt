@@ -113,7 +113,9 @@ func (src source) topic() string {
 }
 
 // routed reports whether lvtpb's hooks, not the broker, tell the list of
-// new and changed records: a list whose filter has placeholders.
+// new and changed records: a list whose filter has placeholders. The hooks
+// run for the records that PocketBase saves and deletes, as the broker's
+// do, so neither kind of list hears of a write that goes around them.
 func (src source) routed() bool {
 	return len(placeholders(src.filter)) > 0
 }

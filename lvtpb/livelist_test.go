@@ -763,6 +763,30 @@ func TestLiveList_ExpandedRecordChange(t *testing.T) {
 	}
 }
 
+// TestLiveList_RoutedValueDiffersInCase: the hooks compare a filter's value
+// with a record's byte for byte, and so does the database: a record whose
+// value differs in case only is a row of the other list, and the page of
+// the list that it is no row of is not woken.
+func TestLiveList_RoutedValueDiffersInCase(t *testing.T) {
+	a, s := listsApp(t, "")
+	lower := openSeat(t, s, byTenant(a, "a"), nil)
+	upper := openSeat(t, s, byTenant(a, "A"), nil)
+	settleLists(t, s)
+
+	a.addTask(t, a.alice, "upper", "A")
+	upper.waitTitles(t, "[upper]")
+	settleLists(t, s)
+	if got := lower.titles(); got != "[]" {
+		t.Errorf("the list for a shows %s after a record for A was added", got)
+	}
+	if n := lower.wakes.Load(); n != 0 {
+		t.Errorf("a record for A woke the page of the list for a %d times", n)
+	}
+	lower.leave()
+	upper.leave()
+	wantLists(t, s, 0, "both pages closed")
+}
+
 // TestSource_EqualTerms: the terms of a filter that route a record without
 // a query are the top-level field = text terms of a filter joined with &&
 // only, on fields that hold one plain text value.
@@ -775,6 +799,8 @@ func TestSource_EqualTerms(t *testing.T) {
 		&core.RelationField{Name: "owner", CollectionId: "users", MaxSelect: 1},
 		&core.RelationField{Name: "watchers", CollectionId: "users", MaxSelect: 5},
 		&core.SelectField{Name: "state", Values: []string{"open", "done"}, MaxSelect: 1},
+		&core.SelectField{Name: "tags", Values: []string{"x", "y"}, MaxSelect: 2},
+		&core.JSONField{Name: "meta"},
 	)
 	odd := `it's "a" \ b`
 	for _, c := range []struct {
@@ -793,6 +819,10 @@ func TestSource_EqualTerms(t *testing.T) {
 		{"title = 'x' || tenant = {:t} && title = 'y'", map[string]string{"t": "a"}, "[]"},
 		{"count = {:n}", map[string]string{"n": "5"}, "[]"},
 		{"watchers = {:u}", map[string]string{"u": "u1"}, "[]"},
+		{"tags = {:v}", map[string]string{"v": "x"}, "[]"},
+		{"meta = {:v}", map[string]string{"v": "x"}, "[]"},
+		{"(tenant = {:t})", map[string]string{"t": "a"}, "[]"},
+		{"tenant = {:t} && (owner = {:o} && title = 'x')", map[string]string{"t": "a", "o": "u1"}, "[{tenant a}]"},
 		{"owner.email = {:e}", map[string]string{"e": "a@example.com"}, "[]"},
 		{"tenant:lower = {:t}", map[string]string{"t": "a"}, "[]"},
 		{"tenant ?= {:t}", map[string]string{"t": "a"}, "[]"},
@@ -807,6 +837,11 @@ func TestSource_EqualTerms(t *testing.T) {
 		}
 	}
 
+	number := source{col: col, filter: "tenant = {:t}", params: []dbx.Params{{"t": 5}}}
+	if got := number.equalTerms(); got != nil {
+		t.Errorf("a value that is not text gives the terms %v, want none", got)
+	}
+
 	c := &liveClient{must: []equalTerm{{"tenant", "a"}, {"owner", "u1"}}}
 	rec := core.NewRecord(col)
 	rec.Set("tenant", "a")
@@ -818,8 +853,100 @@ func TestSource_EqualTerms(t *testing.T) {
 	if c.mayShow(rec) {
 		t.Error("a record that differs from a term can be a row")
 	}
+	rec.Set("owner", "U1")
+	if c.mayShow(rec) {
+		t.Error("a record that differs from a term in case only can be a row")
+	}
 	if !(&liveClient{}).mayShow(rec) {
 		t.Error("with no terms, a record cannot be a row")
+	}
+}
+
+// plainJSON reports the first value in v that is not plain JSON data: nil,
+// a bool, a number, a string, a []any or a map[string]any of such values.
+// copyRows copies those and shares anything else.
+func plainJSON(path string, v any) string {
+	switch v := v.(type) {
+	case nil, bool, float64, string:
+		return ""
+	case []any:
+		for i, x := range v {
+			if bad := plainJSON(fmt.Sprintf("%s[%d]", path, i), x); bad != "" {
+				return bad
+			}
+		}
+		return ""
+	case map[string]any:
+		for k, x := range v {
+			if bad := plainJSON(path+"."+k, x); bad != "" {
+				return bad
+			}
+		}
+		return ""
+	}
+	return fmt.Sprintf("%s is a %T", path, v)
+}
+
+// TestToRow_IsPlainJSON: a row holds plain JSON data only, whatever the
+// record's fields hold, so that a copy of it shares nothing with it
+// (copyRows). A row with another kind of slice or map would be shared by
+// the pages of a list.
+func TestToRow_IsPlainJSON(t *testing.T) {
+	owners := core.NewBaseCollection("owners")
+	owners.Fields.Add(&core.TextField{Name: "name"})
+	col := core.NewBaseCollection("things")
+	col.Fields.Add(
+		&core.TextField{Name: "title"},
+		&core.NumberField{Name: "count"},
+		&core.BoolField{Name: "done"},
+		&core.DateField{Name: "due"},
+		&core.JSONField{Name: "meta"},
+		&core.SelectField{Name: "tags", Values: []string{"x", "y"}, MaxSelect: 2},
+		&core.RelationField{Name: "owner", CollectionId: owners.Id, MaxSelect: 1},
+		&core.RelationField{Name: "watchers", CollectionId: owners.Id, MaxSelect: 5},
+		&core.FileField{Name: "files", MaxSelect: 3},
+		&core.GeoPointField{Name: "place"},
+		&core.AutodateField{Name: "created", OnCreate: true},
+	)
+	owner := core.NewRecord(owners)
+	owner.Id = "o1"
+	owner.Set("name", "Alice")
+	rec := core.NewRecord(col)
+	rec.Id = "t1"
+	rec.Set("title", "a")
+	rec.Set("count", 3)
+	rec.Set("done", true)
+	rec.Set("due", "2026-12-25 10:00:00.000Z")
+	rec.Set("meta", map[string]any{"list": []string{"p", "q"}, "nested": map[string]int{"n": 1}})
+	rec.Set("tags", []string{"x", "y"})
+	rec.Set("owner", "o1")
+	rec.Set("watchers", []string{"o1", "o2"})
+	rec.Set("files", []string{"a.png", "b.png"})
+	rec.Set("place", map[string]float64{"lon": 1, "lat": 2})
+	rec.SetExpand(map[string]any{"owner": owner, "watchers": []*core.Record{owner}})
+
+	row, err := toRow(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bad := plainJSON("row", row); bad != "" {
+		t.Fatalf("a row holds a value that a copy would share: %s", bad)
+	}
+	for _, field := range []string{"tags", "watchers", "files", "meta", "place", "expand"} {
+		if row[field] == nil {
+			t.Errorf("the row has no %s, so this test does not cover it: %v", field, row)
+		}
+	}
+
+	before := fmt.Sprint(row)
+	cp := copyRows([]Row{row})[0]
+	cp["tags"].([]any)[0] = "changed"
+	cp["meta"].(map[string]any)["list"].([]any)[0] = "changed"
+	cp["meta"].(map[string]any)["nested"].(map[string]any)["n"] = "changed"
+	cp["expand"].(map[string]any)["owner"].(map[string]any)["name"] = "changed"
+	cp["expand"].(map[string]any)["watchers"].([]any)[0].(map[string]any)["name"] = "changed"
+	if after := fmt.Sprint(row); after != before {
+		t.Errorf("a change to the copy changed the row:\n before %s\n after  %s", before, after)
 	}
 }
 

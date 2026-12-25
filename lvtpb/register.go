@@ -448,7 +448,7 @@ func (s *server) handler(key, page string, ctrl any) (livetemplate.LiveHandler, 
 	opts := []livetemplate.Option{
 		livetemplate.WithParseFS(s.pages, "layout.tmpl", page+".tmpl"),
 		livetemplate.WithAuthenticator(s.auth),
-		livetemplate.WithTopicACL(allowRemountTopic),
+		livetemplate.WithTopicACL(allowOwnTopic),
 	}
 	if pg, ok := ctrl.(pager); ok {
 		opts = append(opts, s.uploadOptions(pg.lvtpbPage().collection)...)

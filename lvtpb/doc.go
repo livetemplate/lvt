@@ -38,6 +38,11 @@
 // shown at .Live.<name> in the same way. The filter is checked apart from
 // the list rule, so it can narrow what a user sees but never widen it.
 //
+// A live list follows the records that PocketBase saves and deletes: through
+// its API, its dashboard, and app.Save and app.Delete. A write that goes
+// around them, such as SQL run on the database, reaches an open list only
+// when its page loads again.
+//
 // Config.Mount adds values to the State of every page, lvtpb's own pages
 // and the not-found page included, for example a notice in the layout:
 // st.Live["notice"] = []lvtpb.Row{{"text": "Test server"}}. It gets the

@@ -30,7 +30,9 @@ import (
 // It reports the time until every page of the changed board has the new
 // row, the SQL queries and the CPU time of one change, and the frames that
 // one change sends to pages of the other boards. The CPU time includes the
-// test's own WebSocket clients, which run in this process.
+// test's own WebSocket clients, which run in this process. The queries are
+// those of a change: a page that connects reads its own rows, and a
+// signed-in page its user, before the benchmark starts counting.
 //
 // The test's clients run in this process too, so each page takes two
 // sockets, and the largest size needs 8,000 of them: raise the shell's

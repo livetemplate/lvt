@@ -123,9 +123,9 @@ func (p *Page) sources() []source {
 }
 
 func (p *Page) Mount(st State, ctx *livetemplate.Context) (State, error) {
-	auth := p.s.authRecord(ctx.UserID())
-	if p.s.signInEnded(ctx) {
-		auth = nil
+	auth, err := p.s.pageUser(ctx)
+	if err != nil {
+		return st, err
 	}
 	st.Auth = p.s.authRow(auth)
 	st.Guest = auth != nil && p.s.cfg.GuestCollection != "" && auth.Collection().Name == p.s.cfg.GuestCollection

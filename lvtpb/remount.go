@@ -41,8 +41,9 @@ func Remount(app core.App, page string) error {
 	return h.Remount(remountTopic(page))
 }
 
-// allowRemountTopic is the pages' topic rule: a connection may subscribe
-// to lvtpb's remount topics, and to no other topic.
-func allowRemountTopic(topic, _ string, _ *http.Request) (bool, error) {
-	return strings.HasPrefix(topic, remountPrefix), nil
+// allowOwnTopic is the pages' topic rule: a connection may subscribe to
+// lvtpb's own topics, for a remount and for a sign-in collection, and to
+// no other topic.
+func allowOwnTopic(topic, _ string, _ *http.Request) (bool, error) {
+	return strings.HasPrefix(topic, remountPrefix) || strings.HasPrefix(topic, signInPrefix), nil
 }

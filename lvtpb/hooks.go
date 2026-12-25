@@ -56,31 +56,15 @@ func (s *server) bindHooks() {
 	s.app.OnCollectionAfterUpdateSuccess().BindFunc(func(e *core.CollectionEvent) error {
 		s.signOutCollection(e.Collection, false)
 		if s.newSecret(e.Collection) {
-			ids, err := s.signedInIDs(s.app, e.Collection)
-			if err != nil {
-				s.app.Logger().Error("lvtpb: close pages after a new token secret", "collection", e.Collection.Name, "error", err)
-			}
-			s.closeUsers(ids)
+			s.closePages(signInTopic(e.Collection.Id))
 		}
 		s.rereadCollection(e.Collection)
 		return e.Next()
 	})
-	// The ids of a deleted collection's records are gone with it, so they
-	// are read before the delete.
-	s.app.OnCollectionDelete().BindFunc(func(e *core.CollectionEvent) error {
-		ids, idsErr := s.signedInIDs(e.App, e.Collection)
-		if err := e.Next(); err != nil {
-			return err
-		}
-		if idsErr != nil {
-			s.app.Logger().Error("lvtpb: close pages of a deleted collection", "collection", e.Collection.Name, "error", idsErr)
-		}
-		s.secrets.Delete(e.Collection.Id)
-		s.closeUsers(ids)
-		return nil
-	})
 	s.app.OnCollectionAfterDeleteSuccess().BindFunc(func(e *core.CollectionEvent) error {
 		s.signOutCollection(e.Collection, true)
+		s.secrets.Delete(e.Collection.Id)
+		s.closePages(signInTopic(e.Collection.Id))
 		return e.Next()
 	})
 }
@@ -94,7 +78,7 @@ func (s *server) recheckHolders(rec *core.Record, deleted bool) {
 	s.recheckViews(rec)
 	colID := rec.Collection().Id
 	s.live.each(&s.live.shows, colID, func(c *liveClient) {
-		if !deleted && c.routed && c.mayShow(rec) || c.holds(rec.Id) {
+		if (!deleted && c.routed && c.mayShow(rec)) || c.holds(rec.Id) {
 			c.signal(rec.Id, deleted)
 		}
 	})
@@ -142,43 +126,17 @@ func (s *server) newSecret(col *core.Collection) bool {
 	return had && old != col.AuthToken.Secret
 }
 
-// signedInIDs returns the user ID of every record of col, as lookupToken
-// gives it to a page, or none when col signs nobody in.
-func (s *server) signedInIDs(app core.App, col *core.Collection) ([]string, error) {
-	prefix := ""
-	switch col.Name {
-	case s.cfg.AuthCollection:
-	case s.cfg.GuestCollection:
-		prefix = s.guestPrefix()
-	default:
-		return nil, nil
-	}
-	var ids []string
-	if err := app.DB().Select("id").From(col.Name).Column(&ids); err != nil {
-		return nil, err
-	}
-	for i, id := range ids {
-		ids[i] = prefix + id
-	}
-	return ids, nil
-}
-
 // closeUser ends every open page of the user, so each reconnects and runs
 // the authenticator again.
-func (s *server) closeUser(id string) { s.closeUsers([]string{id}) }
+func (s *server) closeUser(id string) { s.closePages(livetemplate.UserTopic(id)) }
 
-// closeUsers ends every open page of each user in ids.
-func (s *server) closeUsers(ids []string) {
-	if len(ids) == 0 {
-		return
-	}
-	handlers := s.allHandlers()
-	for _, id := range ids {
-		topic := livetemplate.UserTopic(id)
-		for _, h := range handlers {
-			if err := h.Close(topic, "signed out"); err != nil {
-				s.app.Logger().Error("lvtpb: close pages", "user", id, "error", err)
-			}
+// closePages ends every open page that holds topic: a user's topic, which
+// each of the user's pages holds, or the topic of a sign-in collection
+// (signInTopic).
+func (s *server) closePages(topic string) {
+	for _, h := range s.allHandlers() {
+		if err := h.Close(topic, "signed out"); err != nil {
+			s.app.Logger().Error("lvtpb: close pages", "topic", topic, "error", err)
 		}
 	}
 }
