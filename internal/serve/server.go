@@ -198,6 +198,11 @@ func (s *Server) Start(ctx context.Context) error {
 	s.running = true
 	s.mu.Unlock()
 
+	// NewServer started the app, so each way out of Start ends it.
+	if s.appMode != nil {
+		defer s.appMode.Stop()
+	}
+
 	if s.watcher != nil {
 		if err := s.watcher.Start(); err != nil {
 			return fmt.Errorf("failed to start file watcher: %w", err)

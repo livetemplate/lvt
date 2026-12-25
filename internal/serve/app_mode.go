@@ -11,21 +11,22 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
 )
 
 type AppMode struct {
-	server      *Server
-	appProcess  *exec.Cmd
-	appPort     int
-	proxy       *httputil.ReverseProxy
-	mu          sync.Mutex
-	stopChan    chan struct{}
-	mainGoPath  string
-	processDone chan struct{} // Signals when current process has exited
-	appLog      *os.File      // The app's output file under a Go test; closed when it exits
+	server     *Server
+	appPort    int
+	proxy      *httputil.ReverseProxy
+	mainGoPath string
+
+	mu      sync.Mutex
+	cancel  context.CancelFunc // ends the current app; nil before the first start
+	done    chan struct{}      // closed when the current app has exited
+	stopped bool               // a file change that arrives after Stop starts nothing
 }
 
 func NewAppMode(s *Server) (*AppMode, error) {
@@ -38,9 +39,8 @@ func NewAppMode(s *Server) (*AppMode, error) {
 	listener.Close()
 
 	am := &AppMode{
-		server:   s,
-		appPort:  appPort,
-		stopChan: make(chan struct{}),
+		server:  s,
+		appPort: appPort,
 	}
 
 	if err := am.detectApp(); err != nil {
@@ -166,101 +166,84 @@ func (am *AppMode) startApp() error {
 	am.mu.Lock()
 	defer am.mu.Unlock()
 
-	if am.appProcess != nil {
-		am.stopAppLocked()
+	if am.stopped {
+		return nil
 	}
+	am.stopAppLocked()
 
-	log.Printf("Starting app from %s on port %d...", am.mainGoPath, am.appPort)
-
-	// Use 'go run' instead of building a binary to keep templates accessible from source
-	am.appProcess = exec.Command("go", "run", am.mainGoPath)
-	am.appProcess.Dir = am.server.config.Dir
-
-	// In test mode, write output to TestAppLogName in the app directory: a
-	// pipe nobody reads could hang the app, and a failing test prints the file.
-	// Otherwise, pipe to os.Stdout/os.Stderr for visibility
+	stdout, stderr := os.Stdout, os.Stderr
+	// In a Go test, the output goes to a file: a pipe nobody reads could hang
+	// the app, and a failing test prints the file.
 	if testing.Testing() {
 		logFile, err := os.OpenFile(filepath.Join(am.server.config.Dir, TestAppLogName), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 		if err != nil {
 			return fmt.Errorf("open app log: %w", err)
 		}
 		fmt.Fprintf(logFile, "=== app start %s\n", time.Now().Format(time.RFC3339))
-		am.appProcess.Stdout = logFile
-		am.appProcess.Stderr = logFile
-		am.appLog = logFile
-	} else {
-		am.appProcess.Stdout = os.Stdout
-		am.appProcess.Stderr = os.Stderr
+		stdout, stderr = logFile, logFile
 	}
 
-	am.appProcess.Env = append(os.Environ(),
-		fmt.Sprintf("PORT=%d", am.appPort),
-		"LVT_DEV_MODE=true",                                           // Enable development mode for template discovery
-		fmt.Sprintf("LVT_TEMPLATE_BASE_DIR=%s", am.server.config.Dir), // Set template base directory for auto-discovery
-	)
-
-	if err := am.appProcess.Start(); err != nil {
-		if am.appLog != nil {
-			_ = am.appLog.Close()
-			am.appLog = nil
-		}
-		return fmt.Errorf("failed to start app: %w", err)
-	}
-
-	log.Printf("App started (PID: %d)", am.appProcess.Process.Pid)
-
-	time.Sleep(500 * time.Millisecond)
-
-	// Create a channel to signal when this process exits.
-	// This is the ONLY goroutine that should call Wait() on this process.
-	// stopAppLocked() will wait on this channel instead of calling Wait() again.
-	am.processDone = make(chan struct{})
-	proc := am.appProcess
-	processDone := am.processDone
-	appLog := am.appLog
-	am.appLog = nil
+	log.Printf("Starting app from %s on port %d...", am.mainGoPath, am.appPort)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	am.cancel, am.done = cancel, done
 	go func() {
-		if err := proc.Wait(); err != nil {
+		defer close(done)
+		if stdout != os.Stdout {
+			defer stdout.Close()
+		}
+		if err := am.buildAndRun(ctx, stdout, stderr); err != nil && ctx.Err() == nil {
 			log.Printf("App process exited: %v", err)
 		}
-		if appLog != nil {
-			_ = appLog.Close()
-		}
-		close(processDone)
 	}()
+	return nil
+}
 
+// buildAndRun runs the app until it exits or ctx ends. It does not use
+// `go run`, because that starts the app as a child process. Killing `go run`
+// leaves the app running, and it keeps the port from the next one.
+func (am *AppMode) buildAndRun(ctx context.Context, stdout, stderr *os.File) error {
+	tmp, err := os.MkdirTemp("", "lvt-serve-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+
+	bin := filepath.Join(tmp, "app")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	build := exec.CommandContext(ctx, "go", "build", "-buildvcs=false", "-o", bin, filepath.Dir(am.mainGoPath))
+	app := exec.CommandContext(ctx, bin)
+	app.Env = append(os.Environ(),
+		fmt.Sprintf("PORT=%d", am.appPort),
+		"LVT_DEV_MODE=true",
+		fmt.Sprintf("LVT_TEMPLATE_BASE_DIR=%s", am.server.config.Dir),
+	)
+	for _, cmd := range []*exec.Cmd{build, app} {
+		cmd.Dir = am.server.config.Dir
+		cmd.Stdout, cmd.Stderr = stdout, stderr
+		if err := cmd.Run(); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
 func (am *AppMode) stopAppLocked() {
-	if am.appProcess == nil || am.appProcess.Process == nil {
+	if am.cancel == nil {
 		return
 	}
-
-	log.Printf("Stopping app (PID: %d)...", am.appProcess.Process.Pid)
-
-	// Kill the process
-	_ = am.appProcess.Process.Kill()
-
-	// Wait for the process to exit via the channel from startApp's goroutine.
-	// Do NOT call Wait() here as it would race with the goroutine in startApp.
-	processDone := am.processDone
-	if processDone != nil {
-		select {
-		case <-processDone:
-			log.Println("App stopped")
-		case <-time.After(5 * time.Second):
-			log.Println("App failed to stop gracefully within timeout")
-		}
-	}
-
-	am.appProcess = nil
-	am.processDone = nil
+	am.cancel()
+	<-am.done
+	am.cancel = nil
+	log.Println("App stopped")
 }
 
 func (am *AppMode) Stop() {
 	am.mu.Lock()
 	defer am.mu.Unlock()
+	am.stopped = true
 	am.stopAppLocked()
 }
 
