@@ -303,3 +303,59 @@ func getDBPath() string {
 
 	t.Log("✅ View handler route injection successful")
 }
+
+// TestUpdateTestFileForAuth_OldTest updates a test that an older lvt wrote. It
+// starts the server itself and has some of the imports already.
+func TestUpdateTestFileForAuth_OldTest(t *testing.T) {
+	const old = `package posts
+
+import (
+	"bytes"
+	"fmt"
+	"net/http"
+	"testing"
+
+	"github.com/gorilla/websocket"
+)
+
+func TestPostsWebSocket(t *testing.T) {
+	serverURL := fmt.Sprintf("http://localhost:%d", 1234)
+	serverLogs := &bytes.Buffer{}
+	if resp, err := http.Get(serverURL); err == nil {
+		resp.Body.Close()
+	}
+	dialer := websocket.Dialer{}
+	_, _, _ = dialer.Dial("ws://localhost:1234/posts", nil)
+	t.Log(serverLogs.String())
+}
+`
+	path := filepath.Join(t.TempDir(), "posts_test.go")
+	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	config := &AuthConfig{TableName: "users", EnablePassword: true}
+	var first string
+	for range 2 { // the second time changes nothing
+		if err := updateTestFileForAuth(path, config); err != nil {
+			t.Fatal(err)
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first == "" {
+			first = string(content)
+		} else if first != string(content) {
+			t.Errorf("the second update changed the file:\n%s", content)
+		}
+	}
+	for want, n := range map[string]int{
+		"websocket.Dialer{Jar: signIn(t, serverURL, serverLogs)}": 1,
+		`"fmt"`: 1, `"net/http"`: 1, `"net/http/cookiejar"`: 1, `"net/url"`: 1, `"regexp"`: 0,
+		`"lvt-action": {"Register"}`: 1, `"users_token"`: 1, "openLink": 0,
+	} {
+		if got := strings.Count(first, want); got != n {
+			t.Errorf("%s: %d times, want %d, in:\n%s", want, got, n, first)
+		}
+	}
+}

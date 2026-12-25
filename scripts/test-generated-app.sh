@@ -3,10 +3,13 @@ set -e
 
 # Test script for verifying generated LiveTemplate apps work in a single shot
 # Usage: ./scripts/test-generated-app.sh [app-name] [kit]
+#
+# Set LIVETEMPLATE_LOCAL_PATH to a checkout of livetemplate to test the app with
+# a core that has no release yet.
 
 APP_NAME="${1:-testblog}"
 KIT="${2:-multi}"
-TEST_DIR="/tmp/lvt-test-$$"
+TEST_DIR="$(mktemp -d "${TMPDIR:-/tmp}/lvt-test-XXXXXX")"
 LVT_DIR="$(pwd)"
 
 echo "=== LiveTemplate Generated App Test ==="
@@ -24,13 +27,18 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# lvt asks questions in a terminal, and nobody answers here
+exec < /dev/null
+
+# The generated tests keep the server that they build in the user's cache
+export GOCACHE="$(go env GOCACHE)" XDG_CACHE_HOME="$TEST_DIR/cache"
+
 # Build lvt first
 echo "=== Building lvt ==="
-go build -o ~/go/bin/lvt .
+go build -o "$TEST_DIR/bin/lvt" .
+export PATH="$TEST_DIR/bin:$PATH"
 echo "✅ lvt built"
 
-# Create test directory
-mkdir -p "$TEST_DIR"
 cd "$TEST_DIR"
 
 # Step 1: Create new app
@@ -38,6 +46,9 @@ echo ""
 echo "=== Step 1: Creating new app ==="
 lvt new "$APP_NAME" --kit "$KIT"
 cd "$APP_NAME"
+if [ -n "${LIVETEMPLATE_LOCAL_PATH:-}" ]; then
+    go mod edit -replace github.com/livetemplate/livetemplate="$LIVETEMPLATE_LOCAL_PATH"
+fi
 echo "✅ App created"
 
 # Step 2: Generate resource

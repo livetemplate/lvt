@@ -15,6 +15,11 @@ import (
 	"github.com/livetemplate/lvt/internal/kits"
 )
 
+// riverVersion is the River release that the tables in jobs/migration.sql.tmpl
+// and jobs/schema.sql.tmpl are for. A newer River can need more tables, and the
+// app then does not start, so change the version and the templates together.
+const riverVersion = "v0.51.3"
+
 // JobsConfig holds configuration for generating the queue infrastructure.
 type JobsConfig struct {
 	ModuleName string
@@ -93,8 +98,8 @@ func GenerateQueue(projectRoot string, moduleName string) error {
 	goModPath := filepath.Join(projectRoot, "go.mod")
 	if _, err := os.Stat(goModPath); err == nil {
 		dependencies := []string{
-			"github.com/riverqueue/river@latest",
-			"github.com/riverqueue/river/riverdriver/riversqlite@latest",
+			"github.com/riverqueue/river@" + riverVersion,
+			"github.com/riverqueue/river/riverdriver/riversqlite@" + riverVersion,
 		}
 		args := append([]string{"get"}, dependencies...)
 		cmd := exec.Command("go", args...)
@@ -236,7 +241,20 @@ func injectJobWorker(mainGoPath string, moduleName string) error {
 		return nil // Already injected
 	}
 
-	// Find injection point: after appCtx creation (needed by River client)
+	// River needs a context for Start and Stop. Inject after the one in main.go,
+	// or make it once the database is open: the single kit has none.
+	const cancelContext = "defer appCancel()"
+	injectAfter := cancelContext
+	var newContext []string
+	if !strings.Contains(mainStr, cancelContext) {
+		injectAfter = "defer database.CloseDB()"
+		newContext = []string{
+			"",
+			"\tappCtx, appCancel := context.WithCancel(context.Background())",
+			"\t" + cancelContext,
+		}
+	}
+
 	lines := strings.Split(mainStr, "\n")
 	var result []string
 	injected := false
@@ -244,12 +262,8 @@ func injectJobWorker(mainGoPath string, moduleName string) error {
 	for _, line := range lines {
 		result = append(result, line)
 
-		// Inject after appCtx creation — River needs the context for Start/Stop
-		if !injected && strings.Contains(line, "appCtx, appCancel := context.WithCancel") {
-			// Find the next line (defer appCancel()) and include it
-			continue
-		}
-		if !injected && strings.Contains(line, "defer appCancel()") {
+		if !injected && strings.Contains(line, injectAfter) {
+			result = append(result, newContext...)
 			riverSetup := []string{
 				"",
 				"\t// Background job processing (River)",
@@ -290,13 +304,14 @@ func injectJobWorker(mainGoPath string, moduleName string) error {
 	}
 
 	if !injected {
-		return fmt.Errorf("could not find injection point in main.go (expected 'appCtx, appCancel := context.WithCancel')")
+		return fmt.Errorf("could not find injection point in main.go (expected '%s')", injectAfter)
 	}
 
 	// Inject imports using existing helper
 	resultStr := strings.Join(result, "\n")
 
 	imports := []string{
+		"\t\"context\"",
 		"\t\"database/sql\"",
 		"\t\"time\"",
 		fmt.Sprintf("\t\"%s/app/jobs\"", moduleName),

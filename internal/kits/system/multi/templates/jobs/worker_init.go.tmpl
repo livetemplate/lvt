@@ -1,28 +1,39 @@
 package jobs
 
 import (
+	"context"
+	"database/sql"
+
 	"github.com/riverqueue/river"
 )
 
-var client *river.Client[any]
+// The jobs are in the SQLite database of the app, so a transaction is a *sql.Tx.
+var client *river.Client[*sql.Tx]
 
 // SetupWorkers registers all job workers with River.
 // New workers are added here by `lvt gen job`.
 func SetupWorkers() *river.Workers {
 	workers := river.NewWorkers()
 
+	// River does not start without a worker. Remove this one when you have a job.
+	river.AddWorker(workers, river.WorkFunc(func(context.Context, *river.Job[noJob]) error { return nil }))
+
 	// Register job workers below (added by `lvt gen job`)
 
 	return workers
 }
 
+type noJob struct{}
+
+func (noJob) Kind() string { return "no_job" }
+
 // SetClient stores the River client for use by handlers via Client().
-func SetClient(c *river.Client[any]) {
+func SetClient(c *river.Client[*sql.Tx]) {
 	client = c
 }
 
 // Client returns the River client for enqueueing jobs.
 // Call from HTTP handlers: jobs.Client().Insert(ctx, args, nil)
-func Client() *river.Client[any] {
+func Client() *river.Client[*sql.Tx] {
 	return client
 }

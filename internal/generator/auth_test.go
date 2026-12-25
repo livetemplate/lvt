@@ -1147,14 +1147,28 @@ func TestAuthTemplate_EachCodeHasAMessage(t *testing.T) {
 	}
 }
 
-// TestAuthConfig_ModelName: these are the names that sqlc gives to the structs.
-func TestAuthConfig_ModelName(t *testing.T) {
-	for table, want := range map[string]string{
-		"users": "User", "admin_users": "AdminUser", "companies": "Company", "people": "Person", "staff": "Staff", "user_ids": "UserID", "api_users": "ApiUser",
-	} {
-		if got := (&AuthConfig{TableName: table}).ModelName(); got != want {
-			t.Errorf("%s: %s, want %s", table, got, want)
-		}
+// TestGenerateAuth_Twice: a second run would add the tables and queries again,
+// and sqlc then stops.
+func TestGenerateAuth_Twice(t *testing.T) {
+	dir := t.TempDir()
+	config := &AuthConfig{ModuleName: "testapp", EnablePassword: true}
+	if err := GenerateAuth(dir, config); err != nil {
+		t.Fatal(err)
+	}
+	queries := filepath.Join(dir, "database", "queries.sql")
+	before, err := os.ReadFile(queries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := GenerateAuth(dir, config); err == nil {
+		t.Error("the second run gave no error")
+	}
+	after, err := os.ReadFile(queries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Error("the second run changed queries.sql")
 	}
 }
 

@@ -104,8 +104,7 @@ func GenJob(args []string) error {
 	fmt.Printf("  1. Edit app/jobs/%s.go to define your payload and logic\n", jobName)
 	fmt.Println("  2. Enqueue jobs from your handlers:")
 	fmt.Println()
-	fmt.Printf("     // In any handler with access to riverClient:\n")
-	fmt.Printf("     riverClient.Insert(ctx, jobs.%sArgs{...}, nil)\n", generator.ToCamelCase(jobName))
+	fmt.Printf("     jobs.Client().Insert(ctx, jobs.%sArgs{...}, nil)\n", generator.ToCamelCase(jobName))
 
 	return nil
 }

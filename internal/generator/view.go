@@ -14,6 +14,7 @@ import (
 type ViewData struct {
 	PackageName   string
 	ModuleName    string
+	MainPackage   string // Package of the app's main.go (e.g., "./cmd/myapp")
 	ViewName      string
 	ViewNameLower string
 	Kit           *kits.KitInfo // CSS framework kit (new)
@@ -46,6 +47,7 @@ func GenerateView(basePath, moduleName, viewName string, kitName, cssFramework s
 	data := ViewData{
 		PackageName:   viewNameLower,
 		ModuleName:    moduleName,
+		MainPackage:   mainPackage(basePath, moduleName),
 		ViewName:      viewName,
 		ViewNameLower: viewNameLower,
 		Kit:           kit,

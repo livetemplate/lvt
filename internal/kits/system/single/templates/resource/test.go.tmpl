@@ -1,11 +1,8 @@
 package [[.PackageName]]
 
 import (
-	"bytes"
 	"encoding/json"
-	"fmt"
-	"net/http"
-	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,50 +16,15 @@ func Test[[.ResourceName]]WebSocket(t *testing.T) {
 		t.Skip("Skipping WebSocket test in short mode")
 	}
 
-	// Get a free port
-	port, err := e2etest.GetFreePort()
-	if err != nil {
-		t.Fatalf("Failed to get free port: %v", err)
-	}
-
-	portStr := fmt.Sprintf("%d", port)
-	serverURL := fmt.Sprintf("http://localhost:%s", portStr)
-	wsURL := fmt.Sprintf("ws://localhost:%s/[[.ResourceNameLower]]", portStr)
-
-	// Start server on dynamic port
-	cmd := exec.Command("go", "run", "./cmd/[[.ModuleName]]/main.go")
-	cmd.Dir = "../.." // Run from project root
-	cmd.Env = append([]string{"PORT=" + portStr, "TEST_MODE=1"}, cmd.Environ()...)
-
-	serverLogs := &bytes.Buffer{}
-	cmd.Stdout = serverLogs
-	cmd.Stderr = serverLogs
-
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("Failed to start server: %v", err)
-	}
-	defer func() {
-		if cmd.Process != nil {
-			cmd.Process.Kill()
-		}
-		// Don't wait - Kill() is sufficient and Wait() may hang on I/O
-		t.Logf("=== SERVER LOGS ===\n%s", serverLogs.String())
-	}()
-
-	// Wait for server
-	time.Sleep(2 * time.Second)
-	serverReady := false
-	for i := 0; i < 50; i++ {
-		if resp, err := http.Get(serverURL); err == nil {
-			resp.Body.Close()
-			serverReady = true
-			break
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	if !serverReady {
-		t.Fatalf("Server failed to start within timeout\nServer logs:\n%s", serverLogs.String())
-	}
+	// Start the app on a free port with an empty database. It stops when the
+	// test ends, also when the test fails.
+	t.Chdir("../..") // Run from project root
+	server := e2etest.StartServer(t, e2etest.ServerOptions{
+		Package: "[[.MainPackage]]",
+		Env:     []string{"DATABASE_PATH=" + filepath.Join(t.TempDir(), "test.db")},
+	})
+	serverURL, serverLogs := server.URL, server.Logs
+	wsURL := strings.Replace(serverURL, "http", "ws", 1) + "/[[.ResourceNameLower]]"
 
 	t.Log("Server is up, trying to connect WebSocket...")
 

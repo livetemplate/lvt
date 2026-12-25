@@ -76,6 +76,7 @@ func GenerateResource(basePath, moduleName, resourceName string, fields []parser
 	data := ResourceData{
 		PackageName:          resourceNameLower,
 		ModuleName:           moduleName,
+		MainPackage:          mainPackage(basePath, moduleName),
 		ResourceName:         resourceName,
 		ResourceNameLower:    resourceNameLower,
 		ResourceNameSingular: resourceNameSingularCap,
@@ -340,8 +341,18 @@ func generateStandaloneResource(basePath, resourceDir, resourceNameLower, tableN
 	}
 
 	// Generate consolidated test file (E2E + WebSocket)
-	if err := generateFile(string(testTmpl), data, filepath.Join(resourceDir, resourceNameLower+"_test.go"), kit); err != nil {
+	testPath := filepath.Join(resourceDir, resourceNameLower+"_test.go")
+	if err := generateFile(string(testTmpl), data, testPath, kit); err != nil {
 		return fmt.Errorf("failed to generate test: %w", err)
+	}
+	if data.WithAuthz { // only a user can add an item
+		authConfig, err := usersAuthConfig(basePath)
+		if err == nil {
+			err = updateTestFileForAuth(testPath, authConfig)
+		}
+		if err != nil {
+			fmt.Printf("⚠️  Could not make the resource test sign in: %v\n", err)
+		}
 	}
 
 	// Inject router registration into main.go
@@ -610,6 +621,15 @@ func findMainGo(basePath string) string {
 	}
 
 	return ""
+}
+
+// mainPackage returns the package of the app's main.go, relative to its root.
+// "lvt new" names the folder after the app, which --module can call differently.
+func mainPackage(basePath, moduleName string) string {
+	if mainGo := findMainGo(basePath); mainGo != "" {
+		return "./cmd/" + filepath.Base(filepath.Dir(mainGo))
+	}
+	return "./cmd/" + moduleName
 }
 
 // Singularize is the exported version of singularize for use by other packages.

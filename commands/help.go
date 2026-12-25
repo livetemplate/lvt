@@ -2,6 +2,7 @@ package commands
 
 import (
 	"fmt"
+	"go/token"
 	"strings"
 )
 
@@ -23,6 +24,17 @@ func ShowHelpIfRequested(args []string, helpFunc func()) bool {
 func ValidatePositionalArg(arg, argName string) error {
 	if strings.HasPrefix(arg, "-") {
 		return fmt.Errorf("invalid %s: %q looks like a flag\n\nDid you mean to use a flag? Run with --help for usage", argName, arg)
+	}
+	return nil
+}
+
+// validatePackageArg checks a name that becomes the name of a Go package.
+func validatePackageArg(arg, argName string) error {
+	if err := ValidatePositionalArg(arg, argName); err != nil {
+		return err
+	}
+	if !token.IsIdentifier(strings.ToLower(arg)) {
+		return fmt.Errorf("invalid %s: %q cannot be the name of a Go package\n\nUse letters, digits and underscores, such as blog_posts", argName, arg)
 	}
 	return nil
 }

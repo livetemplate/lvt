@@ -43,6 +43,16 @@ func TestValidatePositionalArg(t *testing.T) {
 	}
 }
 
+func TestValidatePackageArg(t *testing.T) {
+	for arg, valid := range map[string]bool{
+		"posts": true, "Blog_Entries": true, "blog-posts": false, "blog posts": false, "2fa": false, "type": false, "--help": false,
+	} {
+		if err := validatePackageArg(arg, "resource name"); (err == nil) != valid {
+			t.Errorf("%q: error %v, want valid %v", arg, err, valid)
+		}
+	}
+}
+
 func TestShowHelpIfRequested(t *testing.T) {
 	helpCalled := false
 	mockHelp := func() {

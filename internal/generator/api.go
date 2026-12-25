@@ -28,6 +28,9 @@ type APIData struct {
 	Fields               []FieldData
 }
 
+// ModelName is the name that sqlc gives to the struct of one row of the table.
+func (d APIData) ModelName() string { return modelName(d.TableName) }
+
 // GenerateAPI generates a JSON API handler for a resource.
 func GenerateAPI(basePath, moduleName, resourceName string, fields []parser.Field, kitName string) error {
 	if kitName == "" {

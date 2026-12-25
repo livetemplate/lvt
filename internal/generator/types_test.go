@@ -144,3 +144,15 @@ func TestFieldDataFromFieldsCopiesMetadata(t *testing.T) {
 		t.Errorf("float HTMLStep = %q, want %q", fd[2].HTMLStep, "0.01")
 	}
 }
+
+// TestModelName: these are the names that sqlc gives to the structs.
+func TestModelName(t *testing.T) {
+	for table, want := range map[string]string{
+		"users": "User", "admin_users": "AdminUser", "companies": "Company", "people": "Person", "staff": "Staff", "user_ids": "UserID", "api_users": "ApiUser",
+		"blog_entries": "BlogEntry", "news": "News", "movies": "Movie", "expenses": "Expense", "statuses": "Status", "waves": "Wave", "campus": "Campus",
+	} {
+		if got := modelName(table); got != want {
+			t.Errorf("%s: %s, want %s", table, got, want)
+		}
+	}
+}

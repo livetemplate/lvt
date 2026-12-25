@@ -172,8 +172,8 @@ func GenResource(args []string) error {
 		}
 	}
 
-	// Validate that resource name doesn't look like a flag
-	if err := ValidatePositionalArg(resourceName, "resource name"); err != nil {
+	// The resource name becomes the name of a Go package
+	if err := validatePackageArg(resourceName, "resource name"); err != nil {
 		return err
 	}
 
@@ -377,8 +377,8 @@ func GenView(args []string) error {
 
 	viewName := args[0]
 
-	// Validate that view name doesn't look like a flag
-	if err := ValidatePositionalArg(viewName, "view name"); err != nil {
+	// The view name becomes the name of a Go package
+	if err := validatePackageArg(viewName, "view name"); err != nil {
 		return err
 	}
 
