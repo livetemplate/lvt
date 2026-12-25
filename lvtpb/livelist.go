@@ -66,6 +66,11 @@ func (seat *listSeat) wake() {
 type liveLists struct {
 	mu sync.Mutex
 	m  map[string]*liveList
+	// opening holds, for each key whose list a page is opening now, a
+	// channel that closes when it is open. Opening a list reads the
+	// database, so it runs without mu: the other pages of the key wait for
+	// the channel, and the pages of other keys do not wait at all.
+	opening map[string]chan struct{}
 	// versions numbers the rows of every list from one counter, so no
 	// version is 0, which is a seat that has none of the list's rows.
 	versions atomic.Uint64
@@ -107,30 +112,18 @@ func listKey(src source, auth *core.Record, window int) string {
 func (s *server) join(key string, seat *listSeat, rows []Row, more bool, start func() (*liveClient, []Row)) func(context.Context) (<-chan wakeup, error) {
 	return func(ctx context.Context) (<-chan wakeup, error) {
 		ls := &s.lists
-		ls.mu.Lock()
-		l := ls.m[key]
-		differs := false
-		if l == nil {
-			var err error
-			if l, err = s.openList(start()); err != nil {
-				ls.mu.Unlock()
-				return nil, err
-			}
-			// A list whose user is signed out already takes no other page.
-			if !l.c.signedOut() {
-				if ls.m == nil {
-					ls.m = map[string]*liveList{}
-				}
-				ls.m[key] = l
-			}
-			seat.version = l.version // the list starts with this page's rows
+		l, first, err := ls.find(ctx, key, func() (*liveList, uint64, error) { return s.openList(start()) })
+		if err != nil {
+			return nil, err
 		}
+		// find returns with ls.mu held.
+		differs := false
 		seat.list.Store(l)
 		l.mu.Lock()
-		if seat.version != l.version {
-			if differs = more != l.more || !sameRows(rows, l.rows); !differs {
-				seat.version = l.version
-			}
+		if l.version == first {
+			seat.version = first // the list still has the rows it started with: this page's
+		} else if differs = more != l.more || !sameRows(rows, l.rows); !differs {
+			seat.version = l.version
 		}
 		l.seats[seat] = struct{}{}
 		l.mu.Unlock()
@@ -161,6 +154,57 @@ func (s *server) join(key string, seat *listSeat, rows []Row, more bool, start f
 	}
 }
 
+// find returns the open list of key, or the list that open opens when
+// there is none, with the version that list started with (else 0). It
+// returns with mu held, so that the caller takes its seat before another
+// page can close the list.
+//
+// open runs without mu. A page that finds the key's list being opened
+// waits for it. A list whose user is signed out as it opens takes no other
+// page: it is returned to the page that opened it and not kept, and the
+// next page opens another.
+func (ls *liveLists) find(ctx context.Context, key string, open func() (*liveList, uint64, error)) (*liveList, uint64, error) {
+	for {
+		ls.mu.Lock()
+		if l := ls.m[key]; l != nil {
+			return l, 0, nil
+		}
+		wait, busy := ls.opening[key]
+		if busy {
+			ls.mu.Unlock()
+			select {
+			case <-wait:
+				continue
+			case <-ctx.Done():
+				return nil, 0, ctx.Err()
+			}
+		}
+		if ls.opening == nil {
+			ls.opening = map[string]chan struct{}{}
+		}
+		done := make(chan struct{})
+		ls.opening[key] = done
+		ls.mu.Unlock()
+
+		l, first, err := open()
+
+		ls.mu.Lock()
+		delete(ls.opening, key)
+		close(done)
+		if err != nil {
+			ls.mu.Unlock()
+			return nil, 0, err
+		}
+		if !l.c.signedOut() {
+			if ls.m == nil {
+				ls.m = map[string]*liveList{}
+			}
+			ls.m[key] = l
+		}
+		return l, first, nil
+	}
+}
+
 // retire takes the lists of cs out of the open lists: a page that connects
 // opens a new list, and the pages of a retired list keep it until they
 // close. A list is retired when its user is signed out. The same user can
@@ -178,17 +222,21 @@ func (ls *liveLists) retire(cs []*liveClient) {
 	}
 }
 
-// openList starts a list on c, with the rows that c holds.
-func (s *server) openList(c *liveClient, rows []Row) (*liveList, error) {
+// openList starts a list on c, with the rows that c holds, and returns it
+// with the version of those rows. The list's own goroutine can give it
+// another version at once, so the caller reads the list's version only
+// under the list's mu.
+func (s *server) openList(c *liveClient, rows []Row) (*liveList, uint64, error) {
 	ctx, stop := context.WithCancel(context.Background())
 	kicks, err := s.subscribe(c)(ctx)
 	if err != nil {
 		stop()
-		return nil, err
+		return nil, 0, err
 	}
-	l := &liveList{c: c, stop: stop, rows: copyRows(rows), more: c.hasMore(), version: s.lists.versions.Add(1), seats: map[*listSeat]struct{}{}}
+	first := s.lists.versions.Add(1)
+	l := &liveList{c: c, stop: stop, rows: copyRows(rows), more: c.hasMore(), version: first, seats: map[*listSeat]struct{}{}}
 	go l.run(ctx, s, kicks)
-	return l, nil
+	return l, first, nil
 }
 
 // run rechecks the rows on each wake-up of the list's client, until the

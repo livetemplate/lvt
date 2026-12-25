@@ -464,6 +464,89 @@ func TestListKey_HoldsTheSignIn(t *testing.T) {
 	if key(nil) == key(before) {
 		t.Error("a visitor's key is a user's key")
 	}
+
+	// Two auth collections can hold a record with the same id, the same
+	// token key and the same token secret. Their users share no list.
+	members := core.NewAuthCollection("members")
+	members.AuthToken.Secret = users.AuthToken.Secret
+	if err := a.Save(members); err != nil {
+		t.Fatal(err)
+	}
+	user, member := core.NewRecord(users), core.NewRecord(members)
+	for _, rec := range []*core.Record{user, member} {
+		rec.Id = "sameid000000000"
+		rec.Set("tokenKey", "the same token key")
+	}
+	if key(user) == key(member) {
+		t.Error("users of two auth collections with the same record id share a key")
+	}
+}
+
+// TestLiveList_PagesJoinAndLeaveWhileRowsChange: pages take and give up
+// seats at one list while its rows change, some of them as the list opens
+// or closes. Run under the race detector, it finds a read or a write of a
+// list outside its locks. A page that joins afterwards has every row, and
+// no list is left open.
+func TestLiveList_PagesJoinAndLeaveWhileRowsChange(t *testing.T) {
+	a, s := listsApp(t, "")
+	src := byTenant(a, "a")
+	key := listKey(src, nil, s.cfg.MaxRows)
+
+	const rows = 40
+	var work sync.WaitGroup
+	work.Go(func() {
+		for i := range rows {
+			rec := core.NewRecord(a.tasks)
+			rec.Set("title", fmt.Sprintf("t-%02d", i))
+			rec.Set("tenant", "a")
+			rec.Set("owner", a.alice.Id)
+			if err := a.Save(rec); err != nil {
+				t.Errorf("save row %d: %v", i, err)
+				return
+			}
+		}
+	})
+	for range 8 {
+		work.Go(func() {
+			for range 25 {
+				mine, err := s.read(src, nil)
+				if err != nil {
+					t.Errorf("read: %v", err)
+					return
+				}
+				ctx, leave := context.WithCancel(context.Background())
+				seat := newListSeat()
+				kicks, err := s.join(key, seat, mine, false, func() (*liveClient, []Row) { return newLiveClient(src, nil, mine), mine })(ctx)
+				if err != nil {
+					leave()
+					t.Errorf("join: %v", err)
+					return
+				}
+				select {
+				case <-kicks:
+					seat.rows()
+				case <-time.After(time.Millisecond):
+				}
+				leave()
+			}
+		})
+	}
+	work.Wait()
+
+	last := openSeat(t, s, src, nil)
+	var want []string
+	for i := range rows {
+		want = append(want, fmt.Sprintf("t-%02d", i))
+	}
+	last.waitTitles(t, fmt.Sprint(want))
+	last.leave()
+	wantLists(t, s, 0, "every page closed")
+	s.lists.mu.Lock()
+	opening := len(s.lists.opening)
+	s.lists.mu.Unlock()
+	if opening != 0 {
+		t.Errorf("%d lists are still marked as opening", opening)
+	}
 }
 
 // TestLiveList_NewTokenSecretSignsOutLists: a new token secret of an auth
