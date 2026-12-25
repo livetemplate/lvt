@@ -25,18 +25,25 @@ const errSignIn = "Wrong email or password."
 // user, or guestPrefix plus the record ID of a guest. A token for any other
 // collection, such as a superuser token, is refused.
 func (s *server) lookupToken(_ context.Context, token string) (string, error) {
+	_, id, err := s.tokenRecord(token)
+	return id, err
+}
+
+// tokenRecord returns the record that token signs in, as the database has
+// it now, with its user ID.
+func (s *server) tokenRecord(token string) (*core.Record, string, error) {
 	rec, err := s.app.FindAuthRecordByToken(token, core.TokenTypeAuth)
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
 	if !s.signsIn(rec) {
-		return "", errors.New("token is not for a collection that signs in")
+		return nil, "", errors.New("token is not for a collection that signs in")
 	}
 	s.secrets.LoadOrStore(rec.Collection().Id, rec.Collection().AuthToken.Secret)
 	if rec.Collection().Name == s.cfg.GuestCollection {
-		return s.guestPrefix() + rec.Id, nil
+		return rec, s.guestPrefix() + rec.Id, nil
 	}
-	return rec.Id, nil
+	return rec, rec.Id, nil
 }
 
 // signsIn reports whether rec is a user or a guest, the records whose
@@ -62,41 +69,67 @@ func signInTopic(collectionID string) string {
 	return signInPrefix + hex.EncodeToString([]byte(collectionID))
 }
 
-// pageUser returns the record that the page of ctx is signed in as, or nil
-// for a visitor. The page first takes the topic of the record's
-// collection, and then its cookie is asked again (signInEnded). In that
-// order no end of a sign-in is missed: one that comes before the topic is
-// held fails the cookie, and a later one closes the topic or the user.
-func (s *server) pageUser(ctx *livetemplate.Context) (*core.Record, error) {
-	rec := s.authRecord(ctx.UserID())
-	if rec != nil {
-		if err := ctx.Subscribe(signInTopic(rec.Collection().Id)); err != nil {
-			return nil, err
+// pageUser returns the record that the page of ctx is signed in as, as the
+// database has it now, or nil for a visitor. Mount, the actions and
+// Page.As all ask it who the page's user is.
+//
+// A WebSocket keeps the user ID that its cookie gave it when it connected,
+// and no hook can be relied on to close it when the sign-in ends: a
+// connection is closable only once it is registered, which is after the
+// cookie was read, and an app's controller can have a Mount of its own.
+// So the cookie that opened the connection is checked each time, against
+// the user's token key and the collection's token secret of that moment.
+// When it no longer signs the user in, the page has no user, and the
+// user's pages are closed so that each runs the authenticator again.
+//
+// A request over HTTP was identified a moment ago and keeps no connection.
+func (s *server) pageUser(ctx *livetemplate.Context) *core.Record {
+	id := ctx.UserID()
+	if id == "" {
+		return nil
+	}
+	r := ctx.ConnectRequest()
+	if ctx.IsHTTP() || r == nil {
+		return s.authRecord(id)
+	}
+	if c, err := r.Cookie(s.cfg.CookieName); err == nil {
+		if rec, recID, err := s.tokenRecord(c.Value); err == nil && recID == id {
+			return rec
 		}
 	}
-	if s.signInEnded(ctx) {
-		return nil, nil
-	}
-	return rec, nil
+	s.closeUser(id)
+	return nil
 }
 
-// signInEnded reports whether the sign-in that gave the page of ctx its
-// user is over, and closes the user's pages when it is. A WebSocket gets
-// its user from its cookie before the connection is registered, and only a
-// registered connection can be closed, so a sign-in that ends in between
-// closes no page. Mount asks the cookie again: by then the connection is
-// registered. A request over HTTP was identified a moment ago and keeps no
-// connection.
-func (s *server) signInEnded(ctx *livetemplate.Context) bool {
-	r := ctx.ConnectRequest()
-	if ctx.UserID() == "" || ctx.IsHTTP() || r == nil {
-		return false
+// pageAccount is pageUser for the account pages: a guest has no account.
+func (s *server) pageAccount(ctx *livetemplate.Context) *core.Record {
+	rec := s.pageUser(ctx)
+	if rec != nil && rec.Collection().Name != s.cfg.AuthCollection {
+		return nil
 	}
-	if id, err := s.auth.Identify(r); err == nil && id == ctx.UserID() {
-		return false
+	return rec
+}
+
+// holdSignIn makes the page of ctx hold the topic of the collection that
+// its user signs in through, which the hooks close for a new token secret
+// and for a deleted collection. The topic comes from the user ID, not from
+// the user's record, so a record that cannot be read leaves no page
+// without it. Mount calls it before pageUser: an end that comes before
+// the topic is held fails the cookie there.
+func (s *server) holdSignIn(ctx *livetemplate.Context) error {
+	id := ctx.UserID()
+	if id == "" {
+		return nil
 	}
-	s.closeUser(ctx.UserID())
-	return true
+	name := s.cfg.AuthCollection
+	if s.cfg.GuestCollection != "" && strings.HasPrefix(id, s.guestPrefix()) {
+		name = s.cfg.GuestCollection
+	}
+	col, err := s.app.FindCachedCollectionByNameOrId(name)
+	if err != nil {
+		return nil // the collection is gone: pageUser finds no sign-in
+	}
+	return ctx.Subscribe(signInTopic(col.Id))
 }
 
 // authRecord returns the signed-in user or guest, or nil when nobody is
@@ -229,14 +262,10 @@ func (s *server) confirmedPassword(ctx *livetemplate.Context) (string, error) {
 type authController struct{ s *server }
 
 func (c *authController) Mount(st State, ctx *livetemplate.Context) (State, error) {
-	user, err := c.s.pageUser(ctx)
-	if err != nil {
+	if err := c.s.holdSignIn(ctx); err != nil {
 		return st, err
 	}
-	if user != nil && user.Collection().Name != c.s.cfg.AuthCollection {
-		user = nil // a guest has no account to show
-	}
-	st.Auth = c.s.authRow(user)
+	st.Auth = c.s.authRow(c.s.pageAccount(ctx))
 	c.s.setLanguage(&st, ctx.ConnectRequest())
 	if col, err := c.s.authCollection(); err == nil {
 		st.CodeSignIn = col.OTP.Enabled

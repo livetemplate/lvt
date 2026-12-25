@@ -43,7 +43,7 @@ func (w *beforeUpgrade) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 type boardServer struct {
 	app  *tests.TestApp
 	s    *server
-	url  string // of the page's WebSocket
+	url  string // of the server's WebSockets, to which a page's name is added
 	auth string // the collection that users sign in to
 	// during, when set, runs once while the next WebSocket upgrades.
 	during atomic.Pointer[func()]
@@ -54,7 +54,7 @@ type boardServer struct {
 	conns   []*websocket.Conn
 }
 
-func newBoardServer(t *testing.T, authCollection string) *boardServer {
+func newBoardServer(t *testing.T, authCollection string, with ...func(*Config)) *boardServer {
 	t.Helper()
 	app, err := tests.NewTestApp()
 	if err != nil {
@@ -84,6 +84,9 @@ func newBoardServer(t *testing.T, authCollection string) *boardServer {
 		AuthCollection: authCollection,
 		Pages:          fstest.MapFS{"board.tmpl": {Data: []byte(`{{define "title"}}Board{{end}}{{define "page"}}<p>{{if .Auth}}signed-in{{else}}visitor{{end}}</p><ul>{{range .Live.board}}<li data-key="{{.id}}">{{.title}}</li>{{end}}</ul>{{end}}`)}},
 		Live:           Queries{"board": Query("race_tasks")},
+	}
+	for _, change := range with {
+		change(&cfg)
 	}
 	router, err := apis.NewRouter(app)
 	if err != nil {
@@ -123,7 +126,7 @@ func newBoardServer(t *testing.T, authCollection string) *boardServer {
 		}
 		t.Error("a list is still running after its page closed")
 	})
-	b.url = "ws" + strings.TrimPrefix(srv.URL, "http") + "/board"
+	b.url = "ws" + strings.TrimPrefix(srv.URL, "http") + "/"
 	return b
 }
 
@@ -155,24 +158,30 @@ func (b *boardServer) user(t *testing.T) (*core.Record, string) {
 // openPage is a page's WebSocket, read in the background: a client that
 // timed out on a read cannot read again.
 type openPage struct {
+	c      *websocket.Conn
 	frames chan []byte
 	closed chan error // why the reading ended
 }
 
-// open opens the page with the token as its cookie, or as a visitor with
+// open opens the board with the token as its cookie, or as a visitor with
 // no token. The server's cleanup closes the page.
 func (b *boardServer) open(t *testing.T, token string) *openPage {
+	t.Helper()
+	return b.openAt(t, "board", token)
+}
+
+func (b *boardServer) openAt(t *testing.T, page, token string) *openPage {
 	t.Helper()
 	hdr := http.Header{}
 	if token != "" {
 		hdr.Set("Cookie", "pb_auth="+token)
 	}
-	c, _, err := websocket.DefaultDialer.Dial(b.url, hdr)
+	c, _, err := websocket.DefaultDialer.Dial(b.url+page, hdr)
 	if err != nil {
 		t.Fatal(err)
 	}
 	b.conns = append(b.conns, c)
-	p := &openPage{frames: make(chan []byte, 64), closed: make(chan error, 1)}
+	p := &openPage{c: c, frames: make(chan []byte, 64), closed: make(chan error, 1)}
 	go func() {
 		for {
 			_, frame, err := c.ReadMessage()
@@ -325,5 +334,113 @@ func TestSignIn_CollectionEndsItsPages(t *testing.T) {
 				t.Errorf("the visitor's page was closed: %v", err)
 			}
 		})
+	}
+}
+
+// TestSignIn_SecretChangedTwice: two new token secrets, one right after
+// the other, close the pages of the old sign-in. A sign-in under the
+// newest secret then holds, until the secret changes again.
+func TestSignIn_SecretChangedTwice(t *testing.T) {
+	b := newBoardServer(t, "members")
+	change := func() {
+		t.Helper()
+		col, err := b.app.FindCollectionByNameOrId("members")
+		if err != nil {
+			t.Fatal(err)
+		}
+		col.AuthToken.Secret = security.RandomString(50)
+		if err := b.app.Save(col); err != nil {
+			t.Fatal(err)
+		}
+	}
+	closedByServer := func(p *openPage, what string) {
+		t.Helper()
+		if _, err := p.sent(3 * time.Second); !websocket.IsCloseError(err, livetemplate.WSCloseByServer) {
+			t.Errorf("%s was not closed by the server: %v", what, err)
+		}
+	}
+
+	_, token := b.user(t)
+	first := b.open(t, token)
+	if _, err := first.sent(500 * time.Millisecond); err != nil {
+		t.Fatalf("the page closed as it opened: %v", err)
+	}
+	change()
+	change()
+	closedByServer(first, "the page of the first sign-in")
+
+	_, token = b.user(t)
+	second := b.open(t, token)
+	if all, err := second.sent(700 * time.Millisecond); err != nil || !bytes.Contains(all, []byte("members-only")) {
+		t.Fatalf("a sign-in under the newest secret got %s and closed with %v", all, err)
+	}
+	change()
+	closedByServer(second, "the page of the second sign-in")
+}
+
+// ownMount is an app's controller with a Mount of its own, which runs none
+// of lvtpb's: the page holds no sign-in topic and no list.
+type ownMount struct {
+	Page
+	ranAs chan string // the record id that each Probe acted as, or ""
+}
+
+func (c *ownMount) Mount(st State, _ *livetemplate.Context) (State, error) { return st, nil }
+
+func (c *ownMount) Probe(st State, ctx *livetemplate.Context) (State, error) {
+	id := ""
+	if auth := c.As(ctx).auth; auth != nil {
+		id = auth.Id
+	}
+	c.ranAs <- id
+	return st, nil
+}
+
+// TestSignIn_EndsForAControllerWithItsOwnMount: a page whose controller has
+// a Mount of its own stops acting as its user when the sign-in ends, and
+// is closed. Nothing but the page's cookie is relied on for that.
+func TestSignIn_EndsForAControllerWithItsOwnMount(t *testing.T) {
+	ctrl := &ownMount{ranAs: make(chan string, 4)}
+	b := newBoardServer(t, "members", func(cfg *Config) {
+		cfg.Pages = fstest.MapFS{"probe.tmpl": {Data: []byte(`{{define "title"}}Probe{{end}}{{define "page"}}<form><button name="Probe">Probe</button></form>{{end}}`)}}
+		cfg.Live = nil
+		cfg.Controllers = map[string]any{"probe": ctrl}
+	})
+	probe := func(p *openPage) string {
+		t.Helper()
+		if err := p.c.WriteMessage(websocket.TextMessage, []byte(`{"action":"Probe"}`)); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case id := <-ctrl.ranAs:
+			return id
+		case <-time.After(3 * time.Second):
+			t.Fatal("the action did not run")
+			return ""
+		}
+	}
+
+	user, token := b.user(t)
+	page := b.openAt(t, "probe", token)
+	if _, err := page.sent(300 * time.Millisecond); err != nil {
+		t.Fatalf("the page closed as it opened: %v", err)
+	}
+	if got := probe(page); got != user.Id {
+		t.Fatalf("while signed in, the action ran as %q, want %q", got, user.Id)
+	}
+
+	col, err := b.app.FindCollectionByNameOrId("members")
+	if err != nil {
+		t.Fatal(err)
+	}
+	col.AuthToken.Secret = security.RandomString(50)
+	if err := b.app.Save(col); err != nil {
+		t.Fatal(err)
+	}
+	if got := probe(page); got != "" {
+		t.Errorf("after a new token secret, the action ran as %q", got)
+	}
+	if _, err := page.sent(3 * time.Second); !websocket.IsCloseError(err, livetemplate.WSCloseByServer) {
+		t.Errorf("the page was not closed by the server: %v", err)
 	}
 }

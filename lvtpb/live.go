@@ -123,10 +123,10 @@ func (p *Page) sources() []source {
 }
 
 func (p *Page) Mount(st State, ctx *livetemplate.Context) (State, error) {
-	auth, err := p.s.pageUser(ctx)
-	if err != nil {
+	if err := p.s.holdSignIn(ctx); err != nil {
 		return st, err
 	}
+	auth := p.s.pageUser(ctx)
 	st.Auth = p.s.authRow(auth)
 	st.Guest = auth != nil && p.s.cfg.GuestCollection != "" && auth.Collection().Name == p.s.cfg.GuestCollection
 	p.s.setLanguage(&st, ctx.ConnectRequest())
@@ -221,7 +221,7 @@ func (p *Page) ShowMore(st State, ctx *livetemplate.Context) (State, error) {
 	}
 	src := bind(srcs[i], p.pathParams(ctx.ConnectRequest()))
 	n := min(p.s.window(src, st)+src.pageSize, p.s.cfg.MaxRows)
-	return st, p.show(ctx, &st, src, p.s.authRecord(ctx.UserID()), n)
+	return st, p.show(ctx, &st, src, p.s.pageUser(ctx), n)
 }
 
 // checkLiveRule refuses a rule that reads the request's headers, query or

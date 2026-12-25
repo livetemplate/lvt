@@ -42,7 +42,7 @@ type Records struct {
 // visitor's address and headers: from the post, or over the WebSocket from
 // the request that opened it.
 func (p *Page) As(ctx *livetemplate.Context) Records {
-	return Records{s: p.s, auth: p.s.authRecord(ctx.UserID()), from: ctx.ConnectRequest()}
+	return Records{s: p.s, auth: p.s.pageUser(ctx), from: ctx.ConnectRequest()}
 }
 
 // Find returns the rows of collection that the list rule lets the user see

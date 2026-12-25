@@ -117,7 +117,7 @@ func recordOf(m core.Model) *core.Record {
 // one that its open sign-ins were made under, and remembers it. A
 // collection that nobody signed in to since the server started has no open
 // sign-ins: lookupToken notes the secret before a page gets its user, and
-// a page that connects while the secret changes is closed by signInEnded.
+// a page that connects while the secret changes has no user (pageUser).
 func (s *server) newSecret(col *core.Collection) bool {
 	if !col.IsAuth() {
 		return false
