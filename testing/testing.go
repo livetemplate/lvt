@@ -270,10 +270,14 @@ type DockerChromeContext struct {
 
 // SetupDockerChrome starts a Docker Chrome container and returns a chromedp context.
 // Call cleanup() when done to stop the container and cancel the context.
-func SetupDockerChrome(t *testing.T, timeout time.Duration) (*DockerChromeContext, func()) {
+//
+// Chrome sees only the files of its container. To choose a file in an input, mount
+// its folder with "/host/files:/files:ro", and then use
+// chromedp.SetUploadFiles("input", []string{"/files/a.txt"}).
+func SetupDockerChrome(t *testing.T, timeout time.Duration, mounts ...string) (*DockerChromeContext, func()) {
 	t.Helper()
 
-	chromePort, err := StartDockerChromeOnFreePort(t)
+	chromePort, err := StartDockerChromeOnFreePort(t, mounts...)
 	if err != nil {
 		t.Fatalf("Failed to start Docker Chrome: %v", err)
 	}
