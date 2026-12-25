@@ -200,6 +200,9 @@ type server struct {
 	live liveClients
 	// lists holds the live lists that are open, each shared by its pages.
 	lists liveLists
+	// secrets holds, by the id of an auth collection, the token secret
+	// that its open sign-ins were made under.
+	secrets sync.Map
 }
 
 // recordRoutes is the handler that page writes go through: PocketBase's

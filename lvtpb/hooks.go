@@ -6,8 +6,9 @@ import (
 )
 
 // bindHooks ends a user's open pages when their token stops being valid: a
-// new tokenKey (a password change or reset) or a deleted account. The pages
-// reconnect and the authenticator signs them out. It also rechecks rows
+// new tokenKey (a password change or reset), a deleted account, or a new
+// token secret or the deletion of the collection that they signed in to. The
+// pages reconnect and the authenticator signs them out. It also rechecks rows
 // that an update or delete may hide from a page, and keeps the user and the
 // rules of the open lists current. PocketBase runs these hooks only after
 // the change commits.
@@ -50,11 +51,33 @@ func (s *server) bindHooks() {
 	})
 	// A collection's rules decide which rows a user may see, so a changed
 	// collection reads its open lists again. A new token secret ends every
-	// sign-in of an auth collection, and so does deleting the collection.
+	// sign-in of an auth collection, and so does deleting the collection:
+	// the lists of its users read as a visitor, and their pages close.
 	s.app.OnCollectionAfterUpdateSuccess().BindFunc(func(e *core.CollectionEvent) error {
 		s.signOutCollection(e.Collection, false)
+		if s.newSecret(e.Collection) {
+			ids, err := s.signedInIDs(s.app, e.Collection)
+			if err != nil {
+				s.app.Logger().Error("lvtpb: close pages after a new token secret", "collection", e.Collection.Name, "error", err)
+			}
+			s.closeUsers(ids)
+		}
 		s.rereadCollection(e.Collection)
 		return e.Next()
+	})
+	// The ids of a deleted collection's records are gone with it, so they
+	// are read before the delete.
+	s.app.OnCollectionDelete().BindFunc(func(e *core.CollectionEvent) error {
+		ids, idsErr := s.signedInIDs(e.App, e.Collection)
+		if err := e.Next(); err != nil {
+			return err
+		}
+		if idsErr != nil {
+			s.app.Logger().Error("lvtpb: close pages of a deleted collection", "collection", e.Collection.Name, "error", idsErr)
+		}
+		s.secrets.Delete(e.Collection.Id)
+		s.closeUsers(ids)
+		return nil
 	})
 	s.app.OnCollectionAfterDeleteSuccess().BindFunc(func(e *core.CollectionEvent) error {
 		s.signOutCollection(e.Collection, true)
@@ -106,12 +129,55 @@ func recordOf(m core.Model) *core.Record {
 	return nil
 }
 
+// newSecret reports whether col's token secret is another one than the
+// one that its open sign-ins were made under, and remembers it. A
+// collection that nobody signed in to since the server started has no open
+// sign-ins.
+func (s *server) newSecret(col *core.Collection) bool {
+	if !col.IsAuth() {
+		return false
+	}
+	old, had := s.secrets.Swap(col.Id, col.AuthToken.Secret)
+	return had && old != col.AuthToken.Secret
+}
+
+// signedInIDs returns the user ID of every record of col, as lookupToken
+// gives it to a page, or none when col signs nobody in.
+func (s *server) signedInIDs(app core.App, col *core.Collection) ([]string, error) {
+	prefix := ""
+	switch col.Name {
+	case s.cfg.AuthCollection:
+	case s.cfg.GuestCollection:
+		prefix = s.guestPrefix()
+	default:
+		return nil, nil
+	}
+	var ids []string
+	if err := app.DB().Select("id").From(col.Name).Column(&ids); err != nil {
+		return nil, err
+	}
+	for i, id := range ids {
+		ids[i] = prefix + id
+	}
+	return ids, nil
+}
+
 // closeUser ends every open page of the user, so each reconnects and runs
 // the authenticator again.
-func (s *server) closeUser(id string) {
-	for _, h := range s.allHandlers() {
-		if err := h.Close(livetemplate.UserTopic(id), "signed out"); err != nil {
-			s.app.Logger().Error("lvtpb: close pages", "user", id, "error", err)
+func (s *server) closeUser(id string) { s.closeUsers([]string{id}) }
+
+// closeUsers ends every open page of each user in ids.
+func (s *server) closeUsers(ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	handlers := s.allHandlers()
+	for _, id := range ids {
+		topic := livetemplate.UserTopic(id)
+		for _, h := range handlers {
+			if err := h.Close(topic, "signed out"); err != nil {
+				s.app.Logger().Error("lvtpb: close pages", "user", id, "error", err)
+			}
 		}
 	}
 }

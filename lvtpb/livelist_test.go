@@ -427,6 +427,45 @@ func TestLiveList_UserIsReadWhenTheListOpens(t *testing.T) {
 	}
 }
 
+// TestListKey_HoldsTheSignIn: a list's key names the sign-in that its user
+// was read under, so pages share a list only under one token key and one
+// token secret. The key holds neither of them in the clear.
+func TestListKey_HoldsTheSignIn(t *testing.T) {
+	a, s := listsApp(t, "")
+	src := byTenant(a, "a")
+	key := func(rec *core.Record) string { return listKey(src, rec, s.cfg.MaxRows) }
+	before := loadAlice(t, a)
+	if key(before) != key(loadAlice(t, a)) {
+		t.Error("two reads of one user under one sign-in have different keys")
+	}
+	if strings.Contains(key(before), before.TokenKey()) || strings.Contains(key(before), before.Collection().AuthToken.Secret) {
+		t.Error("the key holds the token key or the token secret in the clear")
+	}
+	reset := loadAlice(t, a)
+	reset.RefreshTokenKey()
+	if err := a.Save(reset); err != nil {
+		t.Fatal(err)
+	}
+	if key(before) == key(loadAlice(t, a)) {
+		t.Error("the key is the same after the user's token key changed")
+	}
+	before = loadAlice(t, a)
+	users, err := a.FindCollectionByNameOrId("users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	users.AuthToken.Secret = security.RandomString(50)
+	if err := a.Save(users); err != nil {
+		t.Fatal(err)
+	}
+	if key(before) == key(loadAlice(t, a)) {
+		t.Error("the key is the same after the collection's token secret changed")
+	}
+	if key(nil) == key(before) {
+		t.Error("a visitor's key is a user's key")
+	}
+}
+
 // TestLiveList_NewTokenSecretSignsOutLists: a new token secret of an auth
 // collection ends every sign-in of its users. Their open lists read as a
 // visitor at once, also a routed list, which PocketBase's broker does not

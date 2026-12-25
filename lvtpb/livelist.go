@@ -2,6 +2,8 @@ package lvtpb
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"reflect"
 	"slices"
@@ -68,10 +70,16 @@ type liveLists struct {
 // listKey names the rows that a list shows to a user: pages with the same
 // key show the same rows. It holds everything a read depends on: the
 // collection, the query with its bound values, the window, and the user.
+//
+// The user's sign-in is part of the key, as a digest of the token key and
+// the collection's token secret. After a password change or a new token
+// secret, a page that read the user before shares no list with a page of
+// the user's next sign-in.
 func listKey(src source, auth *core.Record, window int) string {
 	user := ""
 	if auth != nil {
-		user = userKey(auth)
+		signIn := sha256.Sum256([]byte(auth.TokenKey() + "\n" + auth.Collection().AuthToken.Secret))
+		user = userKey(auth) + "/" + hex.EncodeToString(signIn[:8])
 	}
 	key, _ := json.Marshal([]any{src.col.Id, src.filter, src.params, src.sort, src.expand, window, user})
 	return string(key)

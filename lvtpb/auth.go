@@ -32,6 +32,7 @@ func (s *server) lookupToken(_ context.Context, token string) (string, error) {
 	if !s.signsIn(rec) {
 		return "", errors.New("token is not for a collection that signs in")
 	}
+	s.secrets.LoadOrStore(rec.Collection().Id, rec.Collection().AuthToken.Secret)
 	if rec.Collection().Name == s.cfg.GuestCollection {
 		return s.guestPrefix() + rec.Id, nil
 	}
