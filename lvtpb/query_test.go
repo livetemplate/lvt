@@ -203,10 +203,12 @@ func TestQuery_RuleAndFilterShareARelation(t *testing.T) {
 		t.Errorf("read as alice = %v, want [alice-work]", got)
 	}
 
-	// A new row reaches the open page through the broker's rule check and
-	// the same rule and filter, with the filter's placeholder value, which
-	// the broker itself cannot bind.
+	// A new row reaches the open page through lvtpb's hooks, since the
+	// broker cannot bind the filter's placeholder value. The filter reads a
+	// relation, so no term of it can be checked without a query: the page
+	// reads the new row under the same rule and filter.
 	a.bindBroker(t)
+	s.bindHooks()
 	page := openLive(t, s, source{name: "work", col: a.tasks, filter: "list.name = {:name}", params: []dbx.Params{{"name": "work"}}}, a.alice)
 	work, err := a.FindFirstRecordByData(lists, "name", "work")
 	if err != nil {
@@ -248,15 +250,16 @@ func TestQuery_HiddenFieldInRuleNotFilter(t *testing.T) {
 
 // TestQuery_TopicKeepsFilterWithoutPlaceholders: a list subscribes with its
 // filter unless the filter has placeholders, also on a page whose path
-// values bind is given for every list.
+// values bind is given for every list. A list whose filter has placeholders
+// does not subscribe at all: the hooks route its changes.
 func TestQuery_TopicKeepsFilterWithoutPlaceholders(t *testing.T) {
 	col := core.NewBaseCollection("tasks")
 	plain := bind(source{col: col, filter: "done = false"}, map[string]string{"code": "alpha"})
-	if !strings.Contains(plain.topic(), "options=") {
-		t.Errorf("a filter with no placeholder lost its broker filter: %s", plain.topic())
+	if !strings.Contains(plain.topic(), "options=") || plain.routed() {
+		t.Errorf("a filter with no placeholder lost its broker filter: %q", plain.topic())
 	}
 	coded := bind(source{col: col, filter: "code = {:code}"}, map[string]string{"code": "alpha"})
-	if strings.Contains(coded.topic(), "options=") {
-		t.Errorf("a filter with a placeholder went to the broker: %s", coded.topic())
+	if coded.topic() != "" || !coded.routed() {
+		t.Errorf("a filter with a placeholder went to the broker: %q", coded.topic())
 	}
 }

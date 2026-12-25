@@ -196,9 +196,13 @@ type server struct {
 	// srv serves the app; page writes go through its handler.
 	srv *http.Server
 
-	liveCols liveCounts
-	// viewCols counts the collections that the views on open pages read.
-	viewCols liveCounts
+	// live holds the clients of the open lists, for the hooks.
+	live liveClients
+	// lists holds the live lists that are open, each shared by its pages.
+	lists liveLists
+	// secrets holds, by the id of an auth collection, the token secret
+	// that its open sign-ins were made under.
+	secrets sync.Map
 }
 
 // recordRoutes is the handler that page writes go through: PocketBase's
@@ -444,7 +448,7 @@ func (s *server) handler(key, page string, ctrl any) (livetemplate.LiveHandler, 
 	opts := []livetemplate.Option{
 		livetemplate.WithParseFS(s.pages, "layout.tmpl", page+".tmpl"),
 		livetemplate.WithAuthenticator(s.auth),
-		livetemplate.WithTopicACL(allowRemountTopic),
+		livetemplate.WithTopicACL(allowOwnTopic),
 	}
 	if pg, ok := ctrl.(pager); ok {
 		opts = append(opts, s.uploadOptions(pg.lvtpbPage().collection)...)

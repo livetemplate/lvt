@@ -230,6 +230,36 @@ func TestLive_PasswordChangeEndsOtherSessions(t *testing.T) {
 	}
 }
 
+// TestLive_NewTokenSecretEndsSessions: a new token secret of the users
+// collection ends every sign-in made under the old one. An open page
+// closes at once, and when its client reconnects the page shows the user
+// signed out, with none of their rows.
+func TestLive_NewTokenSecretEndsSessions(t *testing.T) {
+	s := startServer(t)
+	aliceTok, aliceID := s.signInAPI(t, "users", alice, alicePw)
+	s.addTask(t, aliceTok, aliceID, "alice-task")
+
+	b := newBrowser(t, startChrome(t))
+	openTasks(t, b, s, alice, alicePw)
+	if err := chromedp.Run(b.ctx, e2etest.WaitForText(`#tasks`, "alice-task", 10*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
+	adminTok, _ := s.signInAPI(t, "_superusers", admin, adminPw)
+	s.api(t, http.MethodPatch, "/api/collections/users", adminTok, map[string]any{
+		"authToken": map[string]any{"secret": strings.Repeat("new-secret-", 5)},
+	})
+	if !b.waitClosed("tab1", 5*time.Second) {
+		t.Fatal("the page's WebSocket did not close after the token secret changed")
+	}
+	if err := chromedp.Run(b.ctx,
+		e2etest.WaitForText(`nav`, "Sign in", 30*time.Second),
+		waitNoText(`#tasks`, "alice-task", 5*time.Second),
+	); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestAccounts_PasswordReset: the email link opens lvtpb's reset page, and
 // the new password works.
 func TestAccounts_PasswordReset(t *testing.T) {
