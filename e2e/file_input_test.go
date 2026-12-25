@@ -292,6 +292,39 @@ func TestFileInputOfDifferentRecord(t *testing.T) {
 		tab.WaitText(t, "#got", "")
 	})
 
+	// The browser reads the first page, so it also pairs the fields of a table with their form.
+	for _, c := range []struct{ name, start, end string }{
+		{"a form in a table", `<table><form method="post" action="/{{if .Bad}}2{{else}}1{{end}}"><tr><td>`, `</td></tr></form></table>`},
+		{"a row in a row with the key of the record", `<div data-key="{{if .Bad}}2{{else}}1{{end}}"><form method="post"><div data-key="photo">`, `</div></form></div>`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tab, _ := openFileForm(t, c.start+`<input type="file" name="photo" class="{{if .Bad}}bad{{end}}">`+c.end, livetemplate.UploadConfig{})
+			chooseFile(t, tab, "[type=file]", "a.txt")
+			tab.Click(t, "[name=mark]")
+			tab.WaitFor(t, `!!document.querySelector(".bad")`)
+			waitNoFile(t, tab, "[type=file]")
+		})
+	}
+
+	t.Run("an upload that waits for the submit", func(t *testing.T) {
+		tab, _ := openFileForm(t, `<form method="post">`+id+`
+			<input type="file" id="file" lvt-upload="doc" class="{{if .Bad}}bad{{end}}"> <button name="save">Save</button>
+		</form>`, livetemplate.UploadConfig{})
+		chooseFile(t, tab, "#file", "a.txt")
+		if _, err := tab.WS.WaitForMessage("entry_id", 10*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		tab.Click(t, "[name=mark]")
+		tab.WaitFor(t, `!!document.querySelector("#file.bad")`)
+		checkFile(t, tab, "#file", "")
+		tab.Click(t, "[name=save]")
+		tab.WaitText(t, "#saves", "1")
+		time.Sleep(500 * time.Millisecond) // for an upload that starts after all
+		if n := tab.WS.CountMatching("upload_chunk"); n != 0 {
+			t.Error("the submit of record 2 sent the file of record 1")
+		}
+	})
+
 	t.Run("the next row of a list without keys", func(t *testing.T) {
 		const row = `<li><form method="post" enctype="multipart/form-data">
 			<input type="file" name="photo" aria-label="Photo of %[1]s"> <button name="save" id="%[1]s">Save</button></form></li>`
@@ -423,6 +456,40 @@ func TestFileInputOfForm(t *testing.T) {
 			t.Errorf("the submit sent no message, so it went as a request with a file")
 		}
 	})
+}
+
+// TestReplacedFile: the user selects a second file, and only this one goes.
+func TestReplacedFile(t *testing.T) {
+	tab, _ := openFileForm(t, `<form method="post">
+		<input type="file" id="file" lvt-upload="doc"> <button name="save">Save</button>
+	</form>`, livetemplate.UploadConfig{})
+	chooseFile(t, tab, "#file", "a.txt")
+	chooseFile(t, tab, "#file", "b.txt")
+	checkFile(t, tab, "#file", "b.txt")
+	tab.Run(t, "wait for both answers", chromedp.Sleep(500*time.Millisecond))
+	tab.Click(t, "[name=save]")
+	tab.WaitText(t, "#uploaded", "b.txt=two")
+	waitNoFile(t, tab, "#file")
+	tab.NoConsoleErrors(t)
+}
+
+// TestFieldWithNameOfMember: a field hides the member of its form that has its name.
+// The page still works, also with a file in the form.
+func TestFieldWithNameOfMember(t *testing.T) {
+	for _, name := range []string{"parentElement", "parentNode", "matches", "contains", "children"} {
+		t.Run(name, func(t *testing.T) {
+			tab, _ := openFileForm(t, `<form method="post" enctype="multipart/form-data"><input name="`+name+`">
+				<input type="file" id="file" name="photo" class="{{if .Bad}}bad{{end}}"> <button name="save">Save</button>
+			</form>`, livetemplate.UploadConfig{})
+			chooseFile(t, tab, "#file", "a.txt")
+			tab.Click(t, "[name=mark]")
+			tab.WaitFor(t, `!!document.querySelector("#file.bad")`)
+			checkFile(t, tab, "#file", "a.txt")
+			tab.Click(t, "[name=save]")
+			tab.WaitText(t, "#got", "a.txt=one")
+			tab.NoConsoleErrors(t)
+		})
+	}
 }
 
 // TestSubmitDuringUpload: a submit while the upload runs does not start it again.
