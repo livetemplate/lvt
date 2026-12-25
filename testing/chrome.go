@@ -286,13 +286,14 @@ func StartDockerChrome(t *testing.T, debugPort int) error {
 // StartDockerChromeOnFreePort starts the chromedp headless-shell Docker
 // container on a host port that Docker picks, and returns that port. Docker
 // picks and binds the port in one step, so no other process can take it in
-// between. Stop the container with StopDockerChrome(t, port).
+// between. Stop the container with StopDockerChrome(t, port). Each mount is a
+// value of docker's -v flag.
 //
 // It can skip or fail the test (no Docker, or a failed image pull), so call it
 // from the test goroutine. To start several containers from other goroutines,
 // start one from the test goroutine first: the image is then present and the
 // later calls only log.
-func StartDockerChromeOnFreePort(t *testing.T) (int, error) {
+func StartDockerChromeOnFreePort(t *testing.T, mounts ...string) (int, error) {
 	t.Helper()
 	ensureChromeImage(t)
 
@@ -303,7 +304,7 @@ func StartDockerChromeOnFreePort(t *testing.T) (int, error) {
 	pendingName := fmt.Sprintf("%spending-%d-%d", chromeContainerPrefix, os.Getpid(), time.Now().UnixNano())
 
 	t.Log("Starting Chrome headless Docker container...")
-	if err := runChromeContainer(pendingName, "9222"); err != nil {
+	if err := runChromeContainer(pendingName, "9222", mounts...); err != nil {
 		return 0, err
 	}
 	remove := func(name string) {
@@ -406,10 +407,12 @@ func ensureChromeImage(t *testing.T) {
 // runChromeContainer starts a detached Chrome container. portMapping is the
 // value of docker's -p flag: "<host>:9222" for a fixed host port, or "9222"
 // to let Docker pick the host port.
-func runChromeContainer(containerName, portMapping string) error {
+func runChromeContainer(containerName, portMapping string, mounts ...string) error {
 	// Run in detached mode (-d) to avoid I/O wait, --rm for auto-cleanup.
 	//
-	// Resource limits: --memory 512m guards runaway containers; --shm-size
+	// Resource limits: --memory 1g guards runaway containers. A page with
+	// 10,000 rows needs about 550 MB, and above the limit the tab dies and
+	// the test waits until its timeout. --shm-size
 	// 256m bumps the default 64m /dev/shm so renderers don't crash under
 	// high-frequency DOM updates. CPU is intentionally uncapped — the
 	// previous --cpus 0.5 caused server-pushed renders (TriggerAction-
@@ -427,10 +430,14 @@ func runChromeContainer(containerName, portMapping string) error {
 	//
 	// --disable-gpu: the container has no GPU, and Chrome's software one can
 	// freeze a page for about 4.5s, longer than many waits.
-	cmd := exec.Command("docker", "run", "-d",
+	args := []string{"run", "-d"}
+	for _, mount := range mounts {
+		args = append(args, "-v", mount)
+	}
+	cmd := exec.Command("docker", append(args,
 		"--rm",
 		"--label", ContainerOwnerLabel(),
-		"--memory", "512m",
+		"--memory", "1g",
 		"--shm-size", "256m",
 		"-p", portMapping,
 		"--name", containerName,
@@ -441,7 +448,7 @@ func runChromeContainer(containerName, portMapping string) error {
 		"--disable-renderer-backgrounding",
 		"--disable-backgrounding-occluded-windows",
 		"--disable-features=IntensiveWakeUpThrottling",
-	)
+	)...)
 
 	// CombinedOutput closes the pipes, which avoids an I/O wait. Docker
 	// writes the reason for a failed start (for example a port that is
