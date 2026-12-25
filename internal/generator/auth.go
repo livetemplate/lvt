@@ -28,17 +28,7 @@ type AuthConfig struct {
 
 // ModelName is the name that sqlc gives to the struct of one row of the table,
 // such as AdminUser for admin_users.
-func (c *AuthConfig) ModelName() string {
-	name := ""
-	for part := range strings.SplitSeq(singularize(c.TableName), "_") {
-		if part == "id" {
-			name += "ID"
-		} else if part != "" {
-			name += strings.ToUpper(part[:1]) + part[1:]
-		}
-	}
-	return name
-}
+func (c *AuthConfig) ModelName() string { return modelName(c.TableName) }
 
 func GenerateAuth(projectRoot string, authConfig *AuthConfig) error {
 	// Apply defaults if not set
@@ -50,6 +40,11 @@ func GenerateAuth(projectRoot string, authConfig *AuthConfig) error {
 	}
 	if !authConfig.EnablePassword {
 		authConfig.EnablePasswordReset = false
+	}
+
+	// A second run would add the same tables and queries again
+	if _, err := os.Stat(filepath.Join(projectRoot, "app", "auth", "auth.go")); err == nil {
+		return fmt.Errorf("authentication is already set up (app/auth/auth.go exists)")
 	}
 
 	// Load project config to get the kit
@@ -419,7 +414,7 @@ func GenerateAuth(projectRoot string, authConfig *AuthConfig) error {
 		}
 
 		// Update existing resource tests to include authentication
-		if err := UpdateResourceTestsForAuth(projectRoot); err != nil {
+		if err := UpdateResourceTestsForAuth(projectRoot, authConfig); err != nil {
 			fmt.Printf("⚠️  Could not update resource tests for auth: %v\n", err)
 			fmt.Println("   Resource tests may need to be updated manually to authenticate")
 		}

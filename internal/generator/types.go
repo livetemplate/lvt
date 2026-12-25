@@ -4,6 +4,7 @@ import (
 	"strings"
 	"text/template"
 
+	"github.com/jinzhu/inflection"
 	"github.com/livetemplate/lvt/internal/kits"
 	"github.com/livetemplate/lvt/internal/parser"
 	"golang.org/x/text/cases"
@@ -35,6 +36,7 @@ func FieldDataFromFields(fields []parser.Field) []FieldData {
 type ResourceData struct {
 	PackageName          string
 	ModuleName           string
+	MainPackage          string // Package of the app's main.go (e.g., "./cmd/myapp")
 	ResourceName         string // Input name, capitalized (e.g., "Users" or "User")
 	ResourceNameLower    string // Input name, lowercase (e.g., "users" or "user")
 	ResourceNameSingular string // Singular, capitalized (e.g., "User")
@@ -136,6 +138,36 @@ type AppData struct {
 	DevMode      bool          // Use local client library instead of CDN
 	CSSFramework string        // CSS framework name for home page (for backward compatibility)
 	Styles       string        // Style adapter: "tailwind", "unstyled"
+}
+
+// ModelName is the name that sqlc gives to the struct of one row of the table.
+func (d ResourceData) ModelName() string { return modelName(d.TableName) }
+
+// modelName is the name that sqlc gives to the struct of one row of a table,
+// such as OrderItem for order_items. The singular comes from the same package
+// as in sqlc, with the exceptions that sqlc makes, because singularize gives
+// another word for some names, such as "movy" for movies.
+func modelName(table string) string {
+	singular := ""
+	switch strings.ToLower(table) {
+	case "campus", "meta", "metadata":
+		singular = table
+	case "calories":
+		singular = "calorie"
+	case "waves":
+		singular = "wave"
+	default:
+		singular = inflection.Singular(table)
+	}
+	name := ""
+	for part := range strings.SplitSeq(singular, "_") {
+		if part == "id" {
+			name += "ID"
+		} else if part != "" {
+			name += strings.ToUpper(part[:1]) + part[1:]
+		}
+	}
+	return name
 }
 
 var funcMap = template.FuncMap{

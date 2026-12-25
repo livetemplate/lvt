@@ -2,10 +2,13 @@ package generator
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
+	"go/format"
 	"os"
 	"path/filepath"
 	"strings"
+	"text/template"
 )
 
 // RouteInfo contains information about a route to be injected
@@ -164,7 +167,7 @@ func insertLine(lines []string, index int, line string) []string {
 // UpdateResourceTestsForAuth updates existing resource test files to include authentication.
 // This is called when auth is generated to ensure existing resource tests still work
 // with the newly protected routes.
-func UpdateResourceTestsForAuth(projectRoot string) error {
+func UpdateResourceTestsForAuth(projectRoot string, authConfig *AuthConfig) error {
 	appDir := filepath.Join(projectRoot, "app")
 
 	// Find all test files in app subdirectories
@@ -195,7 +198,7 @@ func UpdateResourceTestsForAuth(projectRoot string) error {
 			}
 
 			testPath := filepath.Join(resourceDir, file.Name())
-			if err := updateTestFileForAuth(testPath); err != nil {
+			if err := updateTestFileForAuth(testPath, authConfig); err != nil {
 				// Log but don't fail - some tests might not need updating
 				fmt.Printf("   Note: Could not update %s: %v\n", testPath, err)
 			}
@@ -205,106 +208,125 @@ func UpdateResourceTestsForAuth(projectRoot string) error {
 	return nil
 }
 
-// updateTestFileForAuth modifies a test file to include authentication
-func updateTestFileForAuth(testPath string) error {
+// updateTestFileForAuth makes the WebSocket test in a file sign in first.
+func updateTestFileForAuth(testPath string, authConfig *AuthConfig) error {
 	content, err := os.ReadFile(testPath)
 	if err != nil {
 		return err
 	}
+	src := string(content)
 
-	testContent := string(content)
-
-	// Skip if already has auth (idempotent)
-	if strings.Contains(testContent, "cookiejar") || strings.Contains(testContent, "testEmail") {
+	// Skip a test that signs in already, and one without a WebSocket
+	const dialer = "websocket.Dialer{}"
+	if strings.Contains(src, "cookiejar") || !strings.Contains(src, dialer) {
 		return nil
 	}
-
-	// Skip if doesn't have WebSocket tests
-	if !strings.Contains(testContent, "websocket.Dialer") {
-		return nil
+	for _, name := range []string{"serverURL", "serverLogs"} {
+		if !strings.Contains(src, name) {
+			return fmt.Errorf("the test has no %s to sign in with", name)
+		}
 	}
 
-	// Add cookiejar import
-	if strings.Contains(testContent, "\"net/http\"") && !strings.Contains(testContent, "\"net/http/cookiejar\"") {
-		testContent = strings.Replace(testContent,
-			"\"net/http\"",
-			"\"net/http\"\n\t\"net/http/cookiejar\"\n\t\"net/url\"",
-			1)
+	src = strings.Replace(src, dialer, "websocket.Dialer{Jar: signIn(t, serverURL, serverLogs)}", 1)
+	imports := []string{"fmt", "net/http", "net/http/cookiejar", "net/url"}
+	if authConfig.EnableEmailConfirm || !authConfig.EnablePassword { // opens a link from a mail
+		imports = append(imports, "regexp")
 	}
-
-	// Find the pattern where server is ready and add auth before WebSocket connection
-	// Look for: t.Log("Server is up, trying to connect WebSocket...")
-	serverReadyMarker := "t.Log(\"Server is up, trying to connect WebSocket...\")"
-	if !strings.Contains(testContent, serverReadyMarker) {
-		return nil // Can't find the marker, skip
+	for _, pkg := range imports {
+		if line := fmt.Sprintf("\t%q\n", pkg); !strings.Contains(src, line) {
+			src = strings.Replace(src, "import (\n", "import (\n"+line, 1)
+		}
 	}
+	buf := bytes.NewBufferString(src)
+	if err := signInTemplate.Execute(buf, authConfig); err != nil {
+		return err
+	}
+	formatted, err := format.Source(buf.Bytes())
+	if err != nil {
+		return fmt.Errorf("the test does not parse after the change: %w", err)
+	}
+	return os.WriteFile(testPath, formatted, 0644)
+}
 
-	authCode := `t.Log("Server is up, registering test user...")
+// usersAuthConfig reads from app/auth how a user of the table users signs in.
+func usersAuthConfig(projectRoot string) (*AuthConfig, error) {
+	src, err := os.ReadFile(filepath.Join(projectRoot, "app", "auth", "auth.go"))
+	if err != nil {
+		return nil, err
+	}
+	return &AuthConfig{
+		TableName:          "users",
+		EnablePassword:     bytes.Contains(src, []byte("func PasswordLoginHandler(")),
+		EnableEmailConfirm: bytes.Contains(src, []byte("func ConfirmEmailHandler(")),
+	}, nil
+}
 
-	// Create HTTP client with cookie jar for session management
+// signInTemplate is the function that a resource test signs in with. It goes the
+// way that the options of "lvt gen auth" leave open to a user: a password, after
+// the link in the confirmation mail if there is one, or else a magic link.
+var signInTemplate = template.Must(template.New("signIn").Parse(`
+// signIn makes a user, as a person with a browser does, and returns the cookies
+// of the session. The app writes its mails to the log.
+func signIn(t *testing.T, serverURL string, serverLogs fmt.Stringer) http.CookieJar {
+	t.Helper()
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatalf("Failed to create cookie jar: %v", err)
 	}
 	client := &http.Client{Jar: jar}
 
-	// Register a test user via LiveTemplate handler
-	testEmail := fmt.Sprintf("test%d@example.com", time.Now().UnixNano())
-	testPassword := "TestPassword123!"
-
-	registerData := url.Values{
-		"action":   {"register"},
-		"email":    {testEmail},
-		"password": {testPassword},
+	submit := func(path string, form url.Values) {
+		t.Helper()
+		resp, err := client.PostForm(serverURL+path, form)
+		if err != nil {
+			t.Fatalf("Failed to submit %s: %v", path, err)
+		}
+		resp.Body.Close()
 	}
-	resp, err := client.PostForm(serverURL+"/auth", registerData)
+{{- if or .EnableEmailConfirm (not .EnablePassword) }}
+	openLink := func(path string) {
+		t.Helper()
+		link := regexp.MustCompile(regexp.QuoteMeta(path) + "\\?token=\\S+")
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			if found := link.FindString(serverLogs.String()); found != "" {
+				resp, err := client.Get(serverURL + found)
+				if err != nil {
+					t.Fatalf("Failed to open %s: %v", path, err)
+				}
+				resp.Body.Close()
+				return
+			}
+		}
+		t.Fatalf("No mail with a link to %s\nServer logs:\n%s", path, serverLogs.String())
+	}
+{{- end }}
+
+	const email = "test@example.com"
+{{- if .EnablePassword }}
+	const password = "TestPassword123!"
+	submit("/auth", url.Values{"lvt-action": {"Register"}, "email": {email}, "password": {password}})
+{{- if .EnableEmailConfirm }}
+	openLink("/auth/confirm")
+{{- end }}
+	submit("/auth/login", url.Values{"email": {email}, "password": {password}})
+{{- else }}
+	submit("/auth", url.Values{"lvt-action": {"MagicLink"}, "email": {email}})
+	openLink("/auth/magic")
+{{- end }}
+
+	home, err := url.Parse(serverURL)
 	if err != nil {
-		t.Fatalf("Failed to register: %v", err)
+		t.Fatalf("Failed to parse %s: %v", serverURL, err)
 	}
-	resp.Body.Close()
-
-	// Login via HTTP endpoint (sets session cookie properly)
-	loginData := url.Values{
-		"email":    {testEmail},
-		"password": {testPassword},
-	}
-	resp, err = client.PostForm(serverURL+"/auth/login", loginData)
-	if err != nil {
-		t.Fatalf("Failed to login: %v", err)
-	}
-	resp.Body.Close()
-
-	t.Log("User registered and logged in, connecting WebSocket...")
-
-	// Connect WebSocket with session cookie from jar
-	dialer := websocket.Dialer{Jar: jar}
-	conn, resp, err := dialer.Dial(wsURL, nil)`
-
-	// Replace the old connection code
-	oldConnCode := `t.Log("Server is up, trying to connect WebSocket...")
-
-	// Try to connect
-	dialer := websocket.Dialer{}
-	conn, resp, err := dialer.Dial(wsURL, nil)`
-
-	if strings.Contains(testContent, oldConnCode) {
-		testContent = strings.Replace(testContent, oldConnCode, authCode, 1)
-	} else {
-		// Try alternate pattern
-		oldConnCode2 := serverReadyMarker + `
-
-	// Try to connect
-	dialer := websocket.Dialer{}
-	conn, resp, err := dialer.Dial(wsURL, nil)`
-		if strings.Contains(testContent, oldConnCode2) {
-			testContent = strings.Replace(testContent, oldConnCode2, authCode, 1)
-		} else {
-			return fmt.Errorf("could not find WebSocket connection pattern to update")
+	for _, c := range jar.Cookies(home) {
+		if c.Name == "{{ .TableName }}_token" {
+			return jar
 		}
 	}
-
-	return os.WriteFile(testPath, []byte(testContent), 0644)
+	t.Fatalf("The sign-in set no session cookie\nServer logs:\n%s", serverLogs.String())
+	return nil
 }
+`))
 
 // WrapExistingRoutesWithAuth finds existing resource routes in main.go and wraps them
 // with RequireAuth middleware. It also adds the authController initialization.
