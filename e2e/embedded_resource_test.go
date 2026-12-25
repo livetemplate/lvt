@@ -106,25 +106,17 @@ func TestEmbeddedResourceGen(t *testing.T) {
 		t.Error("queries should include GetCommentsByPostID")
 	}
 
-	// Verify the generated app compiles (need go mod tidy first for new dependencies)
-	t.Log("Running go mod tidy...")
-	tidyCmd := exec.Command("go", "mod", "tidy")
-	tidyCmd.Dir = appDir
-	tidyCmd.Env = append(os.Environ(), "GOWORK=off")
-	if output, err := tidyCmd.CombinedOutput(); err != nil {
-		t.Logf("go mod tidy output: %s", output)
-		// Not fatal — dependencies might not resolve in test environment
+	// The migration also makes the Go code of the queries.
+	if err := runLvtCommand(t, appDir, "migration", "up"); err != nil {
+		t.Fatalf("Failed to run migrations: %v", err)
 	}
-
-	t.Log("Building generated app...")
-	buildCmd := exec.Command("go", "build", "./...")
-	buildCmd.Dir = appDir
-	buildCmd.Env = append(os.Environ(), "GOWORK=off")
-	if output, err := buildCmd.CombinedOutput(); err != nil {
-		t.Logf("Build output: %s", string(output))
-		// Skip (not pass) when build fails due to missing module dependencies,
-		// so real generation regressions are still surfaced.
-		t.Skip("Skipping: build failed, likely due to missing module dependencies in test environment")
+	for _, args := range [][]string{{"mod", "tidy"}, {"build", "./..."}} {
+		cmd := exec.Command("go", args...)
+		cmd.Dir = appDir
+		cmd.Env = append(os.Environ(), "GOWORK=off")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, output)
+		}
 	}
 }
 
