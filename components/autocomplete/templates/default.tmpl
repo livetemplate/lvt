@@ -1,8 +1,12 @@
 {{define "lvt:autocomplete:default:v1"}}
 {{$c := .}}
 {{template "lvt:autocomplete:panel-css"}}
+{{/* After a click on a suggestion, the field gets the focus back, and that is no reason to
+     open the list again. So lvt-chosen hides it until the user clicks or types. */}}
 <div class="{{$c.Styles.Root}} {{if $c.Open}}open{{end}}" data-autocomplete="{{$c.ID}}"
      lvt-el:removeClass:on:click-away="open"
+     lvt-el:removeClass:on:mousedown="lvt-chosen"
+     lvt-el:removeClass:on:input="lvt-chosen"
      lvt-el:addClass:on:focusin="open"
      lvt-el:removeClass:on:focusout="open">
   <div class="{{$c.Styles.InputWrapper}}">
@@ -55,6 +59,7 @@
       role="option"
       {{if not $suggestion.Disabled}}
       lvt-on:click="select_{{$c.ID}}"
+      lvt-el:addClass:on:click="lvt-chosen" data-lvt-target="closest:[data-autocomplete]"
       data-index="{{$index}}"
       {{end}}
       aria-selected="{{$c.IsHighlighted $index}}"

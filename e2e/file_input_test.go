@@ -40,6 +40,7 @@ func (s fileState) Fields() []fileField {
 
 type fileController struct {
 	uploads, puts atomic.Int32
+	completes     atomic.Int32
 	hold          chan struct{} // OnUpload waits until it closes
 	holdSave      chan struct{} // Save waits until it closes, if a test sets it
 	refuse        atomic.Bool   // OnUpload refuses the file
@@ -102,6 +103,7 @@ func (c *fileController) Remove(s fileState, _ *livetemplate.Context) (fileState
 }
 
 func (c *fileController) UploadDocComplete(s fileState, ctx *livetemplate.Context) (fileState, error) {
+	c.completes.Add(1)
 	s.Uploaded = fileTexts(ctx, "doc")
 	return s, nil
 }
@@ -124,6 +126,13 @@ func (c *fileController) OnUpload(part *livetemplate.UploadPart, ctx *livetempla
 // the first file.
 func openFileForm(t *testing.T, body string, doc livetemplate.UploadConfig, opts ...livetemplate.HandleOption) (*e2etest.Tab, *fileController) {
 	t.Helper()
+	tab, c := openFilePage(t, body, doc, nil, opts...)
+	tab.WaitConnected(t)
+	return tab, c
+}
+
+func openFilePage(t *testing.T, body string, doc livetemplate.UploadConfig, newOpts []livetemplate.Option, opts ...livetemplate.HandleOption) (*e2etest.Tab, *fileController) {
+	t.Helper()
 	c := &fileController{hold: make(chan struct{}), files: t.TempDir()}
 	c.write(t, "a.txt", "one")
 	c.write(t, "b.txt", "two")
@@ -133,12 +142,12 @@ func openFileForm(t *testing.T, body string, doc livetemplate.UploadConfig, opts
 	if doc.Mode == livetemplate.UploadModeDirect {
 		doc.External = c
 	}
-	handler := livetemplate.Must(livetemplate.New("file-input-e2e",
+	handler := livetemplate.Must(livetemplate.New("file-input-e2e", append([]livetemplate.Option{
 		livetemplate.WithParseText(`<!DOCTYPE html>
 <html>
 <head><title>File input</title></head>
 <body>
-	`+body+`
+	` + body + `
 	<button name="mark">Mark</button> <button name="remove">Remove</button>
 	<p id="saves">{{.Saves}}</p> <p id="got">{{.Got}}</p> <p id="uploaded">{{.Uploaded}}</p>
 	<script src="/client.js"></script>
@@ -146,7 +155,7 @@ func openFileForm(t *testing.T, body string, doc livetemplate.UploadConfig, opts
 </html>`),
 		livetemplate.WithUpload("doc", doc),
 		livetemplate.WithUpload("photo", livetemplate.UploadConfig{MaxFileSize: 1000, MaxEntries: 1}),
-	)).Handle(c, livetemplate.AsState(&fileState{}), opts...)
+	}, newOpts...)...)).Handle(c, livetemplate.AsState(&fileState{}), opts...)
 	mux := http.NewServeMux()
 	mux.Handle("/", handler)
 	mux.HandleFunc("PUT /bucket/{name}", func(w http.ResponseWriter, _ *http.Request) {
@@ -155,7 +164,6 @@ func openFileForm(t *testing.T, body string, doc livetemplate.UploadConfig, opts
 		}
 	})
 	tab, _ := openCoreApp(t, mux, c.files+":/files:ro")
-	tab.WaitConnected(t)
 	return tab, c
 }
 

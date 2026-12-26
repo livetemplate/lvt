@@ -29,7 +29,7 @@ import (
 type Controller struct{}
 
 type State struct {
-	City, Tag, Street *autocomplete.Autocomplete
+	City, Tag, Street, Home *autocomplete.Autocomplete
 	Crew              *autocomplete.MultiAutocomplete
 }
 
@@ -39,6 +39,7 @@ func (*Controller) Mount(State, *livetemplate.Context) (State, error) {
 		City:   autocomplete.New("city", towns),
 		Tag:    autocomplete.New("tag", towns, autocomplete.WithAllowCustom(true)),
 		Street: autocomplete.New("street", towns),
+		Home:   autocomplete.New("Home_Town", towns),
 		Crew:   autocomplete.NewMulti("crew", towns),
 	}, nil
 }
@@ -51,6 +52,16 @@ func (*Controller) QueryCity(s State, ctx *livetemplate.Context) (State, error) 
 
 func (*Controller) SelectCity(s State, ctx *livetemplate.Context) (State, error) {
 	s.City.SelectIndex(ctx.GetInt("index"))
+	return s, nil
+}
+
+func (*Controller) Query_Home_Town(s State, ctx *livetemplate.Context) (State, error) {
+	s.Home.SetQuery(ctx.GetString("value"))
+	return s, nil
+}
+
+func (*Controller) Select_Home_Town(s State, ctx *livetemplate.Context) (State, error) {
+	s.Home.SelectIndex(ctx.GetInt("index"))
 	return s, nil
 }
 
@@ -107,6 +118,7 @@ const autocompletePage = `<!DOCTYPE html>
 {{template "lvt:autocomplete:default:v1" .City}} <p id="city">{{with .City.Selected}}{{.Label}}{{end}}</p>
 {{template "lvt:autocomplete:default:v1" .Tag}} <p id="tag">{{with .Tag.Selected}}{{.Label}}{{end}}</p>
 {{template "lvt:autocomplete:default:v1" .Street}} <p id="street">{{with .Street.Selected}}{{.Label}}{{end}}</p>
+{{template "lvt:autocomplete:default:v1" .Home}} <p id="home">{{with .Home.Selected}}{{.Label}}{{end}}</p>
 {{template "lvt:autocomplete:multi:v1" .Crew}} <p id="crew">{{range .Crew.SelectedItems}}{{.Label}}{{end}}</p>
 <button name="next_street">Next</button>
 <script src="/livetemplate-client.js"></script>
@@ -160,8 +172,17 @@ func TestAutocompleteKeys(t *testing.T) {
 		e2etest.WaitFor(`!!document.querySelector('#suggestions_street [aria-selected=true]')`, 5*time.Second))
 	typeIn("street", kb.Enter)
 	waitText("#street", "Hamburg")
-	d.run(t, "click", chromedp.Click(`[data-autocomplete=city] input`, chromedp.ByQuery), chromedp.Click(`#suggestions_city [data-index]`, chromedp.ByQuery))
-	waitText("#city", "Berlin")
+	typeIn("Home_Town", "Ber")
+	d.run(t, "one suggestion", e2etest.WaitFor(`document.querySelectorAll('#suggestions_Home_Town [data-index]').length === 1`, 5*time.Second))
+	for id, text := range map[string]string{"city": "#city", "Home_Town": "#home"} {
+		field, list := `[data-autocomplete=`+id+`]`, `#suggestions_`+id
+		for range 2 { // the second time, the list opens again
+			d.run(t, "click", chromedp.Click(field+` input`, chromedp.ByQuery), chromedp.Click(list+` [data-index]`, chromedp.ByQuery))
+			waitText(text, "Berlin")
+			d.run(t, "wait for the answer", chromedp.Sleep(300*time.Millisecond))
+			d.run(t, "the list closes", e2etest.WaitFor(`!document.querySelector('`+list+`').checkVisibility()`, 5*time.Second))
+		}
+	}
 
 	typeIn("crew", "Ham")
 	d.run(t, "click", e2etest.WaitFor(`document.querySelectorAll('[data-autocomplete=crew] [data-value]').length === 1`, 5*time.Second),
