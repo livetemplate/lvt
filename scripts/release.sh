@@ -295,6 +295,10 @@ build_and_test() {
         log_error "lvtpb tests failed, aborting release"
         exit 1
     }
+    (cd lvtpb/backup && GOWORK=off GOTOOLCHAIN=auto go test ./... -timeout=300s) || {
+        log_error "lvtpb/backup tests failed, aborting release"
+        exit 1
+    }
     log_info "lvtpb tests passed"
 
     log_step "Building LVT CLI..."
