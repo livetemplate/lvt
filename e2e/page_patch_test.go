@@ -269,6 +269,28 @@ const move = async () => {
 	tab.NoConsoleErrors(t)
 }
 
+// TestPatchOfABoard: a script moves a card to a different list, and tells the server
+// nothing. The next update brings the lists of the server back.
+func TestPatchOfABoard(t *testing.T) {
+	const html = `<p>{{.Step}}</p>{{range $i, $_ := .Lists}}<ul data-key="l{{$i}}">{{range .}}<li data-key="{{.}}"><input value="{{.}}"></li>{{end}}</ul>{{end}}`
+	open := openPatchPages(t, []http.Handler{patchHandler(html, `
+const drag = async (card, list) => {
+	const el = page().querySelector("[data-key=" + card + "]");
+	page().querySelector("[data-key=" + list + "]").append(el);
+	el.firstChild.focus();
+	await sendNext();
+	const wrong = await differs();
+	if (!el.isConnected) wrong.push("the card is a new element");
+	if (document.activeElement !== el.firstChild) wrong.push("the card lost the focus");
+	return wrong;
+};`, false, func(int) patchState { return patchState{Lists: [][]string{{"a", "b", "c"}, {"x", "y"}}} })})
+	tab := open(t, 0)
+	for _, drag := range []string{`"a", "l1"`, `"a", "l0"`, `"y", "l0"`, `"b", "l1"`} {
+		problems(t, tab, "drag("+drag+")")
+	}
+	tab.NoConsoleErrors(t)
+}
+
 // TestPatchWithABlurHandler: Chrome sends "blur" while the client removes the element
 // with the focus. The handler takes the elements out itself, and starts an update.
 func TestPatchWithABlurHandler(t *testing.T) {

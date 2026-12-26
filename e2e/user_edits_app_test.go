@@ -46,6 +46,7 @@ func (s editState) with(values map[string]string) editState {
 // editPlan is what the test wants from the server for the next actions.
 type editPlan struct {
 	Save   string            // "" stores what came, "clean" stores it clean, "ignore" and "refuse" do not store it
+	Always map[string]bool   // the fields that Save always stores, or never, also without an error
 	Load   map[string]string // what the action load stores
 	Reset  []string          // the names for ctx.ResetField in the next action
 	Forget bool              // a new page or connection does not have the state from before
@@ -99,11 +100,13 @@ func (c *editController) Save(s editState, ctx *livetemplate.Context) (editState
 	plan := c.next()
 	ctx.ResetField(plan.Reset...)
 	values := sent(ctx)
+	maps.DeleteFunc(values, func(name, _ string) bool {
+		stores, ok := plan.Always[name]
+		return !stores && (ok || plan.Save == "ignore")
+	})
 	switch plan.Save {
 	case "refuse":
 		return s, errors.New("refused")
-	case "ignore":
-		return s, nil
 	case "clean":
 		for name, value := range values {
 			values[name] = strings.ToUpper(strings.TrimSpace(value))

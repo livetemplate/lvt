@@ -44,8 +44,11 @@ const run = async (seed, steps) => {
 	const pick = random(seed), one = (list) => list[pick(list.length)];
 	const log = [], wrong = [], letters = {typed: 0, lost: 0}, permitted = {};
 	const edits = {}, messages = [], accepted = {};
+	// An app can store only some of the fields in Change(), and it always gives no error.
+	const Always = {auto: pick(3) > 0, slow: pick(3) > 0};
+	const planned = (p) => plan({...p, Always});
+	await planned({});
 	let now = 0, answered = 0, page = all(shows), known = saysNow(), plans = "";
-	const isOpen = (name) => messages.some((m) => m.open && name in m.data);
 	const isAccepted = (name) => name in accepted && accepted[name] === edits[name].value;
 
 	/** Why a text of the user can go away. A sentence for each reason of the table. */
@@ -57,8 +60,8 @@ const run = async (seed, steps) => {
 		if (connect) return known[name] !== edit.before && isKnown ? "a third value after a reconnect" : undefined;
 		if (isLater && known[name] !== before[name]) return "an action after the edit";
 		if (message && name in message.data && message.data[name] === edit.value && message.ok) return "the answer to the save";
-		if (isAccepted(name)) return "the server had it";
-		if (edit.value === before[name] && !cause.wasOpen?.has(name)) return "equal to the server before";
+		if (isAccepted(name) || edit.sentBack) return "the server had it";
+		if (edit.value === before[name] && !cause.others?.has(name)) return "equal to the server before";
 	};
 	/** Compares the page with the list. */
 	const look = (cause = {}, mine) => {
@@ -111,34 +114,41 @@ const run = async (seed, steps) => {
 	const down = async () => {
 		if (!hold.downs.length) return;
 		const {meta, tree, reset} = JSON.parse(hold.downs[0].data);
-		const wasOpen = new Set(names.filter(isOpen));
+		// A save with a different text is open, so the value from before can be the choice of the user.
+		const others = new Set(names.filter((name) => messages.some((m) => m.open && name in m.data && m.data[name] !== edits[name]?.value)));
 		const message = meta ? messages.filter((m) => !m.gone)[answered++] : undefined;
 		if (message) {
 			message.open = false;
 			message.ok = meta.success;
-			// A save from before the first edit had a different text of the user.
-			if (message.ok) for (const name in message.data) {
-				if (edits[name]?.first > message.at) delete accepted[name];
-				else accepted[name] = message.data[name];
-			}
 		}
 		log.push((message ? "answer to " + message.action + (message.ok ? "" : ", refused") : "push") + " " + JSON.stringify(tree) + (reset ? " reset " + reset : ""));
 		hold.downs.shift()();
 		await sleep(0);
-		look({message, reset, wasOpen});
+		if (message?.ok) for (const [name, text] of Object.entries(message.data)) {
+			const isStored = Always[name] !== false || said(document, name) === text;
+			// A save from before the first edit had a different text of the user.
+			if (!isStored || edits[name]?.first > message.at) delete accepted[name];
+			else accepted[name] = text;
+		}
+		look({message, reset, others});
 	};
 	const connect = async () => {
 		await sleep(40); // a save without a socket goes over HTTP, to a different copy of the state
 		const forget = pick(2) === 0;
 		log.push("a new connection" + (forget ? ", and the server lost its state" : ""));
-		await plan({Forget: forget});
+		await planned({Forget: forget});
 		for (const m of messages) { m.open = false; m.gone = true; }
 		answered = 0;
 		await reconnect(true);
 		hold.down = true;
-		await plan({});
+		await planned({});
 		plans = "";
 		look({connect: true});
+		// The client writes the attributes of a date after the user left it.
+		if (document.activeElement.matches("[type=date], [type=time], [type=number]")) {
+			document.activeElement.blur();
+			look({connect: true});
+		}
 		// What stays counts as not sent from now on.
 		for (const name in edits) if (shows(name) !== shownFor(known[name])) { delete accepted[name]; Object.assign(edits[name], {sentBack: false, saw: known[name]}); }
 	};
@@ -150,11 +160,11 @@ const run = async (seed, steps) => {
 			type(name, pick(4) ? old + "abcdefg "[pick(8)] : old.slice(0, -1));
 		} else if (r < 46) { const name = one(Object.keys(choices)); type(name, one(choices[name]));
 		} else if (r < 55) { $("#go").click(); look();
-		} else if (r < 59) { await plan({Load: {[one(texts)]: "L" + i}, Save: plans}); $("#load").click(); look(); while (hold.ups.length) await up();
+		} else if (r < 59) { await planned({Load: {[one(texts)]: "L" + i}, Save: plans}); $("#load").click(); look(); while (hold.ups.length) await up();
 		} else if (r < 62) { $("#tick").click(); look();
 		} else if (r < 70) { const name = one(names); await push({[name]: texts.includes(name) ? "P" + i : one(choices[name])});
-		} else if (r < 72) { await plan({Reset: [one(names)], Save: plans}); await push({}); await plan({Save: plans});
-		} else if (r < 77) { plans = one(["", "clean", "refuse", "ignore"]); log.push("save: " + plans); await plan({Save: plans});
+		} else if (r < 72) { await planned({Reset: [one(names)], Save: plans}); await push({}); await planned({Save: plans});
+		} else if (r < 77) { plans = one(["", "clean", "refuse", "ignore"]); log.push("save: " + plans); await planned({Save: plans});
 		} else if (r < 79) { log.push("the user leaves"); document.activeElement.blur(); look();
 		} else if (r < 88) await up();
 		else if (r < 97) await down();
@@ -162,7 +172,7 @@ const run = async (seed, steps) => {
 		else { await sleep(35); look(); }
 	}
 	// The end: each message arrives, and the user leaves the field.
-	await plan({});
+	await planned({});
 	for (let quiet = 0; quiet < 2 && !wrong.length; quiet++) {
 		document.activeElement.blur();
 		look();

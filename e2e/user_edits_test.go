@@ -187,6 +187,9 @@ func TestUserEditsWithKeys(t *testing.T) {
 		{html: `<form name="save" data-key="{{.V.record}}" lvt-form:preserve><input name="note" value="{{.V.note}}"></form>`},
 		{html: `<form name="save" lvt-form:preserve><fieldset><input name="note" value="{{.V.note}}" lvt-on:input="save"><button id="go">Save</button></fieldset></form><button id="tick" lvt-on:click="tick">+</button>`},
 		{html: `<textarea name="area" rows="3" class="{{.V.class}}">{{.V.area}}</textarea><button id="b" title="{{.V.title}}" lvt-el:setAttr:on:click="title:mine">b</button>`},
+		{html: `<form name="save"><input name="note" value="{{.V.note}}" {{if .Is "locked" "true"}}disabled{{end}}><button id="go" lvt-form:disable-with="Saving">Save</button></form>`},
+		{html: `<form name="save"><fieldset><input type="date" name="day" value="{{.V.day}}"><button id="go">Save</button></fieldset></form>`},
+		{html: `<form name="send"><input name="note" value="{{.V.note}}" class="{{.V.class}}"><input name="area" value="{{.V.area}}"><button id="go">Send</button></form>`, change: true},
 	}
 	open := openEdits(t, "const wrong = [];", pages...)
 	keys := func(text string) chromedp.Action { return chromedp.KeyEvent(text) }
@@ -263,6 +266,30 @@ func TestUserEditsWithKeys(t *testing.T) {
 			 await push({area: lines("b")}); is(wrong, "after a new text", el.scrollTop, at); is(wrong, "the text", el.value, lines("b"));
 			 $("#b").click(); await push({class: "c"}); is(wrong, "the title of the page", $("#b").title, "mine");
 			 await push({title: "two"}); is(wrong, "the title of the server", $("#b").title, "two");`,
+		}},
+		{"the server locks the field of the user", 6, []step{
+			`field("note").focus();`, keys("mi"), `await push({locked: true}); is(wrong, "the lock waits", field("note").disabled, false);`, keys("ne"),
+			`is(wrong, "note", shows("note"), "mine"); $("#go").focus(); is(wrong, "the lock after the user left", field("note").disabled, true);`,
+		}},
+		{"a button that is locked while its action runs", 6, []step{
+			`hold.up = true; field("note").focus();`, keys("mine" + kb.Tab + " "), `is(wrong, "the button is locked", $("#go").disabled, true); await sleep(50);
+			 is(wrong, "the focus while it is locked", document.activeElement.tagName, "BODY"); await free(); is(wrong, "the focus after it", document.activeElement.id, "go");`,
+			keys(" "), `await until(() => !$("#go").disabled, "second answer"); is(wrong, "the focus after the second time", document.activeElement.id, "go");`,
+		}},
+		{"a date and Enter", 7, []step{
+			`field("day").focus();`, keys("01022024"), `hold.up = true;`, keys(kb.Enter),
+			`await until(() => hold.ups.length, "submit"); await free(); is(wrong, "day", shows("day"), "2024-01-02"); is(wrong, "the focus", document.activeElement?.name, "day");`,
+		}},
+		{"a composed text that is sent before the composition ends", 8, []step{
+			`hold.up = true; field("note").focus();`, compose("日本"), `$("#go").click(); await sleep(400); await free(); is(wrong, "note", shows("note"), "");`,
+		}},
+		{"Change() does not store a field, and gives no error", 8, []step{
+			`await plan({Always: {area: false}}); field("area").focus();`, keys("mine"), `await until(() => hold.got > 1, "answer"); await sleep(350);
+			 field("note").focus(); is(wrong, "after the user left", shows("area"), "mine"); await push({class: "b"}); await push({area: "theirs"}); is(wrong, "after a push", shows("area"), "mine");`,
+		}},
+		{"the socket closes before the answer to a save", 8, []step{
+			`hold.up = true; field("area").focus();`, keys("mine"), `await until(() => hold.ups.length, "save"); await reconnect(); await until(() => field("area").defaultValue === "mine", "second save");
+			 is(wrong, "area", shows("area"), "mine");`,
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
