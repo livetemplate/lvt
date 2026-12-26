@@ -322,6 +322,7 @@ func TestRegister_Order(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer app.Cleanup()
+		noTimer(app)
 		register(app)
 		router, err := apis.NewRouter(app)
 		if err != nil {
@@ -384,8 +385,11 @@ func TestDashboard_SwitchLive(t *testing.T) {
 			t.Fatal(err)
 		}
 		r, err := w.FindRecordById("shops", w.shop.Id)
-		if err != nil || r.GetBool("uncounted") != off {
-			t.Errorf("after off=%v the shop has off=%v, %v: %s", off, r.GetBool("uncounted"), err, answer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := r.GetBool("uncounted"); got != off {
+			t.Errorf("the button sent off=%v, and the shop has %v: %s", off, got, answer)
 		}
 	}
 }
