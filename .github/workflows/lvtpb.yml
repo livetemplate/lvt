@@ -41,9 +41,17 @@ jobs:
           cache-dependency-path: |
             lvtpb/go.sum
             lvtpb/e2e/go.sum
+            lvtpb/backup/go.sum
 
       - name: Vet and unit tests
         working-directory: lvtpb
+        run: |
+          go vet ./...
+          go test -race ./...
+
+      # A module of its own, so that only apps that use it get Litestream.
+      - name: Continuous backup
+        working-directory: lvtpb/backup
         run: |
           go vet ./...
           go test -race ./...

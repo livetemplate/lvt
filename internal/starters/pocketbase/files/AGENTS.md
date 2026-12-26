@@ -510,6 +510,35 @@ go build
 
 Copy only the binary. It makes `pb_data/` beside itself and runs the migrations at start. Before production, set the app URL in the dashboard settings to the `https://` address, so the sign-in cookie gets the Secure flag.
 
+## Back up the data
+
+`pb_data/` is all that the app knows. PocketBase can back it up as a zip file on a schedule: open the dashboard, **Settings**, **Backups**. Enter an S3 storage there too, or the backups are lost together with the server.
+
+A zip each night can lose a day. The package `backup` backs up the app continuously: it copies each change of the database to the same storage within seconds, and the uploaded files with it. Add it with `go get github.com/livetemplate/lvt/lvtpb/backup`, and one line in `main.go` before `app.Start()`:
+
+```go
+backup.Register(app, backup.Config{})
+```
+
+It does nothing until the dashboard names a storage. Keep the zip files too, as a second way back.
+
+When the server is lost, make a new data folder from the backup on any machine that has the app's binary. The keys of the storage were in the lost database, so keep them in a safe place now. Keep the key of `--encryptionEnv` there too, if you use one:
+
+```sh
+export BACKUP_S3_BUCKET=my-bucket BACKUP_S3_REGION=eu-central-1 BACKUP_S3_ENDPOINT=https://s3.example.com
+export BACKUP_S3_ACCESS_KEY=KEY BACKUP_S3_SECRET=SECRET
+./APP backup list                                          # what the storage has
+./APP backup restore restored                              # the newest state, into the new folder restored/
+./APP backup restore then --at 2027-01-31T14:30:00Z        # or as it was, up to 7 days back
+./APP serve --dir=restored
+```
+
+If the storage needs addresses of the form `https://s3.example.com/my-bucket`, also set `BACKUP_S3_PATH_STYLE=true`. Try a restore before you need one. The restored app has the real mail server and storage in its settings, so change those before you try things in it. Its own backup goes to a new place in the storage and never overwrites the one it came from. Once the new server runs, `./APP backup delete ID` deletes the backup of the lost one. Nothing else does.
+
+If the dashboard also names an S3 storage under **Settings**, **Files storage**, the uploaded files are only there, and not in this backup.
+
+`backup.StatusOf(app)` says whether the backup is late, for a health check. Do not run the `litestream` command for the same database.
+
 ## Things that are easy to get wrong
 
 - A page called `tasks.tmpl` gets the create, update and delete actions for the `tasks` collection. A page with another name can show `.Live.tasks` but has no built-in actions.
