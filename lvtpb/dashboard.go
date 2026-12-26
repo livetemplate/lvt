@@ -35,8 +35,12 @@ func (s *server) bindDashboard(se *core.ServeEvent) {
 	if se.StartBannerFunc != nil {
 		se.StartBannerFunc = startBanner
 	}
+	// The batch and realtime routes do not come through here for what they
+	// carry. A batch only writes records and realtime signs nobody in, so
+	// check both again when PocketBase's version changes.
 	se.Router.BindFunc(func(e *core.RequestEvent) error {
-		if strings.HasPrefix(e.Request.URL.Path, dashboardPath) || s.superuserAPI(e.Request) {
+		path := e.Request.URL.Path
+		if path+"/" == dashboardPath || strings.HasPrefix(path, dashboardPath) || s.superuserAPI(e.Request) {
 			return s.notFound(e)
 		}
 		return e.Next()
