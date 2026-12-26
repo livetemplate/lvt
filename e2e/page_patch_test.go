@@ -394,8 +394,6 @@ func (r *patchRandom) states(n int) []patchState {
 // refusal must repair all of the page.
 const patchRandomScript = `
 let seed = 1, refuse = false, held = new Map();
-// A field with the focus that has the class of another one until the focus goes.
-let stale;
 const pick = (n) => {
 	seed = (seed + 0x6d2b79f5) | 0;
 	let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
@@ -412,7 +410,7 @@ const nameOf = (e) => {
 	for (let r = e.closest("[data-r]"); r; r = r.parentElement.closest("[data-r]")) name += "/" + r.className + r.dataset.r;
 	return name;
 };
-const named = () => new Map(all("[class^=c]").filter((e) => e !== stale).map((e) => [nameOf(e), e]));
+const named = () => new Map(all("[class^=c]").map((e) => [nameOf(e), e]));
 const change = () => {
 	const parents = [page(), ...all("div,section")].filter((e) => !e.closest("[data-r]"));
 	const parent = parents[pick(parents.length)], child = parent.children[pick(parent.children.length + 1)] ?? null;
@@ -444,8 +442,7 @@ const wrongIn = (live, want) => {
 			if (a !== b) return "the text " + a + not + b;
 			continue;
 		}
-		if (a === document.activeElement && a.className !== b.className) stale = a;
-		if (!held.has(a) && a !== document.activeElement && !a.cloneNode(false).isEqualNode(b.cloneNode(false))) {
+		if (!held.has(a) && !a.cloneNode(false).isEqualNode(b.cloneNode(false))) {
 			return a.outerHTML + not + b.outerHTML;
 		}
 		const inside = a.nodeType === 1 && wrongIn(a, b);
@@ -463,13 +460,15 @@ const steps = async (kind, start, n) => {
 		refuse = kind === "guards";
 		const before = named(), fields = all("input"), field = kind === "scripts" ? null : fields[pick(fields.length)];
 		if (field) { field.value = "typed"; field.focus(); }
+		const was = field?.defaultValue;
 		const bad = (why) => wrong.push("step " + i + did + ": " + why);
 		await sendNext();
-		stale = undefined;
 		const problem = wrongIn(page(), await loaded());
 		if (problem) bad(problem);
 		counts.refused += held.size;
-		if (field?.isConnected && (document.activeElement !== field || field.value !== "typed")) bad("the field lost the focus or its text");
+		// The answer to an action of the user can change the field.
+		const want = field?.defaultValue === was ? "typed" : field?.defaultValue;
+		if (field?.isConnected && (document.activeElement !== field || field.value !== want)) bad("the field lost the focus or its text");
 		if (kind === "plain") for (const [name, e] of named()) {
 			if (!before.has(name)) continue;
 			counts.stayed++;

@@ -1434,7 +1434,8 @@ func TestFocusPreservation(t *testing.T) {
 				input.setSelectionRange(5, 5);
 			})()
 		`, nil),
-		chromedp.Click(`#increment-btn`, chromedp.ByID),
+		// A click would move the focus to the button, and there it stays.
+		chromedp.Evaluate(`liveTemplateClient.send({action: "increment"})`, nil),
 		e2etest.WaitFor(`document.getElementById('counter').textContent === '1'`, 3*time.Second),
 		chromedp.Evaluate(`document.getElementById('username').value`, &inputValue),
 		chromedp.Evaluate(`document.getElementById('username').selectionStart`, &cursorPosition),
