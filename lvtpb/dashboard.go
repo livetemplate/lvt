@@ -2,6 +2,7 @@ package lvtpb
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 
@@ -20,7 +21,13 @@ const collectionsAPI = "/api/collections/"
 // and no API to sign in to it, and makes no first superuser with a link
 // to it in the log.
 func (s *server) bindDashboard(se *core.ServeEvent) {
-	if s.cfg.Dashboard || se.App.IsDev() {
+	if s.cfg.Dashboard {
+		return
+	}
+	if se.App.IsDev() {
+		if se.Server != nil && !loopback(se.Server.Addr) {
+			se.App.Logger().Warn("Development mode serves PocketBase's dashboard, and this server listens beyond this machine. Start it with --dev=false to close the dashboard.", "address", se.Server.Addr)
+		}
 		return
 	}
 	se.InstallerFunc = nil
@@ -48,6 +55,20 @@ func (s *server) superuserAPI(r *http.Request) bool {
 	name, _, _ := strings.Cut(rest, "/")
 	col, err := s.app.FindCachedCollectionByNameOrId(name)
 	return err == nil && col.Name == core.CollectionNameSuperusers
+}
+
+// loopback reports whether a server that listens on addr answers this
+// machine only.
+func loopback(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // startBanner is the start message of a server without the dashboard.

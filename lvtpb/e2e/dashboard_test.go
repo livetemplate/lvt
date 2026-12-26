@@ -44,6 +44,16 @@ func TestDashboard_ClosedOutsideDevelopment(t *testing.T) {
 			t.Errorf("%s = %d, want 404", path, got)
 		}
 	}
+	// A redirect from /_ to /_/ would say that the dashboard is there.
+	direct := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := direct.Get(s.url("/_"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("/_ = %d, want 404", resp.StatusCode)
+	}
 	if got := httpStatus(t, s, "/api/health"); got != http.StatusOK {
 		t.Errorf("/api/health = %d, want 200", got)
 	}
@@ -72,10 +82,31 @@ func TestDashboard_ClosedOutsideDevelopment_Browser(t *testing.T) {
 	// PocketBase sets up the first superuser right after it starts to
 	// listen, and prints a link to the dashboard for it. The page loads
 	// above took far longer than that.
-	log := s.log.String()
-	for _, leak := range []string{"pbinstall", "/_/"} {
-		if strings.Contains(log, leak) {
-			t.Errorf("the server log names the dashboard (%q):\n%s", leak, log)
-		}
+	if log := s.log.String(); strings.Contains(log, "pbinstall") {
+		t.Errorf("the server made a first superuser and logged its link:\n%s", log)
+	}
+}
+
+// TestDashboard_DevelopmentModeWarns: development mode serves the
+// dashboard. A server in it that listens beyond its own machine says so
+// in its log, with the flag that closes the dashboard.
+func TestDashboard_DevelopmentModeWarns(t *testing.T) {
+	s := startServer(t, "PB_DASHBOARD=false", "PB_DEV=true")
+	b := newBrowser(t, startChrome(t))
+
+	if err := chromedp.Run(b.ctx,
+		chromedp.Navigate(chromeURL(s, "/_/")),
+		chromedp.WaitReady(`body`, chromedp.ByQuery),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if html := bodyHTML(t, b.ctx); strings.Contains(html, `data-testid="not-found"`) {
+		t.Errorf("development mode does not serve the dashboard:\n%s", html)
+	}
+	if got := httpStatus(t, s, "/_/"); got != http.StatusOK {
+		t.Errorf("/_/ = %d, want 200", got)
+	}
+	if log := s.log.String(); !strings.Contains(log, "--dev=false") {
+		t.Errorf("the server log has no warning that the dashboard is open:\n%s", log)
 	}
 }

@@ -10,6 +10,7 @@
 //	PB_DASHBOARD    "true" sets Config.Dashboard: the app is not in
 //	                development mode, so without it the dashboard and the
 //	                superuser sign-in are not found
+//	PB_DEV          "true" starts the app in development mode
 //	PB_AUTH_RULE    the auth rule of the users collection
 //	PB_USERS_LIST_RULE the list rule of the users collection
 //	PB_USERS_CREATE_RULE the create rule of the users collection
@@ -68,6 +69,7 @@ var remounts atomic.Int64
 func main() {
 	app := pocketbase.NewWithConfig(pocketbase.Config{
 		DefaultDataDir:  os.Getenv("PB_DATA"),
+		DefaultDev:      os.Getenv("PB_DEV") == "true",
 		HideStartBanner: true,
 	})
 	// PB_GUESTS adds the tickets page's controller and the guest collection;

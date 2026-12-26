@@ -106,7 +106,7 @@ func (d *dashboardApp) start() {
 func TestDashboard_ClosedOutsideDevelopment(t *testing.T) {
 	d := newDashboardApp(t, core.BaseAppConfig{}, Config{})
 
-	for _, path := range []string{"/_/", "/_/index.html", "/_/images/favicon.png"} {
+	for _, path := range []string{"/_", "/_/", "/_/index.html", "/_/images/favicon.png"} {
 		w := d.get(path)
 		if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `data-testid="not-found"`) {
 			t.Errorf("GET %s: %d %q, want lvtpb's not-found page", path, w.Code, w.Body)
@@ -237,5 +237,25 @@ func TestDashboard_Open(t *testing.T) {
 				t.Errorf("installer ran: %v, start message ran: %v, want both", d.installed, d.bannered)
 			}
 		})
+	}
+}
+
+// TestLoopback: only an address on this machine counts, so a server in
+// development mode is warned about every other one.
+func TestLoopback(t *testing.T) {
+	for addr, want := range map[string]bool{
+		"127.0.0.1:8090": true,
+		"localhost:8090": true,
+		"[::1]:8090":     true,
+		"0.0.0.0:8090":   false,
+		":8090":          false,
+		"[::]:8090":      false,
+		"10.0.0.5:8090":  false,
+		"example.com:80": false,
+		"example.com":    false,
+	} {
+		if got := loopback(addr); got != want {
+			t.Errorf("loopback(%q) = %v, want %v", addr, got, want)
+		}
 	}
 }
