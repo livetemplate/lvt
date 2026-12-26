@@ -1111,8 +1111,8 @@ func main() {
 		})
 	}
 	want := map[string]string{
-		"Login": "AllowPassword ", "HandlePasswordLogin": "AllowPassword ", "Register": "AllowPassword ",
-		"MagicLink": "AllowMail ", "ForgotPassword": "AllowMail ",
+		"Login": "AllowPassword ", "HandlePasswordLogin": "AllowPassword ",
+		"Register": "AllowMail ", "MagicLink": "AllowMail ", "ForgotPassword": "AllowMail ",
 		"wrongToken": "AllowToken ",
 	}
 	if !reflect.DeepEqual(calls, want) {
@@ -1120,30 +1120,130 @@ func main() {
 	}
 }
 
-// TestAuthTemplate_EachTokenHasAKind: code that reads a token without its kind
-// compiles, and then finds no token at all.
+// TestAuthTemplate_EachTokenHasAKind: the query for a token finds all kinds, so
+// all code that reads a token must check its kind.
 func TestAuthTemplate_EachTokenHasAKind(t *testing.T) {
-	reader := regexp.MustCompile(`TokenParams\{\n\s+Token: .*\n(.*)`)
-	for _, tt := range []struct {
-		kit, name string
-		readers   int
-	}{
-		{"multi", "auth/handler.go.tmpl", 5},
-		{"multi", "resource/handler.go.tmpl", 1},
-		{"single", "resource/handler.go.tmpl", 1},
-	} {
-		src, err := kits.DefaultLoader().LoadKitTemplate(tt.kit, tt.name)
+	load := func(kit, name string) string {
+		src, err := kits.DefaultLoader().LoadKitTemplate(kit, name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		readers := reader.FindAllStringSubmatch(string(src), -1)
-		if len(readers) != tt.readers {
-			t.Errorf("%s %s: %d readers, want %d", tt.kit, tt.name, len(readers), tt.readers)
+		return string(src)
+	}
+	auth := load("multi", "auth/handler.go.tmpl")
+	if n := strings.Count(auth, "queries.Get{{.StructName}}Token("); n != 1 {
+		t.Errorf("%d places read a token, want only tokenOwner", n)
+	}
+	if !strings.Contains(auth, "if row.Context != kind {") {
+		t.Error("tokenOwner does not check the kind")
+	}
+	var kinds []string
+	for _, m := range regexp.MustCompile(`c\.tokenOwner\(\w+, "(\w+)"\)`).FindAllStringSubmatch(auth, -1) {
+		kinds = append(kinds, m[1])
+	}
+	if want := []string{"magic", "reset", "reset", "confirm", "session"}; !reflect.DeepEqual(kinds, want) {
+		t.Errorf("kinds of tokens: got %v, want %v", kinds, want)
+	}
+	for _, kit := range []string{"multi", "single"} {
+		resource := load(kit, "resource/handler.go.tmpl")
+		if reads, checks := strings.Count(resource, ".GetUserToken("), strings.Count(resource, `if row.Context != "session" {`); reads != 1 || checks != 1 {
+			t.Errorf("%s: %d places read a token and %d check its kind, want 1 and 1", kit, reads, checks)
 		}
-		for _, r := range readers {
-			if !strings.Contains(r[1], "Context:") {
-				t.Errorf("%s %s reads a token without its kind:\n%s", tt.kit, tt.name, r[0])
+	}
+}
+
+// TestAuthTemplate_TokenQueryOfTheRelease: an app that exists keeps its query
+// for a token. New code for this app compiles only with the same query.
+func TestAuthTemplate_TokenQueryOfTheRelease(t *testing.T) {
+	src, err := kits.DefaultLoader().LoadKitTemplate("multi", "auth/queries.sql.tmpl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(src), `-- name: Get{{.StructName}}Token :one
+SELECT * FROM {{.TableName}}_tokens
+WHERE token = ? AND (expires_at IS NULL OR expires_at > ?)
+LIMIT 1;
+`) {
+		t.Error("the query for a token is not the one of lvt v0.15.7")
+	}
+}
+
+// TestGenerateAuth_AgainInAnOlderApp: the main.go of an older app has the limit
+// and gives it to each handler of the login page. The new handlers do not take it.
+func TestGenerateAuth_AgainInAnOlderApp(t *testing.T) {
+	const limit = `	// Auth rate limiter: prevents brute force on login/register/reset endpoints
+	// Default: 0.1 rps (6 req/min) with burst of 5 per IP
+	mux.Handle("/posts", posts.Handler(queries))
+	authDeny := func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/auth?error=rate_limited", http.StatusSeeOther)
+	}
+	authRL := newRateLimiter(appCtx,
+		getEnvInt("RATE_LIMIT_MAX_IPS", 10000),
+		authDeny)
+
+`
+	for name, tt := range map[string]struct {
+		limiter, extra string
+		keepsLimit     bool
+	}{
+		"as generated":               {"authRL", "", false},
+		"limit switched off":         {"nil", "", false},
+		"the owner also uses authRL": {"authRL", "\tmux.Handle(\"/contact\", authRL(contact.Handler()))\n", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			mainGo := filepath.Join(dir, "cmd", "app", "main.go")
+			if err := os.MkdirAll(filepath.Dir(mainGo), 0o755); err != nil {
+				t.Fatal(err)
 			}
-		}
+			src := `package main
+
+import (
+	"net/http"
+	"testapp/app/auth"
+	"testapp/database"
+)
+
+func main() {
+	queries, _ := database.InitDB("app.db")
+	mux := http.NewServeMux()
+	// TODO: Add routes here
+` + limit + strings.ReplaceAll(`	mux.Handle("/auth", auth.Handler(queries, LIMITER))
+	mux.Handle("/auth/logout", auth.LogoutHandler(queries))
+	mux.Handle("/auth/magic", auth.MagicLinkHandler(queries, LIMITER))
+	mux.Handle("/auth/reset", auth.ResetPasswordHandler(queries, LIMITER))
+	mux.Handle("/auth/login", auth.PasswordLoginHandler(queries, LIMITER))
+`, "LIMITER", tt.limiter) + tt.extra + "\thttp.ListenAndServe(\":8080\", mux)\n}\n"
+			if err := os.WriteFile(mainGo, []byte(src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := GenerateAuth(dir, &AuthConfig{ModuleName: "testapp", EnablePassword: true, EnableMagicLink: true, EnablePasswordReset: true}); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(mainGo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, route := range []string{
+				`"/auth", auth.Handler(queries)`, `"/auth/logout", auth.LogoutHandler(queries)`, `"/auth/magic", auth.MagicLinkHandler(queries)`,
+				`"/auth/reset", auth.ResetPasswordHandler(queries)`, `"/auth/login", auth.PasswordLoginHandler(queries)`,
+			} {
+				if strings.Count(string(got), "mux.Handle("+route+")") != 1 {
+					t.Errorf("main.go does not have %s once", route)
+				}
+			}
+			if !strings.Contains(string(got), "mux.Handle(\"/posts\", ") {
+				t.Error("main.go lost the route of a resource")
+			}
+			if n := strings.Count(string(got), `mux.Handle("/auth`); n != 5 {
+				t.Errorf("%d routes of the login page, want 5", n)
+			}
+			if keeps := strings.Contains(string(got), "authRL := "); keeps != tt.keepsLimit {
+				t.Errorf("main.go has the limit: %v, want %v", keeps, tt.keepsLimit)
+			}
+			if t.Failed() {
+				t.Logf("%s", got)
+			}
+		})
 	}
 }

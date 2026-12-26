@@ -26,10 +26,10 @@ type CookieAuthenticator struct {
 //	authz.NewCookieAuthenticator("users_token", func(ctx context.Context, token string) (string, error) {
 //	    row, err := queries.GetUserToken(ctx, models.GetUserTokenParams{
 //	        Token:     token,
-//	        Context:   "session", // the token of a link in a mail is no login
 //	        ExpiresAt: sql.NullTime{Time: time.Now(), Valid: true},
 //	    })
 //	    if err != nil { return "", err }
+//	    if row.Context != "session" { return "", sql.ErrNoRows } // the token of a link in a mail is no login
 //	    return row.UserID, nil
 //	})
 func NewCookieAuthenticator(cookieName string, lookupFn func(ctx context.Context, token string) (string, error)) *CookieAuthenticator {

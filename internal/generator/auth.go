@@ -331,6 +331,10 @@ func GenerateAuth(projectRoot string, authConfig *AuthConfig) error {
 	// Inject auth routes into main.go
 	mainGoPath := findMainGo(projectRoot)
 	if mainGoPath != "" {
+		if err := removeOldAuthLimit(mainGoPath); err != nil {
+			return err
+		}
+
 		// Main auth route (LiveTemplate handler)
 		routes := []RouteInfo{
 			{
@@ -433,6 +437,33 @@ func GenerateAuth(projectRoot string, authConfig *AuthConfig) error {
 		}
 	}
 
+	return nil
+}
+
+var (
+	oldAuthRoute = regexp.MustCompile(`(\bauth\.\w*Handler\(queries), *(?:authRL|nil)\)`)
+	// Other routes can be below the two comments
+	oldAuthLimit = regexp.MustCompile(`\t// Auth rate limiter: prevents brute force.*\n|\t// Default: 0\.1 rps \(6 req/min\).*\n|(?s:\tauthDeny := func\(.*?\n\t\tauthDeny\)\n\n?)`)
+)
+
+// removeOldAuthLimit changes the main.go of an app that got its login page from
+// lvt v0.15.7 or before. There, main.go had the limit and gave it to each
+// handler. The limit is now in the auth package, and a handler takes no limiter.
+func removeOldAuthLimit(mainGoPath string) error {
+	content, err := os.ReadFile(mainGoPath)
+	if err != nil {
+		return fmt.Errorf("failed to read main.go: %w", err)
+	}
+	updated := oldAuthRoute.ReplaceAllString(string(content), "$1)")
+	if updated == string(content) {
+		return nil
+	}
+	if without := oldAuthLimit.ReplaceAllString(updated, ""); !strings.Contains(without, "authRL") {
+		updated = without
+	}
+	if err := os.WriteFile(mainGoPath, []byte(updated), 0644); err != nil {
+		return fmt.Errorf("failed to write main.go: %w", err)
+	}
 	return nil
 }
 

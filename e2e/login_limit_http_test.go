@@ -161,6 +161,10 @@ func TestLoginLimitOverHTTP(t *testing.T) {
 		require.NotContains(t, v.action(t, "MagicLink", "other@example.com", ""), tooMany, "a different mailbox is not affected")
 	})
 
+	t.Run("different spellings of one mailbox get at most 5 mails at once", func(t *testing.T) {
+		floodOneMailbox(t, server, "198.51.114", "MagicLink", "ForgotPassword")
+	})
+
 	t.Run("a refusal does not tell if the account exists", func(t *testing.T) {
 		require.Contains(t, newVisitor(t, server.URL, "198.51.102.1").action(t, "Register", "known@example.com", secret), "Account created")
 		for _, action := range []string{"ForgotPassword", "login"} {
@@ -228,13 +232,28 @@ func TestLoginLimitOverHTTP(t *testing.T) {
 		require.True(t, closed, "many addresses together have a limit too")
 		require.Contains(t, v.action(t, "ForgotPassword", email, ""), "password reset link")
 		form := url.Values{"token": {lastToken(t, server.Logs.String(), "/auth/reset")}, "password": {"new-" + secret}}
-		v.origin = "https://other.example"
-		path, _ := v.do(t, "POST", "/auth/reset", form)
-		require.Equal(t, "/auth", path, "a form of a different site")
-		v.origin = ""
 		path, page := v.do(t, "POST", "/auth/reset", form)
 		require.Equal(t, "/", path, flashOf(page))
 		require.Contains(t, page, email)
+	})
+
+	// Behind a proxy that changes the Host header, the form of this site looks the same.
+	t.Run("a form of a different site sets the password and signs nobody in", func(t *testing.T) {
+		const email = "origin@example.com"
+		require.Contains(t, newVisitor(t, server.URL, "198.51.110.1").action(t, "Register", email, secret), "Account created")
+		for i, origin := range []string{"https://other.example", "null"} {
+			v := newVisitor(t, server.URL, fmt.Sprintf("198.51.110.%d", 2+i))
+			v.action(t, "ForgotPassword", email, "")
+			password := fmt.Sprintf("new-%d-%s", i, secret)
+			v.origin = origin
+			to := v.firstAnswer(t, "POST", "/auth/reset", url.Values{"token": {lastToken(t, server.Logs.String(), "/auth/reset")}, "password": {password}})
+			require.Equal(t, "/auth?success=password_reset", to)
+			v.origin = ""
+			_, page := v.do(t, "GET", "/", nil)
+			require.NotContains(t, page, email, "signed in")
+			path, page := v.login(t, email, password)
+			require.Equal(t, "/", path, flashOf(page))
+		}
 	})
 
 	t.Run("wrong tokens count, and a link from a mail always works", func(t *testing.T) {
@@ -292,6 +311,8 @@ func TestTokenWorksForItsKindOnly(t *testing.T) {
 		return strings.Contains(page, title)
 	}
 
+	floodOneMailbox(t, server, "198.51.115", "Register")
+
 	v := newVisitor(t, server.URL, "198.51.111.1")
 	require.Contains(t, v.action(t, "Register", email, secret), "Account created")
 	v.action(t, "MagicLink", email, "")
@@ -335,6 +356,34 @@ func TestTokenWorksForItsKindOnly(t *testing.T) {
 	require.Equal(t, "/auth?success=email_confirmed", other.firstAnswer(t, "GET", link, nil))
 	path, page := newVisitor(t, server.URL, "198.51.113.3").login(t, email, secret)
 	require.Equal(t, "/", path, flashOf(page))
+}
+
+// floodOneMailbox runs each action for 40 spellings of one email, each from its
+// own address. A mail server sends all of them to the same mailbox.
+func floodOneMailbox(t *testing.T, server *e2etest.Server, network string, actions ...string) {
+	t.Helper()
+	mails := func() int {
+		return len(regexp.MustCompile(`To: "[\\flood]+"@example\.com\n`).FindAllString(server.Logs.String(), -1))
+	}
+	for _, action := range actions {
+		before, refused := mails(), 0
+		for i := range 40 {
+			email := ""
+			for bit, letter := range "floood" {
+				if i>>bit&1 == 1 {
+					email += `\`
+				}
+				email += string(letter)
+			}
+			page := newVisitor(t, server.URL, fmt.Sprintf("%s.%d", network, i)).action(t, action, `"`+email+`"@example.com`, "right-password")
+			refused += strings.Count(page, tooMany)
+		}
+		sent := mails() - before
+		t.Logf("%s: 40 spellings sent %d mails", action, sent)
+		require.LessOrEqual(t, sent, 6, "%s: 5 at once, and one more after 10 seconds", action)
+		require.Greater(t, refused, 30, action)
+		require.Positive(t, sent, action)
+	}
 }
 
 func startAuthApp(t *testing.T, name string, commands [][]string) *e2etest.Server {

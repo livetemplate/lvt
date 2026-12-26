@@ -27,10 +27,13 @@ func TestLoginLimitInChrome(t *testing.T) {
 	require.NoError(t, runLvtCommand(t, appDir, "migration", "up"))
 	port := allocateTestPort()
 	_ = buildAndRunNative(t, appDir, port)
-	mails := func(email string) int {
+	mails := func(emails ...string) (n int) {
 		log, err := os.ReadFile(filepath.Join(appDir, "server.log"))
 		require.NoError(t, err)
-		return strings.Count(string(log), "To: "+email+"\n")
+		for _, email := range emails {
+			n += strings.Count(string(log), "To: "+email+"\n")
+		}
+		return n
 	}
 	const tooMany = "Too many requests"
 
@@ -49,9 +52,9 @@ func TestLoginLimitInChrome(t *testing.T) {
 	})
 
 	t.Run("21 magic links over the WebSocket and HTTP", func(t *testing.T) {
-		const email = "both@example.com"
+		const email, quoted = "both@example.com", `"both"@example.com` // one mailbox
 		var tab *browserDiag
-		for range 2 { // one connection may send only 10 at once
+		for _, email := range []string{email, quoted} { // one connection may send only 10 at once
 			tab = newRecordedTab(t, appDir)
 			tab.run(t, "send 7",
 				chromedp.Navigate(getTestURL(port)+"/auth"), waitForWebSocketReady(5*time.Second),
@@ -63,7 +66,7 @@ func TestLoginLimitInChrome(t *testing.T) {
 			require.NoError(t, err)
 			resp.Body.Close()
 		}
-		n := mails(email)
+		n := mails(email, quoted)
 		t.Logf("21 requests sent %d mails", n)
 		require.GreaterOrEqual(t, n, 5, tab.dump())
 		require.LessOrEqual(t, n, 6, "5 at once, and one more after 10 seconds%s", tab.dump())
