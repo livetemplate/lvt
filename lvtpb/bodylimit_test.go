@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
+	"net/textproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -242,6 +244,25 @@ func TestLargeBody(t *testing.T) {
 		}
 	})
 
+	t.Run("no file of a form stays", func(t *testing.T) {
+		for path, saves := range map[string]int{"/big": 1, "/small": 0} { // /small refuses the file
+			collection := strings.TrimPrefix(path, "/")
+			before := len(a.saved(t, collection))
+			status, body := bodyPost{path: path, action: "create", size: 20 << 20, token: alice}.post(t, srv)
+			if saved := len(a.saved(t, collection)) - before; saved != saves {
+				t.Errorf("%s: status %d, saved %d: %.200s", path, status, saved, body)
+			}
+		}
+		var left []string
+		for range 50 { // net/http removes the files of the browser's request after the answer
+			if left, _ = filepath.Glob(filepath.Join(os.TempDir(), "multipart-*")); len(left) == 0 {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Errorf("%d files stay", len(left))
+	})
+
 	for _, noLength := range []bool{false, true} {
 		t.Run(fmt.Sprintf("PocketBase makes no copy, no length %t", noLength), func(t *testing.T) {
 			a.copies = []string{"the action did not run"}
@@ -313,4 +334,50 @@ func readAll(e *core.RequestEvent) error {
 		body.Reread()
 	}
 	return e.Next()
+}
+
+// TestEarlyStatus: before an action over HTTP, core sends the status 103 to the innermost
+// writer, because the writer of PocketBase keeps only the first status. The browser must
+// still get the status of the answer.
+func TestEarlyStatus(t *testing.T) {
+	a := newBodyApp(t)
+	srv := a.serve(t, nil, func(r appRouter) {
+		r.GET("/probe/{status}", func(e *core.RequestEvent) error {
+			w := e.Response
+			for {
+				outer, ok := w.(interface{ Unwrap() http.ResponseWriter })
+				if !ok {
+					break
+				}
+				w = outer.Unwrap()
+			}
+			w.WriteHeader(http.StatusEarlyHints)
+			if e.Request.PathValue("status") == "303" {
+				http.Redirect(e.Response, e.Request, "/open", http.StatusSeeOther)
+			} else {
+				http.Error(e.Response, "too large", http.StatusRequestEntityTooLarge)
+			}
+			return nil
+		})
+	})
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for _, status := range []int{http.StatusSeeOther, http.StatusRequestEntityTooLarge} {
+		early := 0
+		ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{Got1xxResponse: func(code int, _ textproto.MIMEHeader) error {
+			early = code
+			return nil
+		}})
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/probe/%d", srv.URL, status), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if early != http.StatusEarlyHints || resp.StatusCode != status {
+			t.Errorf("the browser got %d and then %d, want 103 and then %d", early, resp.StatusCode, status)
+		}
+	}
 }

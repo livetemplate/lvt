@@ -82,6 +82,11 @@ func (s *server) serveRoute(from *http.Request, auth *core.Record, method, path 
 		}
 		req.Header.Set("Authorization", token)
 	}
+	defer func() { // the server of net/http does this only for its own requests
+		if req.MultipartForm != nil {
+			_ = req.MultipartForm.RemoveAll()
+		}
+	}()
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec.Code, rec.Body.Bytes(), nil

@@ -235,7 +235,9 @@ type responseWriter struct {
 }
 
 func (rw *responseWriter) WriteHeader(code int) {
-	rw.statusCode = code
+	if code >= 200 || code == http.StatusSwitchingProtocols { // an answer comes after each other 1xx
+		rw.statusCode = code
+	}
 	rw.ResponseWriter.WriteHeader(code)
 }
 

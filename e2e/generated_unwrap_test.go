@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +39,10 @@ func init() {
 		}
 		<-next
 		fmt.Fprintln(w, "two")
+	})
+	http.HandleFunc("/probe/early", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusEarlyHints)
+		fmt.Fprintln(w, "done")
 	})
 	http.HandleFunc("/probe/read", func(w http.ResponseWriter, r *http.Request) {
 		if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(200 * time.Millisecond)); err != nil {
@@ -89,6 +94,19 @@ func TestGeneratedAppUnwrap(t *testing.T) {
 				rest, err := io.ReadAll(lines)
 				require.NoError(t, err)
 				require.Equal(t, "two\n", string(rest))
+			})
+
+			t.Run("the status 103 is not the status of the answer", func(t *testing.T) {
+				resp, err := client.Get(server.URL + "/probe/early")
+				require.NoError(t, err)
+				resp.Body.Close()
+				require.Equal(t, http.StatusOK, resp.StatusCode)
+				if kit == "simple" { // it does not log requests
+					return
+				}
+				require.Eventually(t, func() bool {
+					return regexp.MustCompile(`/probe/early.*status\W+200`).MatchString(server.Logs.String())
+				}, 2*time.Second, 10*time.Millisecond)
 			})
 
 			t.Run("the page connects", func(t *testing.T) {
