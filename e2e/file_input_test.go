@@ -404,7 +404,6 @@ func TestFileInputOfDifferentRecord(t *testing.T) {
 		tab.WaitText(t, "#got", "")
 	})
 
-	// The browser reads the first page, so it also pairs the fields of a table with their form.
 	for _, c := range []struct{ name, start, end string }{
 		{"a form in a table", `<table><form method="post" action="/{{if .Bad}}2{{else}}1{{end}}"><tr><td>`, `</td></tr></form></table>`},
 		{"a row in a row with the key of the record", `<div data-key="{{if .Bad}}2{{else}}1{{end}}"><form method="post"><div data-key="photo">`, `</div></form></div>`},
@@ -575,10 +574,16 @@ func TestFieldWithNameOfMember(t *testing.T) {
 	for _, name := range []string{"parentElement", "parentNode", "matches", "contains", "children"} {
 		t.Run(name, func(t *testing.T) {
 			tab, _ := openFileForm(t, `<form method="post" enctype="multipart/form-data"><input name="`+name+`">
-				<p class="{{if .Bad}}bad{{end}}">text</p> <input type="file" id="file" name="photo"> <button name="save">Save</button>
-			</form>`, livetemplate.UploadConfig{})
+				<p class="{{if .Gone}}bad{{end}}">text</p> <input type="file" id="file" name="photo"> <button name="save">Save</button>
+			</form>
+			<form><input name="`+name+`"><b id="tap" lvt-el:addClass:on:click="tapped">tap</b>
+				<ul>{{range .Fields}}<li data-key="{{.Name}}" class="{{.Class}}">text</li>{{end}}</ul></form>`, livetemplate.UploadConfig{})
 			chooseFile(t, tab, "#file", "a.txt")
-			tab.Click(t, "[name=mark]")
+			tab.Click(t, "#tap")
+			tab.WaitFor(t, `!!document.querySelector("#tap.tapped")`)
+			tab.Click(t, "[name=mark]") // changes the list, and not the first form
+			tab.WaitFor(t, `!!document.querySelector("li.bob")`)
+			tab.Click(t, "[name=remove]") // changes the first form
 			tab.WaitFor(t, `!!document.querySelector("p.bad")`)
 			checkFile(t, tab, "#file", "a.txt")
 			tab.Click(t, "[name=save]")

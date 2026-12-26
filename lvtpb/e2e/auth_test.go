@@ -199,7 +199,7 @@ func TestAuth_MFA(t *testing.T) {
 func signUp(s *server, email, password string) chromedp.Tasks {
 	return chromedp.Tasks{
 		chromedp.Navigate(chromeURL(s, "/signup")),
-		chromedp.WaitVisible(`input[name="email"]`, chromedp.ByQuery),
+		waitEmailField(),
 		chromedp.SendKeys(`input[name="email"]`, email, chromedp.ByQuery),
 		chromedp.SendKeys(`input[name="password"]`, password, chromedp.ByQuery),
 		chromedp.SendKeys(`input[name="passwordConfirm"]`, password, chromedp.ByQuery),
