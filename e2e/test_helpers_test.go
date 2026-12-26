@@ -141,7 +141,12 @@ func runLvtCommandWithOutput(t *testing.T, workDir string, args ...string) (stri
 	case "new":
 		cmdErr = commands.New(cmdArgs)
 	case "gen":
-		cmdErr = commands.Gen(cmdArgs)
+		if len(cmdArgs) > 0 && cmdArgs[0] == "auth" {
+			cmdErr = useLocalLvt(".")
+		}
+		if cmdErr == nil {
+			cmdErr = commands.Gen(cmdArgs)
+		}
 	case "migration":
 		cmdErr = commands.Migration(cmdArgs)
 	case "kits", "kit":
@@ -370,6 +375,18 @@ func injectComponentsForTest(t *testing.T, appDir string) {
 		}
 	}
 	t.Log("✅ Components module injected for test")
+}
+
+// useLocalLvt makes an app build with the lvt under test. The auth code imports
+// lvt/pkg, and the released lvt can be older than that code.
+func useLocalLvt(appDir string) error {
+	_, filename, _, _ := runtime.Caller(0)
+	cmd := exec.Command("go", "mod", "edit", "-replace", "github.com/livetemplate/lvt="+filepath.Dir(filepath.Dir(filename)))
+	cmd.Dir = appDir
+	if output, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("use the local lvt: %w\n%s", err, output)
+	}
+	return nil
 }
 
 // createTestApp creates a new test application and sets it up for testing

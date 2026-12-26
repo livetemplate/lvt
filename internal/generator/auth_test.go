@@ -2,11 +2,18 @@ package generator
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/livetemplate/lvt/internal/kits"
 )
 
 func TestGenerateAuth_Handler(t *testing.T) {
@@ -1038,5 +1045,105 @@ func getPort() string {
 	// Should use getPort() since it exists
 	if !strings.Contains(mainGoStr, `baseURL := "http://localhost:" + getPort()`) {
 		t.Error("main.go should use getPort() when it's available")
+	}
+}
+
+// TestGenerateAuth_LimitIsInTheActions: main.go has only the routes, and each
+// function that logs in, registers or sends a mail asks the limiter. This is so
+// also for an older main.go that has no rate limiter.
+func TestGenerateAuth_LimitIsInTheActions(t *testing.T) {
+	dir := t.TempDir()
+	mainGo := filepath.Join(dir, "cmd", "app", "main.go")
+	if err := os.MkdirAll(filepath.Dir(mainGo), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mainGo, []byte(`package main
+
+import (
+	"net/http"
+	"testapp/database"
+)
+
+func main() {
+	_, err := database.InitDB("app.db")
+	if err != nil {
+		panic(err)
+	}
+	// TODO: Add routes here
+	http.ListenAndServe(":8080", nil)
+}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := GenerateAuth(dir, &AuthConfig{ModuleName: "testapp", EnablePassword: true, EnableMagicLink: true, EnablePasswordReset: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	src, err := os.ReadFile(mainGo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range []string{"auth.Handler(queries)", "auth.PasswordLoginHandler(queries)", "auth.MagicLinkHandler(queries)", "auth.ResetPasswordHandler(queries)"} {
+		if !strings.Contains(string(src), route+")") {
+			t.Errorf("main.go has no %s:\n%s", route, src)
+		}
+	}
+
+	file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, "app", "auth", "auth.go"), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := map[string]string{}
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		ast.Inspect(fn, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok {
+				if call, ok := sel.X.(*ast.CallExpr); ok {
+					if x, ok := call.Fun.(*ast.Ident); ok && x.Name == "authLimiter" {
+						calls[fn.Name.Name] += sel.Sel.Name + " "
+					}
+				}
+			}
+			return true
+		})
+	}
+	want := map[string]string{
+		"Login": "AllowPassword ", "HandlePasswordLogin": "AllowPassword ", "Register": "AllowPassword ",
+		"MagicLink": "AllowMail ", "ForgotPassword": "AllowMail ",
+		"wrongToken": "AllowToken ",
+	}
+	if !reflect.DeepEqual(calls, want) {
+		t.Errorf("functions that ask the limiter:\n got %v\nwant %v", calls, want)
+	}
+}
+
+// TestAuthTemplate_EachTokenHasAKind: code that reads a token without its kind
+// compiles, and then finds no token at all.
+func TestAuthTemplate_EachTokenHasAKind(t *testing.T) {
+	reader := regexp.MustCompile(`TokenParams\{\n\s+Token: .*\n(.*)`)
+	for _, tt := range []struct {
+		kit, name string
+		readers   int
+	}{
+		{"multi", "auth/handler.go.tmpl", 5},
+		{"multi", "resource/handler.go.tmpl", 1},
+		{"single", "resource/handler.go.tmpl", 1},
+	} {
+		src, err := kits.DefaultLoader().LoadKitTemplate(tt.kit, tt.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		readers := reader.FindAllStringSubmatch(string(src), -1)
+		if len(readers) != tt.readers {
+			t.Errorf("%s %s: %d readers, want %d", tt.kit, tt.name, len(readers), tt.readers)
+		}
+		for _, r := range readers {
+			if !strings.Contains(r[1], "Context:") {
+				t.Errorf("%s %s reads a token without its kind:\n%s", tt.kit, tt.name, r[0])
+			}
+		}
 	}
 }

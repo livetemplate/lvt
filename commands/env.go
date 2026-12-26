@@ -233,11 +233,11 @@ func generateEnvContent(features map[string]bool) string {
 	b.WriteString("\n")
 
 	if features["auth"] {
-		b.WriteString("# Auth rate limit (requests per second per IP, default: 0.1 = 6 req/min)\n")
-		b.WriteString("# RATE_LIMIT_AUTH_RPS=0.1\n")
+		b.WriteString("# Logins, registrations and mails per second for one IP (default: 1)\n")
+		b.WriteString("# RATE_LIMIT_AUTH_RPS=1\n")
 		b.WriteString("\n")
-		b.WriteString("# Auth rate limit burst (max requests in a burst, default: 5)\n")
-		b.WriteString("# RATE_LIMIT_AUTH_BURST=5\n")
+		b.WriteString("# Logins, registrations and mails at once for one IP (default: 50)\n")
+		b.WriteString("# RATE_LIMIT_AUTH_BURST=50\n")
 		b.WriteString("\n")
 	}
 

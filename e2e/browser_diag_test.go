@@ -72,6 +72,17 @@ func newRecordedTab(t *testing.T, appDir string) *browserDiag {
 	return &browserDiag{ctx: ctx, appDir: appDir, console: console, ws: e2etest.RecordWSFrames(ctx)}
 }
 
+// run runs actions for 10 seconds at most, so that dump can still read the
+// page when they do not finish.
+func (d *browserDiag) run(t *testing.T, what string, actions ...chromedp.Action) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(d.ctx, 10*time.Second)
+	defer cancel()
+	if err := chromedp.Run(ctx, actions...); err != nil {
+		t.Fatalf("%s: %v%s", what, err, d.dump())
+	}
+}
+
 // sentAction reports whether the page sent a frame with this action.
 func (d *browserDiag) sentAction(action string) bool {
 	for _, m := range d.ws.GetSent() {
@@ -80,6 +91,16 @@ func (d *browserDiag) sentAction(action string) bool {
 		}
 	}
 	return false
+}
+
+// answers counts the answers of the server to this action.
+func (d *browserDiag) answers(action string) (n int) {
+	for _, m := range d.ws.GetReceived() {
+		if meta, ok := m.Parsed["meta"].(map[string]interface{}); ok && meta["action"] == action {
+			n++
+		}
+	}
+	return n
 }
 
 // dump returns the server log (buildAndRunNative's server.log), console, WS
