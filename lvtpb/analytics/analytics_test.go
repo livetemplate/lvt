@@ -93,6 +93,7 @@ func newWorld(t testing.TB, change ...func(*Config)) *world {
 	w.k = of(app)
 	w.k.now = func() time.Time { return *w.now.Load() }
 	lvtpb.Register(app, pages)
+	noTimer(app)
 	router, err := apis.NewRouter(app)
 	if err != nil {
 		t.Fatal(err)
@@ -105,6 +106,10 @@ func newWorld(t testing.TB, change ...func(*Config)) *world {
 	}
 	return w
 }
+
+// noTimer stops PocketBase from starting its timed jobs. Its ticker has a data
+// race with the end of an app at a full minute.
+func noTimer(app core.App) { app.OnServe().Unbind("__pbCronStart__") }
 
 func (w *world) set(now time.Time) { w.now.Store(&now) }
 
