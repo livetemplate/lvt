@@ -36,7 +36,7 @@ require (
 	github.com/jinzhu/inflection v1.0.0
 	// Published, never a replace line (it breaks go install). release.sh
 	// moves it to the previous release's tag.
-	github.com/livetemplate/lvt/components v0.15.4
+	github.com/livetemplate/lvt/components v0.15.6
 	github.com/mattn/go-sqlite3 v1.14.32
 	github.com/pressly/goose/v3 v3.26.0
 	github.com/stretchr/testify v1.11.0

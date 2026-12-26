@@ -5,6 +5,22 @@ All notable changes to the LVT CLI will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.15.7] - 2026-12-25
+
+### Changes
+
+- perf(lvtpb): a change wakes only the pages whose rows it changed (#415) (a1a1240)
+
+
+
+## [v0.15.6] - 2026-12-23
+
+### Changes
+
+- fix: name the version of sqlc in the go.mod of a new app (#414) (c621749)
+
+
+
 ## [v0.15.5] - 2026-12-22
 
 ### Changes

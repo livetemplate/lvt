@@ -405,8 +405,11 @@ func TestStarter_AgentsFileGuests(t *testing.T) {
 	ana, ben := newBrowser(t, alloc), newBrowser(t, alloc)
 	take := func(b *browser, want string) {
 		t.Helper()
+		// The page's first update draws the button again, and a click that
+		// lands during it is lost.
 		if err := chromedp.Run(b.ctx,
 			chromedp.Navigate(chromeURL(s, "/tickets")),
+			waitReady(),
 			chromedp.WaitEnabled(`button[name="take-number"]`, chromedp.ByQuery),
 			chromedp.Click(`button[name="take-number"]`, chromedp.ByQuery),
 			e2etest.WaitForText(`#tickets`, want, 10*time.Second),
