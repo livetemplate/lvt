@@ -51,6 +51,9 @@ func (s *server) serveFile(e *core.RequestEvent) error {
 	}
 	req.RequestURI = req.URL.RequestURI()
 	req.Header.Del("Authorization")
+	if e.Request.MultipartForm == nil { // else net/http removes its files
+		defer removeForm(req)
+	}
 	h.ServeHTTP(e.Response, req)
 	return nil
 }

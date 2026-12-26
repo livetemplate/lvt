@@ -82,9 +82,18 @@ func (s *server) serveRoute(from *http.Request, auth *core.Record, method, path 
 		}
 		req.Header.Set("Authorization", token)
 	}
+	defer removeForm(req)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec.Code, rec.Body.Bytes(), nil
+}
+
+// removeForm removes the temporary files that PocketBase wrote for a large form in r.
+// net/http does this only for the request that it made itself.
+func removeForm(r *http.Request) {
+	if r.MultipartForm != nil {
+		_ = r.MultipartForm.RemoveAll()
+	}
 }
 
 // routeLanguage sets req's Accept-Language to one tag, the language of
