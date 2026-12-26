@@ -227,7 +227,7 @@ func (d *dashboard) AnalyticsSwitch(st lvtpb.State, ctx *livetemplate.Context) (
 	if err := d.k.save(); err != nil {
 		d.k.app.Logger().Error("analytics: save the counts", "error", err)
 	}
-	site.Set(d.k.cfg.Site.Off, ctx.GetString("off") == "true")
+	site.Set(d.k.cfg.Site.Off, ctx.GetBool("off"))
 	if err := d.k.app.Save(site); err != nil {
 		return st, err
 	}

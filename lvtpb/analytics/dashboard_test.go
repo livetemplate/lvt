@@ -18,6 +18,7 @@ import (
 	"ganigeorgiev.com/pocketbase/pocketbase/apis"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tests"
+	"github.com/gorilla/websocket"
 	"github.com/livetemplate/lvt/lvtpb"
 )
 
@@ -352,6 +353,39 @@ func TestRegister_Order(t *testing.T) {
 	} {
 		if err := serve(register); err == nil || !strings.Contains(err.Error(), "call Register before") {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// TestDashboard_SwitchLive: the button works over the live connection too,
+// where the client sends the value as a bool and not as text.
+func TestDashboard_SwitchLive(t *testing.T) {
+	w := newWorld(t, withPages)
+	srv := httptest.NewServer(w.mux)
+	defer srv.Close()
+	cookie := w.user(t, "bakery")
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/bakery/statistics", http.Header{"Cookie": {cookie}, "Origin": {srv.URL}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if err := conn.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := conn.ReadMessage(); err != nil {
+		t.Fatal(err)
+	}
+	for _, off := range []bool{true, false} {
+		if err := conn.WriteJSON(map[string]any{"action": "analyticsSwitch", "data": map[string]any{"off": off}, "submitter": "analyticsSwitch"}); err != nil {
+			t.Fatal(err)
+		}
+		_, answer, err := conn.ReadMessage()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := w.FindRecordById("shops", w.shop.Id)
+		if err != nil || r.GetBool("uncounted") != off {
+			t.Errorf("after off=%v the shop has off=%v, %v: %s", off, r.GetBool("uncounted"), err, answer)
 		}
 	}
 }
