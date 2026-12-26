@@ -41,6 +41,9 @@ func (s fileState) Fields() []fileField {
 type fileController struct {
 	uploads, puts atomic.Int32
 	hold          chan struct{} // OnUpload waits until it closes
+	holdSave      chan struct{} // Save waits until it closes, if a test sets it
+	refuse        atomic.Bool   // OnUpload refuses the file
+	streamed      sync.Map      // the last file that OnUpload read, by the field id of its form
 	files         string        // the folder of the files that a test selects
 }
 
@@ -51,7 +54,11 @@ func (c *fileController) Presign(file *livetemplate.UploadEntry) (livetemplate.U
 
 func (c *fileController) write(t *testing.T, name, text string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(c.files, name), []byte(text), 0o644); err != nil {
+	path := filepath.Join(c.files, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -73,6 +80,9 @@ func fileTexts(ctx *livetemplate.Context, field string) string {
 }
 
 func (c *fileController) Save(s fileState, ctx *livetemplate.Context) (fileState, error) {
+	if c.holdSave != nil {
+		<-c.holdSave
+	}
 	if ctx.GetString("title") == "bad" {
 		return s, livetemplate.NewFieldError("title", errors.New("a bad title"))
 	}
@@ -96,10 +106,14 @@ func (c *fileController) UploadDocComplete(s fileState, ctx *livetemplate.Contex
 	return s, nil
 }
 
-func (c *fileController) OnUpload(part *livetemplate.UploadPart, _ *livetemplate.Context) error {
+func (c *fileController) OnUpload(part *livetemplate.UploadPart, ctx *livetemplate.Context) error {
 	c.uploads.Add(1)
 	<-c.hold
+	if c.refuse.Load() {
+		return errors.New("the storage is full")
+	}
 	text, err := io.ReadAll(part)
+	c.streamed.Store(ctx.GetString("id"), string(text))
 	part.SetResult(string(text))
 	return err
 }
@@ -108,7 +122,7 @@ func (c *fileController) OnUpload(part *livetemplate.UploadPart, _ *livetemplate
 // field "photo" is for an input without lvt-upload. The buttons outside the forms
 // change the page while a form holds a file. The bucket of a Direct upload refuses
 // the first file.
-func openFileForm(t *testing.T, body string, doc livetemplate.UploadConfig) (*e2etest.Tab, *fileController) {
+func openFileForm(t *testing.T, body string, doc livetemplate.UploadConfig, opts ...livetemplate.HandleOption) (*e2etest.Tab, *fileController) {
 	t.Helper()
 	c := &fileController{hold: make(chan struct{}), files: t.TempDir()}
 	c.write(t, "a.txt", "one")
@@ -132,7 +146,7 @@ func openFileForm(t *testing.T, body string, doc livetemplate.UploadConfig) (*e2
 </html>`),
 		livetemplate.WithUpload("doc", doc),
 		livetemplate.WithUpload("photo", livetemplate.UploadConfig{MaxFileSize: 1000, MaxEntries: 1}),
-	)).Handle(c, livetemplate.AsState(&fileState{}))
+	)).Handle(c, livetemplate.AsState(&fileState{}), opts...)
 	mux := http.NewServeMux()
 	mux.Handle("/", handler)
 	mux.HandleFunc("PUT /bucket/{name}", func(w http.ResponseWriter, _ *http.Request) {
@@ -170,9 +184,9 @@ func waitNoFile(t *testing.T, tab *e2etest.Tab, selector string) {
 	tab.WaitFor(t, fmt.Sprintf(`document.querySelector(%q).files.length === 0`, selector))
 }
 
-// TestFileInputKeepsFile: an update changes the page around a file input or the
-// input itself, and the user does not have to select the file again.
-func TestFileInputKeepsFile(t *testing.T) {
+// TestFileInputThatChanges: an update that changes a file input empties it, until M5f.
+// The user selects the file again. An upload that runs goes on.
+func TestFileInputThatChanges(t *testing.T) {
 	t.Run("a refused form", func(t *testing.T) {
 		tab, _ := openFileForm(t, `<form method="post" enctype="multipart/form-data">
 			<input name="title">
@@ -188,9 +202,10 @@ func TestFileInputKeepsFile(t *testing.T) {
 		tab.Type(t, "[name=title]", "bad")
 		tab.Click(t, "[name=save]")
 		tab.WaitFor(t, `document.querySelector("#file.bad")?.ariaInvalid === "true"`)
-		checkFile(t, tab, "#file", "a.txt")
+		checkFile(t, tab, "#file", "")
 
 		tab.Run(t, "correct the title", chromedp.SetValue("[name=title]", "good", chromedp.ByQuery))
+		chooseFile(t, tab, "#file", "a.txt")
 		tab.Click(t, "[name=save]")
 		tab.WaitText(t, "#got", "a.txt=one")
 		tab.WaitFor(t, `!document.querySelector("#file").ariaInvalid && !document.querySelector("#file").className`)
@@ -212,10 +227,12 @@ func TestFileInputKeepsFile(t *testing.T) {
 		}
 		tab.Click(t, "[name=save]")
 		tab.WaitFor(t, `document.querySelector("#file.bad")?.ariaInvalid === "true"`)
-		checkFile(t, tab, "#file", "a.txt")
+		checkFile(t, tab, "#file", "")
 		release()
 		tab.WaitText(t, "#uploaded", "a.txt=one")
-		waitNoFile(t, tab, "#file")
+		if n := c.uploads.Load(); n != 1 {
+			t.Errorf("OnUpload ran %d times for one file, want 1", n)
+		}
 	})
 
 	const attributes, text = `{{if .Bad}}class="bad" aria-invalid="true"{{end}}`, `{{if .Bad}}<p class="bad">no</p>{{end}}`
@@ -232,27 +249,122 @@ func TestFileInputKeepsFile(t *testing.T) {
 			chooseFile(t, tab, "#file", "a.txt")
 			tab.Click(t, "[name=mark]")
 			tab.WaitFor(t, `!!document.querySelector(".bad")`)
-			checkFile(t, tab, "#file", "a.txt")
+			waitNoFile(t, tab, "#file")
+			chooseFile(t, tab, "#file", "b.txt")
+			tab.Run(t, "wait for the answer", chromedp.Sleep(500*time.Millisecond))
 			tab.Click(t, "[name=save]")
-			tab.WaitText(t, "#uploaded", "a.txt=one")
+			tab.WaitText(t, "#uploaded", "b.txt=two")
 			waitNoFile(t, tab, "#file")
 		})
 	}
 
 	t.Run("two forms with one upload field", func(t *testing.T) {
-		tab, _ := openFileForm(t, `{{if not .Gone}}<form method="post" id="one">`+text+`<input type="file" lvt-upload="doc"></form>{{end}}
+		tab, _ := openFileForm(t, `<form method="post" id="one">`+text+`<input type="file" lvt-upload="doc"></form>
 			<form method="post" id="two">`+text+`<input type="file" lvt-upload="doc"></form>`, livetemplate.UploadConfig{})
 		const one, two = "#one [type=file]", "#two [type=file]"
 		chooseFile(t, tab, one, "a.txt")
 		chooseFile(t, tab, two, "b.txt")
 		tab.Click(t, "[name=mark]")
 		tab.WaitFor(t, `document.querySelectorAll(".bad").length === 2`)
-		checkFile(t, tab, one, "a.txt")
-		checkFile(t, tab, two, "b.txt")
-		tab.Click(t, "[name=remove]")
-		tab.WaitFor(t, `!document.querySelector("#one")`)
-		checkFile(t, tab, two, "b.txt")
+		waitNoFile(t, tab, one)
+		waitNoFile(t, tab, two)
 	})
+}
+
+// TestUploadAndReset: the user saves, and selects a file before the answer. The
+// success empties the form, and the automatic upload still arrives.
+func TestUploadAndReset(t *testing.T) {
+	tab, c := openFileForm(t, `<form method="post">
+		<input name="title"> <input type="file" id="file" lvt-upload="doc"> <button name="save">Save</button>
+	</form>`, livetemplate.UploadConfig{AutoUpload: true})
+	c.holdSave = make(chan struct{})
+	release := sync.OnceFunc(func() { close(c.holdSave) })
+	defer release()
+
+	tab.Click(t, "[name=save]")
+	chooseFile(t, tab, "#file", "a.txt")
+	if _, err := tab.WS.WaitForSentMessage(`"action":"upload_start"`, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	checkFile(t, tab, "#file", "a.txt")
+	release() // core answers the save first
+	tab.WaitText(t, "#saves", "1")
+	tab.WaitText(t, "#uploaded", "a.txt=one")
+	waitNoFile(t, tab, "#file")
+	tab.NoConsoleErrors(t)
+}
+
+// TestUploadWithFieldset: an upload that waits for the submit takes the fields of a
+// fieldset with it. After No, nothing goes, and the file stays.
+func TestUploadWithFieldset(t *testing.T) {
+	for _, ask := range []string{`data-confirm="Sure?"`, `onsubmit="return confirm('Sure?')"`} {
+		t.Run(ask, func(t *testing.T) {
+			tab, c := openFileForm(t, `<form method="post" `+ask+`><fieldset>
+				<input type="hidden" name="id" value="7" lvt-upload-with>
+				<input type="file" id="file" lvt-upload="doc"> <button name="save">Save</button>
+			</fieldset></form>`, livetemplate.UploadConfig{Mode: livetemplate.UploadModeProxied})
+			close(c.hold)
+			chooseFile(t, tab, "#file", "a.txt")
+			if _, err := tab.WS.WaitForMessage("entry_id", 10*time.Second); err != nil {
+				t.Fatal(err)
+			}
+
+			tab.Run(t, "answer No", chromedp.Evaluate(`void (window.confirm = () => false)`, nil))
+			tab.Click(t, "[name=save]")
+			time.Sleep(500 * time.Millisecond) // for an upload that starts after all
+			if n := c.uploads.Load(); n != 0 {
+				t.Errorf("OnUpload ran %d times after No", n)
+			}
+			checkFile(t, tab, "#file", "a.txt")
+
+			tab.Run(t, "answer Yes", chromedp.Evaluate(`void (window.confirm = () => true)`, nil))
+			tab.Click(t, "[name=save]")
+			tab.WaitText(t, "#uploaded", "a.txt=one")
+			if text, _ := c.streamed.Load("7"); text != "one" {
+				t.Errorf("OnUpload got %v for record 7, want one", text)
+			}
+		})
+	}
+}
+
+// TestRefusedUpload: a refused file gives an error, and does not change the next upload.
+func TestRefusedUpload(t *testing.T) {
+	const row = `<form method="post"><input type="hidden" name="id" value="%[1]d" lvt-upload-with>
+		<input type="file" id="file%[1]d" lvt-upload="doc"></form>`
+	var refuseStart atomic.Bool
+	tab, c := openFileForm(t, fmt.Sprintf(row, 1)+fmt.Sprintf(row, 2),
+		livetemplate.UploadConfig{Mode: livetemplate.UploadModeProxied, AutoUpload: true},
+		livetemplate.WithActionGuard(func(ctx *livetemplate.Context) error {
+			if refuseStart.Load() && ctx.Action() == "upload_start" {
+				return errors.New("record 1 is closed")
+			}
+			return nil
+		}))
+	close(c.hold)
+	c.write(t, "1/image.jpg", "photo of 1")
+	c.write(t, "2/image.jpg", "photo of 2")
+	tab.Run(t, "listen", chromedp.Evaluate(`window.events = []; for (const type of ["error", "complete"])
+		document.addEventListener("lvt:upload:" + type, (e) => events.push(e.detail.error ?? type), true)`, nil))
+
+	refuseStart.Store(true)
+	chooseFile(t, tab, "#file1", "1/image.jpg")
+	tab.WaitValue(t, `events.join()`, "record 1 is closed")
+	checkFile(t, tab, "#file1", "")
+
+	refuseStart.Store(false)
+	chooseFile(t, tab, "#file2", "2/image.jpg")
+	tab.WaitText(t, "#uploaded", "image.jpg=photo of 2")
+	if text, _ := c.streamed.Load("2"); text != "photo of 2" {
+		t.Errorf("OnUpload got %v for record 2", text)
+	}
+	if text, ok := c.streamed.Load("1"); ok {
+		t.Errorf("OnUpload got %v for record 1, which was refused", text)
+	}
+
+	c.refuse.Store(true)
+	chooseFile(t, tab, "#file1", "1/image.jpg")
+	tab.WaitValue(t, `events.join()`, "record 1 is closed,complete,the storage is full")
+	checkFile(t, tab, "#file1", "")
 }
 
 // TestFileInputOfDifferentRecord: an update puts a different record or a different
@@ -361,32 +473,18 @@ func TestFileInputOfDifferentRecord(t *testing.T) {
 	})
 }
 
-// TestFileInputAndScript: a script gives the form an id, and the input keeps its file.
-func TestFileInputAndScript(t *testing.T) {
-	tab, _ := openFileForm(t, `<form method="post"><p class="{{if .Bad}}bad{{end}}">text</p>
-		<input type="file" lvt-upload="doc"> <button name="save">Save</button></form>`, livetemplate.UploadConfig{})
-	tab.Run(t, "give the form an id", chromedp.Evaluate(`void (document.querySelector("form").id = "gen")`, nil))
-	chooseFile(t, tab, "[type=file]", "a.txt")
-	tab.Click(t, "[name=mark]")
-	tab.WaitFor(t, `!!document.querySelector(".bad")`)
-	checkFile(t, tab, "[type=file]", "a.txt")
-	tab.Click(t, "[name=save]")
-	tab.WaitText(t, "#uploaded", "a.txt=one")
-}
-
 // TestSameFileAgain: after a refused or failed upload, the user can choose the same
-// file again. The page marks the input as wrong before that.
+// file again, because the client takes it out of the input.
 func TestSameFileAgain(t *testing.T) {
 	const form = `<form method="post">
-		<input type="file" id="file" name="doc" lvt-upload="doc" %s {{if .Bad}}class="bad" aria-invalid="true"{{end}}>
+		<input type="file" id="file" name="doc" lvt-upload="doc" %s>
 		<button name="save">Save</button>
 	</form>`
 
 	t.Run("a file that was too large", func(t *testing.T) {
 		tab, c := openFileForm(t, fmt.Sprintf(form, ""), livetemplate.UploadConfig{AutoUpload: true})
 		chooseFile(t, tab, "#file", "big.txt")
-		tab.Click(t, "[name=mark]")
-		tab.WaitFor(t, `!!document.querySelector("#file.bad")`)
+		waitNoFile(t, tab, "#file")
 		c.write(t, "big.txt", "small")
 		chooseFile(t, tab, "#file", "big.txt")
 		tab.WaitText(t, "#uploaded", "big.txt=small")
@@ -395,8 +493,6 @@ func TestSameFileAgain(t *testing.T) {
 	t.Run("a file that the storage refused", func(t *testing.T) {
 		tab, c := openFileForm(t, fmt.Sprintf(form, ""), livetemplate.UploadConfig{Mode: livetemplate.UploadModeDirect, AutoUpload: true})
 		chooseFile(t, tab, "#file", "a.txt")
-		tab.Click(t, "[name=mark]")
-		tab.WaitFor(t, `!!document.querySelector("#file.bad")`)
 		if !waitFor(func() bool { return c.puts.Load() > 0 }, 10*time.Second) {
 			t.Fatal("the upload did not start")
 		}
@@ -479,11 +575,11 @@ func TestFieldWithNameOfMember(t *testing.T) {
 	for _, name := range []string{"parentElement", "parentNode", "matches", "contains", "children"} {
 		t.Run(name, func(t *testing.T) {
 			tab, _ := openFileForm(t, `<form method="post" enctype="multipart/form-data"><input name="`+name+`">
-				<input type="file" id="file" name="photo" class="{{if .Bad}}bad{{end}}"> <button name="save">Save</button>
+				<p class="{{if .Bad}}bad{{end}}">text</p> <input type="file" id="file" name="photo"> <button name="save">Save</button>
 			</form>`, livetemplate.UploadConfig{})
 			chooseFile(t, tab, "#file", "a.txt")
 			tab.Click(t, "[name=mark]")
-			tab.WaitFor(t, `!!document.querySelector("#file.bad")`)
+			tab.WaitFor(t, `!!document.querySelector("p.bad")`)
 			checkFile(t, tab, "#file", "a.txt")
 			tab.Click(t, "[name=save]")
 			tab.WaitText(t, "#got", "a.txt=one")
