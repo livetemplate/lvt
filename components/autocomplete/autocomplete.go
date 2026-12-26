@@ -6,6 +6,12 @@
 //
 // Required lvt-* attributes: lvt-on:input, name, lvt-on:keydown, lvt-el:removeClass:on:click-away
 //
+// The component with the ID "city" sends query_city while the user types, select_city for
+// a click on a suggestion, and clear_city. NewMulti has select_multi_city, remove_city and
+// clear_multi_city in place of the last two. It sends keydown_city only for Enter, and only
+// if Enter can choose something: with WithAllowCustom, or while a suggestion is highlighted.
+// Call SelectHighlighted for it.
+//
 // Example usage:
 //
 //	// In your controller/state

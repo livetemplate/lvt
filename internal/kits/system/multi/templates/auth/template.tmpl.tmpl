@@ -71,10 +71,12 @@
                             class="font-medium text-indigo-600 hover:text-indigo-500">
                         Create account
                     </button>
+                    {{ if .ShowPasswordReset }}
                     <button type="button" name="SwitchToForgot" lvt-on:click="SwitchToForgot"
                             class="font-medium text-indigo-600 hover:text-indigo-500">
                         Forgot password?
                     </button>
+                    {{ end }}
                 </div>
             </form>
             {{ end }}

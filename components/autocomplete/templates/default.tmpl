@@ -12,7 +12,7 @@
       placeholder="{{$c.Placeholder}}"
       value="{{$c.Query}}"
       lvt-on:input="query_{{$c.ID}}"
-      lvt-on:keydown="keydown_{{$c.ID}}"
+      {{if or $c.AllowCustom (ge $c.HighlightedIndex 0)}}lvt-on:keydown="keydown_{{$c.ID}}" lvt-key="Enter"{{end}}
       autocomplete="off"
       aria-autocomplete="list"
       aria-haspopup="listbox"
@@ -40,8 +40,11 @@
     {{end}}
   </div>
 
+  {{/* The list stays during the press of the mouse, and takes the focus. If not, focusout
+       hides it before the click arrives. */}}
   <ul
     id="suggestions_{{$c.ID}}"
+    tabindex="-1"
     class="{{$c.Styles.Dropdown}}"
     data-autocomplete-panel
     role="listbox"

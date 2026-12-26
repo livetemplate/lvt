@@ -3,7 +3,7 @@
 // Available variants:
 //   - New() creates a basic tags input (template: "lvt:tagsinput:default:v1")
 //
-// Required lvt-* attributes: lvt-on:input, lvt-on:keydown, name
+// Required lvt-* attributes: lvt-on:input, lvt-on:click, name
 //
 // Example usage:
 //
@@ -48,7 +48,7 @@ type TagsInput struct {
 	// AllowDuplicates allows the same tag value multiple times
 	AllowDuplicates bool
 
-	// Separator characters that trigger tag creation (default: comma, Enter)
+	// Separator characters that trigger tag creation (default: comma)
 	Separators []string
 
 	// Suggestions for autocomplete (optional). The ones that match the input
@@ -119,7 +119,7 @@ func (t *TagsInput) RemoveTagAt(index int) {
 	}
 }
 
-// RemoveLast removes the last tag (for backspace behavior).
+// RemoveLast removes the last tag.
 func (t *TagsInput) RemoveLast() {
 	if len(t.Tags) > 0 {
 		t.Tags = t.Tags[:len(t.Tags)-1]

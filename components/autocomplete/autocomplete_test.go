@@ -1,6 +1,7 @@
 package autocomplete
 
 import (
+	"html/template"
 	"strings"
 	"testing"
 
@@ -675,5 +676,43 @@ func TestTemplates(t *testing.T) {
 	ts := Templates()
 	if ts == nil {
 		t.Fatal("Expected Templates() to return a TemplateSet")
+	}
+}
+
+// Typing sends no keydown_<ID>, because an app without this action then shows an error.
+// Enter sends it if SelectHighlighted can choose something.
+func TestKeydownIsOnlyForEnter(t *testing.T) {
+	ts := Templates()
+	tmpl := template.Must(template.New("test").ParseFS(ts.FS, ts.Pattern))
+	suggestions := WithSuggestions([]Suggestion{{Value: "1", Label: "One"}, {Value: "2", Label: "Two"}})
+	for _, tt := range []struct {
+		name      string
+		options   []Option
+		highlight bool
+		want      bool
+	}{
+		{name: "default", options: []Option{suggestions}},
+		{name: "custom values", options: []Option{suggestions, WithAllowCustom(true)}, want: true},
+		{name: "a highlighted suggestion", options: []Option{suggestions}, highlight: true, want: true},
+	} {
+		single, multi := New("city", tt.options...), NewMulti("city", tt.options...)
+		for _, ac := range []*Autocomplete{single, &multi.Autocomplete} {
+			ac.SetQuery("o")
+			if tt.highlight {
+				ac.HighlightNext()
+			}
+		}
+		for id, data := range map[string]any{"lvt:autocomplete:default:v1": single, "lvt:autocomplete:multi:v1": multi} {
+			var html strings.Builder
+			if err := tmpl.ExecuteTemplate(&html, id, data); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(html.String(), `lvt-on:keydown="keydown_city" lvt-key="Enter"`); got != tt.want {
+				t.Errorf("%s with %s: Enter sends keydown_city: %v, want %v", id, tt.name, got, tt.want)
+			}
+			if !tt.want && strings.Contains(html.String(), "keydown") {
+				t.Errorf("%s with %s sends a message for a key", id, tt.name)
+			}
+		}
 	}
 }

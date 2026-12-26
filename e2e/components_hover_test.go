@@ -72,10 +72,6 @@ func (*Controller) InputTagTags(s State, ctx *livetemplate.Context) (State, erro
 	return s, nil
 }
 
-func (*Controller) KeydownTagTags(s State, _ *livetemplate.Context) (State, error) {
-	return s, nil
-}
-
 func (*Controller) SelectSuggestionTags(s State, ctx *livetemplate.Context) (State, error) {
 	s.Tags.AddTag(ctx.GetString("value"))
 	return s, nil
@@ -88,10 +84,6 @@ func (*Controller) RemoveTagTags(s State, ctx *livetemplate.Context) (State, err
 
 func (*Controller) InputTagLast(s State, ctx *livetemplate.Context) (State, error) {
 	s.Last.SetInput(ctx.GetString("value"))
-	return s, nil
-}
-
-func (*Controller) KeydownTagLast(s State, _ *livetemplate.Context) (State, error) {
 	return s, nil
 }
 

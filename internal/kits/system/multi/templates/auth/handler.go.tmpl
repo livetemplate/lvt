@@ -77,12 +77,13 @@ type {{.StructName}}Controller struct {
 
 // {{.StructName}}State is pure data, cloned per session
 type {{.StructName}}State struct {
-	View          string `json:"view"` // "login", "register", "forgot", "reset", "confirm"
-	Email         string `json:"email"`
-	Password      string `json:"password"`
-	Token         string `json:"token"`
-	ShowMagicLink bool   `json:"show_magic_link"`
-	ShowPassword  bool   `json:"show_password"`
+	View              string `json:"view"` // "login", "register", "forgot", "reset", "confirm"
+	Email             string `json:"email"`
+	Password          string `json:"password"`
+	Token             string `json:"token"`
+	ShowMagicLink     bool   `json:"show_magic_link"`
+	ShowPassword      bool   `json:"show_password"`
+	ShowPasswordReset bool   `json:"show_password_reset"`
 }
 
 func New{{.StructName}}Controller(queries *models.Queries, emailSender email.EmailSender, baseURL string) *{{.StructName}}Controller {
@@ -95,9 +96,10 @@ func New{{.StructName}}Controller(queries *models.Queries, emailSender email.Ema
 
 func New{{.StructName}}State() *{{.StructName}}State {
 	return &{{.StructName}}State{
-		View:          "login",
-		ShowMagicLink: {{.EnableMagicLink}},
-		ShowPassword:  {{.EnablePassword}},
+		View:              "login",
+		ShowMagicLink:     {{.EnableMagicLink}},
+		ShowPassword:      {{.EnablePassword}},
+		ShowPasswordReset: {{.EnablePasswordReset}},
 	}
 }
 
