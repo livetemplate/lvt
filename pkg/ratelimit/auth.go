@@ -5,12 +5,15 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"net/mail"
 	"net/netip"
 	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/net/idna"
 )
 
 // AuthLimiter limits the actions of a login page: login, register, magic link
@@ -22,8 +25,9 @@ import (
 // together with its /64 network, because one computer can use all of it.
 //
 // Each action also counts for its email: 5 at once, and then one in 10 seconds.
-// Capital letters and spaces around the email make no difference. The limiter
-// does not know if an account exists, so a refusal does not tell it.
+// Capital letters and spaces around the email make no difference. A mail counts
+// for its mailbox, also when the email has a different spelling. The limiter does
+// not know if an account exists, so a refusal does not tell it.
 //
 // Somebody who only knows an email must not be able to lock its owner out:
 //   - Passwords count for the email at one address. Wrong passwords from a
@@ -60,8 +64,7 @@ func NewAuthLimiterFromEnv() *AuthLimiter {
 	}
 }
 
-// AllowPassword counts a login or a registration, and reports whether it may
-// go on.
+// AllowPassword counts a login with a password, and reports whether it may go on.
 func (a *AuthLimiter) AllowPassword(r *http.Request, email string) bool {
 	address, email := clientNetwork(r), normalEmail(email)
 	// A refused request does not go to the next count. So one address cannot
@@ -72,10 +75,11 @@ func (a *AuthLimiter) AllowPassword(r *http.Request, email string) bool {
 }
 
 // AllowMail counts a request to send a mail to email, and reports whether it
-// may go on. Each kind of mail, such as "magic_link", has its own count.
+// may go on. Each kind of mail, such as "magic_link", has its own count. Also call
+// it for a registration, because that can send a mail to confirm the email.
 func (a *AuthLimiter) AllowMail(r *http.Request, kind, email string) bool {
 	return a.address.allow(countKey{address: clientNetwork(r)}) &&
-		a.email.allow(countKey{kind: kind, email: normalEmail(email)})
+		a.email.allow(countKey{kind: kind, email: mailbox(email)})
 }
 
 // AllowToken counts a request with a wrong token, and reports whether it may go
@@ -152,6 +156,42 @@ func clientNetwork(r *http.Request) string {
 
 func normalEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
+}
+
+// mailbox returns the same text for the spellings of an email that reach one
+// mailbox. For example, a mail to "a"@example.com goes to a@example.com.
+//
+// All emails with a tag, such as a+1@example.com, share one count. The email
+// without a tag has its own, because some servers have no tags. There, a mail to
+// a+1 does not reach a, so it must not use up the count of a.
+//
+// Emails that no usual mailbox has, such as "a b"@example.com, share one count.
+func mailbox(email string) string {
+	const unusual = ""
+	parsed, err := mail.ParseAddress(strings.TrimSpace(email))
+	if err != nil {
+		return unusual
+	}
+	bare := mail.Address{Address: parsed.Address}
+	if strings.HasPrefix(bare.String(), `<"`) { // it does not work without quotes
+		return unusual
+	}
+	at := strings.LastIndexByte(bare.Address, '@')
+	name := strings.ToLower(bare.Address[:at])
+	domain, err := idna.Lookup.ToASCII(bare.Address[at+1:])
+	if err != nil {
+		return unusual
+	}
+	domain = strings.TrimRight(domain, ".")
+	name, _, tagged := strings.Cut(name, "+")
+	if domain == "gmail.com" || domain == "googlemail.com" {
+		// One mailbox has both domains, and dots in its name make no difference
+		name, domain = strings.ReplaceAll(name, ".", ""), "gmail.com"
+	}
+	if tagged {
+		name += "+"
+	}
+	return name + "@" + domain
 }
 
 // fromEnv reads a number that must be greater than 0.

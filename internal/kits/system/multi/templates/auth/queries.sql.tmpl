@@ -61,7 +61,7 @@ RETURNING *;
 
 -- name: Get{{.StructName}}Token :one
 SELECT * FROM {{.TableName}}_tokens
-WHERE token = ? AND context = ? AND (expires_at IS NULL OR expires_at > ?)
+WHERE token = ? AND (expires_at IS NULL OR expires_at > ?)
 LIMIT 1;
 
 -- name: Delete{{.StructName}}Token :exec

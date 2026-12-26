@@ -116,6 +116,7 @@ var errorMessages = map[string]string{
 
 var successMessages = map[string]string{
 	"email_confirmed": "Email confirmed! You can now log in.",
+	"password_reset":  "Password reset successfully. You can now log in.",
 }
 
 // Mount turns the message code of a redirect, such as /auth?error=login_failed,
@@ -182,7 +183,7 @@ func (c *{{.StructName}}Controller) Register(state {{.StructName}}State, ctx *li
 		return state, nil
 	}
 
-	if !authLimiter().AllowPassword(ctx.ConnectRequest(), input.Email) {
+	if !authLimiter().AllowMail(ctx.ConnectRequest(), "register", input.Email) {
 		ctx.SetFlash("error", errorMessages["rate_limited"])
 		return state, nil
 	}
@@ -495,12 +496,7 @@ func (c *{{.StructName}}Controller) HandleResetPassword(w http.ResponseWriter, r
 		return
 	}
 
-	// Handle POST - update password. It logs the user in, so it must come from this site.
-	if !security.ValidateOriginAllowEmpty(r) {
-		log.Printf("CSRF protection: Origin/Referer mismatch for host %s", r.Host)
-		http.Redirect(w, r, "/auth?error=invalid_form", http.StatusSeeOther)
-		return
-	}
+	// Handle POST - update password
 	if err := r.ParseForm(); err != nil {
 		http.Redirect(w, r, "/auth?error=invalid_form", http.StatusSeeOther)
 		return
@@ -544,6 +540,14 @@ func (c *{{.StructName}}Controller) HandleResetPassword(w http.ResponseWriter, r
 		{{.ModelName}}ID: userID,
 		Context:          "reset",
 	})
+
+	// A form of a different site must not log its visitor in. Behind a proxy that
+	// changes the Host header, the form of this site looks the same.
+	if !security.ValidateOriginAllowEmpty(r) {
+		log.Printf("CSRF protection: Origin/Referer mismatch for host %s", r.Host)
+		http.Redirect(w, r, "/auth?success=password_reset", http.StatusSeeOther)
+		return
+	}
 
 	// The link came from the user's mailbox, so log the user in, as a magic link does
 	c.startSession(w, r, userID)
@@ -655,13 +659,8 @@ func (c *{{.StructName}}Controller) userOfMailToken(r *http.Request, token, kind
 	if token == "" {
 		return "", "invalid_token"
 	}
-	userToken, err := c.queries.Get{{.StructName}}Token(context.Background(), models.Get{{.StructName}}TokenParams{
-		Token:     token,
-		Context:   kind,
-		ExpiresAt: sql.NullTime{Time: time.Now(), Valid: true},
-	})
-	if err == nil {
-		return userToken.{{.ModelName}}ID, ""
+	if userID, err := c.tokenOwner(token, kind); err == nil {
+		return userID, ""
 	}
 	if !authLimiter().AllowToken(r) {
 		return "", "rate_limited"
@@ -734,6 +733,23 @@ func (c *{{.StructName}}Controller) generateToken(userID, tokenContext string, d
 	return tok, nil
 }
 
+// tokenOwner returns the ID of the user who has a valid token of this kind:
+// "session", "magic", "reset" or "confirm". Read each token with it, because the
+// query finds the tokens of all kinds. The token of a link in a mail is no login.
+func (c *{{.StructName}}Controller) tokenOwner(tok, kind string) (string, error) {
+	row, err := c.queries.Get{{.StructName}}Token(context.Background(), models.Get{{.StructName}}TokenParams{
+		Token:     tok,
+		ExpiresAt: sql.NullTime{Time: time.Now(), Valid: true},
+	})
+	if err != nil {
+		return "", err
+	}
+	if row.Context != kind {
+		return "", sql.ErrNoRows
+	}
+	return row.{{.ModelName}}ID, nil
+}
+
 // GetCurrentUser returns the authenticated user or nil
 func (c *{{.StructName}}Controller) GetCurrentUser(r *http.Request) (*models.{{.ModelName}}, error) {
 	tok := cookie.Get(r, "{{.TableName}}_token")
@@ -741,16 +757,12 @@ func (c *{{.StructName}}Controller) GetCurrentUser(r *http.Request) (*models.{{.
 		return nil, http.ErrNoCookie
 	}
 
-	userToken, err := c.queries.Get{{.StructName}}Token(context.Background(), models.Get{{.StructName}}TokenParams{
-		Token:     tok,
-		Context:   "session",
-		ExpiresAt: sql.NullTime{Time: time.Now(), Valid: true},
-	})
+	userID, err := c.tokenOwner(tok, "session")
 	if err != nil {
 		return nil, err
 	}
 
-	user, err := c.queries.Get{{.StructName}}ByID(context.Background(), userToken.{{.ModelName}}ID)
+	user, err := c.queries.Get{{.StructName}}ByID(context.Background(), userID)
 	if err != nil {
 		return nil, err
 	}
