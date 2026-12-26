@@ -15,6 +15,7 @@ import (
 const (
 	testEmail    = "test@example.com"
 	testPassword = "1234567890"
+	testSignIn   = `{"identity":"` + testEmail + `","password":"` + testPassword + `"}`
 )
 
 // dashboardApp is an app with lvtpb on it and a page in place of
@@ -75,14 +76,18 @@ func (d *dashboardApp) get(path string) *httptest.ResponseRecorder {
 	return w
 }
 
-// signIn signs the test account in to collection through the REST API.
-func (d *dashboardApp) signIn(collection string) *httptest.ResponseRecorder {
-	body := `{"identity":"` + testEmail + `","password":"` + testPassword + `"}`
-	r := httptest.NewRequest(http.MethodPost, collectionsAPI+collection+"/auth-with-password", strings.NewReader(body))
+// post sends a JSON body to path.
+func (d *dashboardApp) post(path, body string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	d.mux.ServeHTTP(w, r)
 	return w
+}
+
+// signIn signs the test account in to collection through the REST API.
+func (d *dashboardApp) signIn(collection string) *httptest.ResponseRecorder {
+	return d.post(collectionsAPI+collection+"/auth-with-password", testSignIn)
 }
 
 // start runs what PocketBase runs once the server listens.
@@ -122,6 +127,12 @@ func TestDashboard_ClosedOutsideDevelopment(t *testing.T) {
 			t.Errorf("GET superuser API %q: %d, want 404", path, w.Code)
 		}
 	}
+	// Every route that signs someone in is under the collection's API.
+	for _, path := range []string{"auth-with-oauth2", "auth-with-otp", "auth-refresh", "impersonate/" + superusers.Id} {
+		if w := d.post(collectionsAPI+core.CollectionNameSuperusers+"/"+path, `{}`); w.Code != http.StatusNotFound {
+			t.Errorf("POST superuser API %q: %d, want 404", path, w.Code)
+		}
+	}
 	// The users of PocketBase's test data sign in with a second step, so
 	// the right password gets a 401 that names the step.
 	if w := d.signIn("users"); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "mfaId") {
@@ -134,6 +145,48 @@ func TestDashboard_ClosedOutsideDevelopment(t *testing.T) {
 	}
 	if d.bannered {
 		t.Error("PocketBase's start message ran: it names the dashboard's address")
+	}
+}
+
+// TestDashboard_BatchReachesNoSuperuser: PocketBase's batch route runs its
+// requests itself, so the guard does not see them. It takes record writes
+// only, and a write to the superuser collection needs a superuser, so a
+// visitor's batch neither signs in as a superuser nor makes one.
+func TestDashboard_BatchReachesNoSuperuser(t *testing.T) {
+	d := newDashboardApp(t, core.BaseAppConfig{}, Config{})
+	settings := d.app.Settings()
+	settings.Batch.Enabled = true
+	settings.Batch.MaxRequests = 10
+	settings.Batch.Timeout = 3
+	if err := d.app.Save(settings); err != nil {
+		t.Fatal(err)
+	}
+	before, err := d.app.CountRecords(core.CollectionNameSuperusers)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	superusersAPI := collectionsAPI + core.CollectionNameSuperusers
+	for name, request := range map[string]string{
+		"sign-in": `{"method":"POST","url":"` + superusersAPI + `/auth-with-password","body":` + testSignIn + `}`,
+		"create":  `{"method":"POST","url":"` + superusersAPI + `/records","body":{"email":"new@example.com","password":"1234567890","passwordConfirm":"1234567890"}}`,
+	} {
+		w := d.post("/api/batch", `{"requests":[`+request+`]}`)
+		if w.Code != http.StatusBadRequest || strings.Contains(w.Body.String(), `"token"`) {
+			t.Errorf("batch %s: %d %s, want a refusal", name, w.Code, w.Body)
+		}
+	}
+	// The same batch route does write where a visitor may.
+	if w := d.post("/api/batch", `{"requests":[{"method":"POST","url":"/api/collections/demo2/records","body":{"title":"from a batch"}}]}`); w.Code != http.StatusOK {
+		t.Errorf("batch create in demo2: %d %s, want 200", w.Code, w.Body)
+	}
+
+	after, err := d.app.CountRecords(core.CollectionNameSuperusers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after != before {
+		t.Errorf("superusers: %d before the batches, %d after", before, after)
 	}
 }
 

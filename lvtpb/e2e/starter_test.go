@@ -190,6 +190,20 @@ func TestStarter_BuildRuns(t *testing.T) {
 	if auth == nil || !auth.Secure {
 		t.Errorf("sign-up answered %d with the cookie %+v, want pb_auth with the Secure flag", resp.StatusCode, auth)
 	}
+
+	// A server that starts its binary from the temp folder turns
+	// development mode off with --dev=false.
+	tempPort, _ := e2etest.GetFreePort()
+	inTemp := runApp(t, exec.Command(bin, "serve", "--dev=false", fmt.Sprintf("--http=0.0.0.0:%d", tempPort), "--dir="+filepath.Join(elsewhere, "pb_data_temp")), tempPort)
+	if err := chromedp.Run(b.ctx,
+		chromedp.Navigate(chromeURL(inTemp, "/_/")),
+		chromedp.WaitVisible(`[data-testid="not-found"]`, chromedp.ByQuery),
+	); err != nil {
+		t.Fatalf("the binary in the temp folder serves the dashboard with --dev=false: %v\n%s", err, bodyHTML(t, b.ctx))
+	}
+	if log := inTemp.log.String(); !strings.Contains(log, "Dashboard: off") || strings.Contains(log, "pbinstall") {
+		t.Errorf("the start message of the binary in the temp folder:\n%s", log)
+	}
 }
 
 // agentsBlock returns the first code block of the starter's AGENTS.md in
