@@ -499,6 +499,52 @@ curl -s -X PATCH http://127.0.0.1:8090/api/collections/tasks/records/RECORD_ID \
 
 When a page shows nothing or a write fails, search the output of `go run . serve` for `lvtpb:`. Under `go run`, lvtpb's warnings print there, among PocketBase's SQL and DEBUG lines. A DEBUG line is not an error. The dashboard shows the warnings too, under Logs.
 
+## See how the app is used
+
+`lvtpb/analytics` counts how often each page is opened and what came of it, and brings a page with the numbers. They say nothing about who opened a page, and it needs no cookie and no script. In `main.go`, import `github.com/livetemplate/lvt/lvtpb/analytics` and `ganigeorgiev.com/pocketbase/pocketbase/core`, and put this in the place of the `lvtpb.Register` line:
+
+```go
+cfg := lvtpb.Config{Pages: pages}
+analytics.Register(app, &cfg, analytics.Config{
+	Page:    "statistics",
+	Allow:   func(user, _ *core.Record) bool { return user.Verified() && user.Email() == "me@example.com" },
+	Results: []string{"order"},
+	Sources: []string{"poster"},
+})
+lvtpb.Register(app, cfg)
+```
+
+Then run `go mod tidy`. Your own `Controllers`, `Live` and `Locales` go into the `lvtpb.Config` line, before `analytics.Register`.
+
+The page is `/statistics`. Everybody that `Allow` refuses gets the not-found page. Anybody can sign up with any address, so ask for a verified one: verify yours at `/account`, which needs the mail server. Under `go run` you can also tick `verified` for the user in the dashboard.
+
+Count a result in the Go action that makes something new. For a page `orders` with a form that creates a record:
+
+```go
+type ordersController struct {
+	lvtpb.Page
+	app core.App
+}
+
+func (c *ordersController) Create(s lvtpb.State, ctx *livetemplate.Context) (lvtpb.State, error) {
+	s, err := c.Page.Create(s, ctx)
+	if err == nil {
+		analytics.Add(c.app, nil, "order")
+	}
+	return s, err
+}
+```
+
+An address with `?via=poster`, for example in a QR code, shows how often it was opened. Give a page or a result a readable name with a message such as `"analytics:order": "Orders"` in `Config.Locales`. The name of a page there is its address: `"analytics:/tasks"`.
+
+- **What counts:** a person's browser asks for a page and gets it. A person who opens a page twice counts twice, and so does a reload or a step back. A collection's own page counts only once it has a file in `pages/`.
+- **What does not:** a click on a tab or a search link that the open page answers over its live connection. Search engines, link previews and other programs that say what they are do not count either, and nor do pages that the browser loads ahead of time. `Config.Skip` leaves out more, such as your own views.
+- **Stylesheets:** put them in `layout.tmpl`. A click to a page with a stylesheet link of its own loads that page twice, and counts twice.
+- **Many shops or teams in one app:** set `Config.Site`, and each one gets numbers and a page of its own.
+- **How long:** 25 months. Change it with `Config.Months`.
+
+Say in your privacy page what you count. PocketBase's own request log is another matter: it keeps the address, the IP and the browser name of each request for 5 days. Change that with `settings.Logs` in `main.go`, as in [Ship it](#ship-it). The numbers are saved once a minute and when the app stops.
+
 ## Ship it
 
 ```sh

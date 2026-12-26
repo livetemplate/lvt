@@ -10,6 +10,7 @@ require (
 	github.com/gorilla/websocket v1.5.3
 	github.com/livetemplate/livetemplate v0.39.10
 	github.com/spf13/cobra v1.10.2
+	zgo.at/isbot v1.1.0
 )
 
 require (
