@@ -30,7 +30,7 @@ func takeNumber(t *testing.T, s *server, b *browser) {
 	t.Helper()
 	if err := chromedp.Run(b.ctx,
 		chromedp.Navigate(chromeURL(s, "/tickets")),
-		chromedp.WaitVisible(`#take`, chromedp.ByQuery),
+		chromedp.WaitEnabled(`#take`, chromedp.ByQuery),
 		chromedp.Click(`#take`, chromedp.ByQuery),
 	); err != nil {
 		t.Fatal(err)

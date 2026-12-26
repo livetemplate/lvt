@@ -77,7 +77,7 @@ func TestAccounts_VerifyBeforeFirstSignIn(t *testing.T) {
 
 	if err := chromedp.Run(b.ctx,
 		chromedp.Navigate(chromeURL(s, link)),
-		chromedp.WaitVisible(`button[name="confirm-verification"]`, chromedp.ByQuery),
+		chromedp.WaitEnabled(`button[name="confirm-verification"]`, chromedp.ByQuery),
 		chromedp.Click(`button[name="confirm-verification"]`, chromedp.ByQuery),
 		e2etest.WaitForText(`body`, "Your email is verified. Sign in.", 10*time.Second),
 	); err != nil {
@@ -132,7 +132,7 @@ func TestAccounts_Verify(t *testing.T) {
 
 	if err := chromedp.Run(b.ctx,
 		chromedp.Navigate(chromeURL(s, link)),
-		chromedp.WaitVisible(`button[name="confirm-verification"]`, chromedp.ByQuery),
+		chromedp.WaitEnabled(`button[name="confirm-verification"]`, chromedp.ByQuery),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestAccounts_ChangeEmail(t *testing.T) {
 	}
 	if err := chromedp.Run(b.ctx,
 		chromedp.Navigate(chromeURL(s, "/account")),
-		chromedp.WaitVisible(`input[name="newEmail"]`, chromedp.ByQuery),
+		chromedp.WaitEnabled(`input[name="newEmail"]`, chromedp.ByQuery),
 		chromedp.SendKeys(`input[name="newEmail"]`, newEmail, chromedp.ByQuery),
 		chromedp.Click(`button[name="change-email"]`, chromedp.ByQuery),
 		e2etest.WaitForText(`body`, "A link to confirm the change is on its way to "+newEmail, 10*time.Second),
@@ -182,7 +182,7 @@ func TestAccounts_ChangeEmail(t *testing.T) {
 
 	if err := chromedp.Run(b.ctx,
 		chromedp.Navigate(chromeURL(s, link)),
-		chromedp.WaitVisible(`button[name="confirm-email-change"]`, chromedp.ByQuery),
+		chromedp.WaitEnabled(`button[name="confirm-email-change"]`, chromedp.ByQuery),
 		chromedp.SendKeys(`input[name="password"]`, "wrong-password", chromedp.ByQuery),
 		chromedp.Click(`button[name="confirm-email-change"]`, chromedp.ByQuery),
 		e2etest.WaitForText(`body`, "Wrong password.", 10*time.Second),

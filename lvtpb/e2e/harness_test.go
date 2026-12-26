@@ -254,17 +254,10 @@ func chromeHost(s *server) string {
 }
 
 // fillSignIn opens the sign-in page and submits it.
-// waitEmailField waits until the user can type. The client locks the fields until it is connected.
-// With JavaScript off, nothing locks them.
-func waitEmailField() chromedp.Action {
-	return chromedp.Poll(`document.readyState === "complete" && document.querySelector("input[name=email]:enabled") !== null`,
-		nil, chromedp.WithPollingInterval(50*time.Millisecond), chromedp.WithPollingTimeout(15*time.Second))
-}
-
 func fillSignIn(s *server, email, password string) chromedp.Tasks {
 	return chromedp.Tasks{
 		chromedp.Navigate(chromeURL(s, "/signin")),
-		waitEmailField(),
+		chromedp.WaitEnabled(`input[name="email"]`, chromedp.ByQuery),
 		chromedp.SendKeys(`input[name="email"]`, email, chromedp.ByQuery),
 		chromedp.SendKeys(`input[name="password"]`, password, chromedp.ByQuery),
 		chromedp.Click(`button[name="sign-in"]`, chromedp.ByQuery),

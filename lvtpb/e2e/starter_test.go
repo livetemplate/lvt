@@ -407,6 +407,7 @@ func TestStarter_AgentsFileGuests(t *testing.T) {
 		t.Helper()
 		if err := chromedp.Run(b.ctx,
 			chromedp.Navigate(chromeURL(s, "/tickets")),
+			chromedp.WaitEnabled(`button[name="take-number"]`, chromedp.ByQuery),
 			chromedp.Click(`button[name="take-number"]`, chromedp.ByQuery),
 			e2etest.WaitForText(`#tickets`, want, 10*time.Second),
 		); err != nil {

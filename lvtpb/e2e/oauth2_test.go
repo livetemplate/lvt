@@ -15,7 +15,7 @@ import (
 func continueWith(s *server) chromedp.Tasks {
 	return chromedp.Tasks{
 		chromedp.Navigate(chromeURL(s, "/signin")),
-		chromedp.WaitVisible(`form[action="/signin/oauth2/oidc"] button`, chromedp.ByQuery),
+		chromedp.WaitEnabled(`form[action="/signin/oauth2/oidc"] button`, chromedp.ByQuery),
 		chromedp.Click(`form[action="/signin/oauth2/oidc"] button`, chromedp.ByQuery),
 	}
 }

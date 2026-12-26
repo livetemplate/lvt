@@ -239,7 +239,7 @@ func TestAccounts_PasswordReset(t *testing.T) {
 		t.Helper()
 		if err := chromedp.Run(b.ctx,
 			chromedp.Navigate(chromeURL(s, "/forgot-password")),
-			chromedp.WaitVisible(`input[name="email"]`, chromedp.ByQuery),
+			chromedp.WaitEnabled(`input[name="email"]`, chromedp.ByQuery),
 			chromedp.SendKeys(`input[name="email"]`, alice, chromedp.ByQuery),
 			chromedp.Click(`button[name="request-reset"]`, chromedp.ByQuery),
 			e2etest.WaitForText(`body`, "a link to reset the password is on its way", 10*time.Second),
@@ -262,7 +262,7 @@ func TestAccounts_PasswordReset(t *testing.T) {
 	const newPw = "alice-reset-password"
 	err := chromedp.Run(b.ctx,
 		chromedp.Navigate(chromeURL(s, link)),
-		chromedp.WaitVisible(`button[name="reset-password"]`, chromedp.ByQuery),
+		chromedp.WaitEnabled(`button[name="reset-password"]`, chromedp.ByQuery),
 		chromedp.SendKeys(`input[name="password"]`, newPw, chromedp.ByQuery),
 		chromedp.SendKeys(`input[name="passwordConfirm"]`, newPw, chromedp.ByQuery),
 		chromedp.Click(`button[name="reset-password"]`, chromedp.ByQuery),

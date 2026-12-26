@@ -158,7 +158,7 @@ func TestSignInLink_OnlyOwnLinkNamesAccount(t *testing.T) {
 	} {
 		other := newBrowser(t, alloc)
 		if err := chromedp.Run(other.ctx, chromedp.Navigate(chromeURL(s, p)),
-			chromedp.WaitVisible(`input[name="code"]`, chromedp.ByQuery)); err != nil {
+			chromedp.WaitEnabled(`input[name="code"]`, chromedp.ByQuery)); err != nil {
 			t.Fatalf("%s: %v\n%s", name, err, bodyHTML(t, other.ctx))
 		}
 		if html := bodyHTML(t, other.ctx); strings.Contains(html, "Sign in to the account of") {

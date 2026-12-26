@@ -26,7 +26,7 @@ func TestAuth_SignUpSignInOut(t *testing.T) {
 
 	err := chromedp.Run(b.ctx,
 		chromedp.Navigate(chromeURL(s, "/signup")),
-		chromedp.WaitVisible(`input[name="email"]`, chromedp.ByQuery),
+		chromedp.WaitEnabled(`input[name="email"]`, chromedp.ByQuery),
 		chromedp.SendKeys(`input[name="email"]`, carol, chromedp.ByQuery),
 		chromedp.SendKeys(`input[name="password"]`, carolPw, chromedp.ByQuery),
 		chromedp.SendKeys(`input[name="passwordConfirm"]`, carolPw, chromedp.ByQuery),
@@ -107,7 +107,7 @@ func codeMail(t *testing.T, s *server, email string, after int, capture string) 
 func askCode(s *server, email string) chromedp.Tasks {
 	return chromedp.Tasks{
 		chromedp.Navigate(chromeURL(s, "/signin")),
-		chromedp.WaitVisible(`button[name="email-code"]`, chromedp.ByQuery),
+		chromedp.WaitEnabled(`button[name="email-code"]`, chromedp.ByQuery),
 		chromedp.SendKeys(`form:has(button[name="email-code"]) input[name="email"]`, email, chromedp.ByQuery),
 		chromedp.Click(`button[name="email-code"]`, chromedp.ByQuery),
 		chromedp.WaitVisible(`input[name="code"]`, chromedp.ByQuery),
@@ -199,7 +199,7 @@ func TestAuth_MFA(t *testing.T) {
 func signUp(s *server, email, password string) chromedp.Tasks {
 	return chromedp.Tasks{
 		chromedp.Navigate(chromeURL(s, "/signup")),
-		waitEmailField(),
+		chromedp.WaitEnabled(`input[name="email"]`, chromedp.ByQuery),
 		chromedp.SendKeys(`input[name="email"]`, email, chromedp.ByQuery),
 		chromedp.SendKeys(`input[name="password"]`, password, chromedp.ByQuery),
 		chromedp.SendKeys(`input[name="passwordConfirm"]`, password, chromedp.ByQuery),
@@ -387,7 +387,7 @@ func TestAuth_JavaScriptOff(t *testing.T) {
 		fillSignIn(s, gus, gusPw),
 		e2etest.WaitForText(`[data-testid="auth-email"]`, gus, 10*time.Second),
 		chromedp.Navigate(chromeURL(s, "/forgot-password")),
-		chromedp.WaitVisible(`input[name="email"]`, chromedp.ByQuery),
+		chromedp.WaitEnabled(`input[name="email"]`, chromedp.ByQuery),
 		chromedp.SendKeys(`input[name="email"]`, gus, chromedp.ByQuery),
 		chromedp.Click(`button[name="request-reset"]`, chromedp.ByQuery),
 		e2etest.WaitForText(`body`, "a link to reset the password is on its way", 10*time.Second),
@@ -404,7 +404,7 @@ func TestAuth_FieldErrorsStayWithJavaScript(t *testing.T) {
 	b := newBrowser(t, startChrome(t))
 	if err := chromedp.Run(b.ctx,
 		chromedp.Navigate(chromeURL(s, "/signup")),
-		chromedp.WaitVisible(`input[name="email"]`, chromedp.ByQuery),
+		chromedp.WaitEnabled(`input[name="email"]`, chromedp.ByQuery),
 		chromedp.SendKeys(`input[name="email"]`, "mia@example.com", chromedp.ByQuery),
 		chromedp.SendKeys(`input[name="password"]`, "mia-password-1", chromedp.ByQuery),
 		chromedp.SendKeys(`input[name="passwordConfirm"]`, "mia-password-2", chromedp.ByQuery),
