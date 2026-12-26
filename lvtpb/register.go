@@ -96,6 +96,12 @@ type Config struct {
 	// answers "not found" for it and for the API of the superuser
 	// collection, and makes no first superuser. Such a server changes its
 	// collections and settings in migrations. Default: false.
+	//
+	// PocketBase puts two things for users under /_/ as well: the pages
+	// that its account emails link to, and the last page of the popup
+	// sign-in of its JavaScript SDK. lvtpb points the emails of
+	// AuthCollection at its own pages. The email templates of any other
+	// auth collection need links to pages of the app.
 	Dashboard bool
 }
 

@@ -512,6 +512,8 @@ Copy only the binary. It makes `pb_data/` beside itself and runs the migrations 
 
 The binary serves no dashboard. The dashboard signs in to the whole database, so lvtpb serves it only in development mode, which `go run` and `serve --dev` turn on. Anywhere else, `/_/` and the superuser sign-in answer "not found", and the server makes no first superuser. PocketBase also turns development mode on for a binary whose path starts with the system's temp folder, so a server that keeps the binary there starts it with `serve --dev=false`. A server in development mode that listens beyond its own machine logs a warning that names this flag. To serve the dashboard from the binary too, set `Dashboard: true` in `lvtpb.Config`.
 
+The emails of `users` link to the app's own pages, so they work without the dashboard. If you add a second auth collection, PocketBase's default emails for it link to pages under `/_/`, which the binary does not serve. Give that collection's `VerificationTemplate`, `ResetPasswordTemplate` and `ConfirmEmailChangeTemplate` links to pages of your own in its migration.
+
 Collections reach the server as the migrations in `pb_migrations/`. Settings are not in migrations, so set the ones the server needs in `main.go`. The app URL is one: when it starts with `https://`, the sign-in cookie gets the Secure flag. The mail server is `settings.SMTP`, and the rate limits are `settings.RateLimits`.
 
 ```go
