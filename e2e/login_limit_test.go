@@ -96,6 +96,11 @@ func TestLoginLimitInChrome(t *testing.T) {
 		signedIn := waitFor(fmt.Sprintf(`location.pathname === "/" && document.body.innerText.includes(%q)`, email), 5*time.Second)
 		tab.run(t, "see the home page as "+email, signedIn)
 		tab.run(t, "still signed in after a reload", chromedp.Reload(), waitForWebSocketReady(5*time.Second), signedIn)
+		tab.run(t, "log in with the new password", network.ClearBrowserCookies(),
+			chromedp.Navigate(getTestURL(port)+"/auth"), waitForWebSocketReady(5*time.Second),
+			chromedp.SetValue(`form[action="/auth/login"] input[name="email"]`, email, chromedp.ByQuery),
+			chromedp.SetValue(`form[action="/auth/login"] input[name="password"]`, "new-password", chromedp.ByQuery),
+			chromedp.Click(`form[action="/auth/login"] button[type="submit"]`, chromedp.ByQuery), signedIn)
 	})
 
 	t.Run("a refused login shows the login page", func(t *testing.T) {
@@ -111,7 +116,7 @@ func TestLoginLimitInChrome(t *testing.T) {
 				chromedp.Evaluate(`window.beforeLogin = true`, nil),
 				chromedp.SetValue(`form[action="/auth/login"] input[name="email"]`, "login@example.com", chromedp.ByQuery),
 				chromedp.SetValue(`form[action="/auth/login"] input[name="password"]`, "wrong-password", chromedp.ByQuery),
-				chromedp.Evaluate(`document.querySelector('form[action="/auth/login"]').submit()`, nil),
+				chromedp.Click(`form[action="/auth/login"] button[type="submit"]`, chromedp.ByQuery),
 				waitFor(`!window.beforeLogin && document.body.innerText.includes("Sign in to your account")`, 5*time.Second),
 				waitForWebSocketReady(5*time.Second),
 			)

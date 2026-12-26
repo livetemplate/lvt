@@ -43,7 +43,7 @@
             {{ if eq .View "login" }}
             <!-- Password Login Form - uses HTTP POST because cookies can't be set over WebSocket -->
             {{ if .ShowPassword }}
-            <form class="mt-8 space-y-6" action="/auth/login" method="POST">
+            <form class="mt-8 space-y-6" action="/auth/login" method="POST" lvt-form:no-intercept>
                 <div class="rounded-md shadow-sm -space-y-px">
                     <div>
                         <label for="login-email" class="sr-only">Email address</label>
@@ -67,11 +67,11 @@
                 </div>
 
                 <div class="flex items-center justify-between text-sm">
-                    <button type="button" name="SwitchToRegister"
+                    <button type="button" name="SwitchToRegister" lvt-on:click="SwitchToRegister"
                             class="font-medium text-indigo-600 hover:text-indigo-500">
                         Create account
                     </button>
-                    <button type="button" name="SwitchToForgot"
+                    <button type="button" name="SwitchToForgot" lvt-on:click="SwitchToForgot"
                             class="font-medium text-indigo-600 hover:text-indigo-500">
                         Forgot password?
                     </button>
@@ -126,7 +126,7 @@
                 </div>
 
                 <div class="text-sm text-center">
-                    <button type="button" name="SwitchToLogin"
+                    <button type="button" name="SwitchToLogin" lvt-on:click="SwitchToLogin"
                             class="font-medium text-indigo-600 hover:text-indigo-500">
                         Already have an account? Sign in
                     </button>
@@ -153,7 +153,7 @@
                 </div>
 
                 <div class="text-sm text-center">
-                    <button type="button" name="SwitchToLogin"
+                    <button type="button" name="SwitchToLogin" lvt-on:click="SwitchToLogin"
                             class="font-medium text-indigo-600 hover:text-indigo-500">
                         Back to sign in
                     </button>
