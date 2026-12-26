@@ -303,10 +303,15 @@ func TestAuth_RateLimitCoversSignIn(t *testing.T) {
 
 // TestAuth_RequestHooksFire: a page sign-in goes through PocketBase's own
 // route, so the app's OnRecordAuthRequest hook runs and sees the visitor's
-// address, not 127.0.0.1.
+// address, not 127.0.0.1. The visitor's address comes from a trusted
+// X-Forwarded-For, because Docker on a Mac hands the browser's own
+// connection to the app from 127.0.0.1.
 func TestAuth_RequestHooksFire(t *testing.T) {
+	const visitor = "203.0.113.7"
 	s := startServer(t, "PB_AUTH_HOOK=true")
+	trustForwardedFor(t, s, nil)
 	b := newBrowser(t, startChrome(t))
+	asClient(t, b, visitor, "auth-hook")
 	if err := signIn(b.ctx, s, alice, alicePw); err != nil {
 		t.Fatal(err)
 	}
@@ -315,8 +320,8 @@ func TestAuth_RequestHooksFire(t *testing.T) {
 	if line == nil {
 		t.Fatalf("the auth hook did not run for the page sign-in:\n%s", log)
 	}
-	if line[1] == "127.0.0.1" {
-		t.Errorf("the hook saw 127.0.0.1, not the visitor's address")
+	if line[1] != visitor {
+		t.Errorf("the hook saw %s, want the visitor's address %s", line[1], visitor)
 	}
 }
 

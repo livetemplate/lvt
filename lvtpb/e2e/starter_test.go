@@ -3,6 +3,7 @@ package e2e_test
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -102,17 +103,45 @@ func TestStarter_FirstRun(t *testing.T) {
 }
 
 // TestStarter_BuildRuns: `go build` gives one binary that serves its pages
-// from anywhere, with no pages/ folder beside it (S8).
+// from anywhere, with no pages/ folder beside it (S8). The binary is not
+// in development mode, so it serves no dashboard and makes no first
+// superuser, and it takes its app URL from the environment as the
+// starter's AGENTS.md shows.
 func TestStarter_BuildRuns(t *testing.T) {
 	app := newStarter(t)
+	mainGo := filepath.Join(app, "main.go")
+	src, err := os.ReadFile(mainGo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const register = "\tlvtpb.Register(app, lvtpb.Config{Pages: pages})"
+	const logImport, pbImport = "\t\"log\"\n", "\t\"ganigeorgiev.com/pocketbase/pocketbase\"\n"
+	for _, want := range []string{register, logImport, pbImport} {
+		if !strings.Contains(string(src), want) {
+			t.Fatalf("main.go has no %q", want)
+		}
+	}
+	withSettings := strings.NewReplacer(
+		register, agentsBlock(t, app, "go", `os.Getenv("APP_URL")`)+register,
+		logImport, logImport+"\t\"os\"\n",
+		pbImport, pbImport+"\t\"ganigeorgiev.com/pocketbase/pocketbase/core\"\n",
+	).Replace(string(src))
+	if err := os.WriteFile(mainGo, []byte(withSettings), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	elsewhere := t.TempDir()
 	bin := filepath.Join(elsewhere, "todos")
 	if out, err := goCmd(t, app, "build", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
 	port, _ := e2etest.GetFreePort()
-	cmd := exec.Command(bin, "serve", fmt.Sprintf("--http=0.0.0.0:%d", port), "--dir="+filepath.Join(elsewhere, "pb_data"))
+	// PocketBase takes a binary whose path starts with the temp folder for
+	// one that go run built, and turns development mode on. A relative
+	// path starts it as a server starts its binary.
+	cmd := exec.Command("./todos", "serve", fmt.Sprintf("--http=0.0.0.0:%d", port), "--dir="+filepath.Join(elsewhere, "pb_data"))
 	cmd.Dir = elsewhere
+	cmd.Env = append(os.Environ(), "APP_URL=https://todos.example")
 	s := runApp(t, cmd, port)
 
 	b := newBrowser(t, startChrome(t))
@@ -125,6 +154,55 @@ func TestStarter_BuildRuns(t *testing.T) {
 	}
 	if html := bodyHTML(t, b.ctx); !strings.Contains(html, `href="/signup"`) {
 		t.Errorf("index page:\n%s", html)
+	}
+
+	if err := chromedp.Run(b.ctx,
+		chromedp.Navigate(chromeURL(s, "/_/")),
+		chromedp.WaitVisible(`[data-testid="not-found"]`, chromedp.ByQuery),
+	); err != nil {
+		t.Fatalf("the built binary serves the dashboard: %v\n%s", err, bodyHTML(t, b.ctx))
+	}
+	if code, body := signInStatus(t, s, "_superusers", admin, adminPw); code != http.StatusNotFound {
+		t.Errorf("superuser sign-in: %d %s, want 404", code, body)
+	}
+	log := s.log.String()
+	if !strings.Contains(log, "Dashboard: off") {
+		t.Errorf("the start message does not say that the dashboard is off:\n%s", log)
+	}
+	if strings.Contains(log, "pbinstall") {
+		t.Errorf("the server made a first superuser and logged its link:\n%s", log)
+	}
+
+	// An https:// app URL gives the sign-in cookie the Secure flag.
+	form := url.Values{"email": {"ann@example.com"}, "password": {"password-123"}, "passwordConfirm": {"password-123"}, "sign-up": {""}}
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.PostForm(s.url("/signup"), form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	var auth *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == "pb_auth" {
+			auth = c
+		}
+	}
+	if auth == nil || !auth.Secure {
+		t.Errorf("sign-up answered %d with the cookie %+v, want pb_auth with the Secure flag", resp.StatusCode, auth)
+	}
+
+	// A server that starts its binary from the temp folder turns
+	// development mode off with --dev=false.
+	tempPort, _ := e2etest.GetFreePort()
+	inTemp := runApp(t, exec.Command(bin, "serve", "--dev=false", fmt.Sprintf("--http=0.0.0.0:%d", tempPort), "--dir="+filepath.Join(elsewhere, "pb_data_temp")), tempPort)
+	if err := chromedp.Run(b.ctx,
+		chromedp.Navigate(chromeURL(inTemp, "/_/")),
+		chromedp.WaitVisible(`[data-testid="not-found"]`, chromedp.ByQuery),
+	); err != nil {
+		t.Fatalf("the binary in the temp folder serves the dashboard with --dev=false: %v\n%s", err, bodyHTML(t, b.ctx))
+	}
+	if log := inTemp.log.String(); !strings.Contains(log, "Dashboard: off") || strings.Contains(log, "pbinstall") {
+		t.Errorf("the start message of the binary in the temp folder:\n%s", log)
 	}
 }
 

@@ -54,9 +54,10 @@ func openOnly(t *testing.T, s *server, link string) (int, string) {
 // TestAccounts_VerifyBeforeFirstSignIn: with the auth rule
 // "verified = true", sign-up sends the verification link, its button
 // verifies the email without a sign-in, and then the user signs in. A
-// wrong password sends no link.
+// wrong password sends no link. PocketBase's own link opens the dashboard,
+// so the server has none here.
 func TestAccounts_VerifyBeforeFirstSignIn(t *testing.T) {
-	s := startServer(t, "PB_AUTH_RULE=verified = true", "PB_MAIL_LOG=true")
+	s := startServer(t, "PB_DASHBOARD=false", "PB_AUTH_RULE=verified = true", "PB_MAIL_LOG=true")
 	b := newBrowser(t, startChrome(t))
 	const carol, carolPw = "carol@example.com", "carol-password"
 	if err := chromedp.Run(b.ctx, signUp(s, carol, carolPw),
