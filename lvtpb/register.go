@@ -88,6 +88,15 @@ type Config struct {
 	// keeps and shares between pages. Mount runs on each page load and
 	// WebSocket connect, so it must be fast. Default: nil.
 	Mount func(st State, r *http.Request) State
+
+	// Dashboard serves PocketBase's dashboard at /_/ and the superuser
+	// sign-in behind it outside development mode too. Development mode is
+	// what go run and the --dev flag turn on. The dashboard signs in to
+	// the whole database, so by default a server outside development mode
+	// answers "not found" for it and for the API of the superuser
+	// collection, and makes no first superuser. Such a server changes its
+	// collections and settings in migrations. Default: false.
+	Dashboard bool
 }
 
 // DefaultMaxRows is the default of Config.MaxRows.
@@ -164,6 +173,7 @@ func Register(app core.App, cfg Config) {
 		if err := s.bindRoutes(se); err != nil {
 			return fmt.Errorf("lvtpb: %w", err)
 		}
+		s.bindDashboard(se)
 		s.bindHooks()
 		s.bindAccountHooks()
 		se.App.Store().Set(storeKey, s)

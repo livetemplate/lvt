@@ -140,7 +140,7 @@ A page has no HTTP request of its own. So lvtpb refuses to list a collection who
 
 These pages come built in, for the `users` collection: `/signup`, `/signin`, `/signout` (a POST from the sign-out button), `/forgot-password` and `/account`, where a user verifies their email or changes it. To change one, add a file with the same name to `pages/`, for example `pages/signin.tmpl`. The same works for `layout.tmpl` and `index.tmpl`.
 
-The links in PocketBase's emails open these pages. In the dashboard settings, set the mail server so that the emails go out, and the app URL so that their links point at your site.
+The links in PocketBase's emails open these pages. In the dashboard settings, set the mail server so that the emails go out, and the app URL so that their links point at your site. The built binary has no dashboard, so on the server these settings come from `main.go`: see [Ship it](#ship-it).
 
 The sign-in page shows only the methods that the `users` collection turns on:
 
@@ -340,7 +340,7 @@ This needs the imports `time`, `ganigeorgiev.com/pocketbase/dbx` and `ganigeorgi
 
 The app starts only if `guests` is an auth collection whose email field is not required. The default layout shows a guest as signed out; templates can read `.Guest`.
 
-Every post without a sign-in cookie makes a new guest, so a script can make many. Pages refuse posts from other sites. Turn on PocketBase's rate limits in the dashboard settings too, and keep the nightly clean-up above.
+Every post without a sign-in cookie makes a new guest, so a script can make many. Pages refuse posts from other sites. Turn on PocketBase's rate limits too, and keep the nightly clean-up above. The dashboard has them in its settings, and [Ship it](#ship-it) says how to set them on the server.
 
 ## Speak more than one language
 
@@ -508,7 +508,26 @@ go build
 
 `go build` names the binary after this directory, which `.gitignore` already leaves out. Replace `APP` with that name.
 
-Copy only the binary. It makes `pb_data/` beside itself and runs the migrations at start. Before production, set the app URL in the dashboard settings to the `https://` address, so the sign-in cookie gets the Secure flag.
+Copy only the binary. It makes `pb_data/` beside itself and runs the migrations at start.
+
+The binary serves no dashboard. The dashboard signs in to the whole database, so lvtpb serves it only in development mode, which `go run` and `serve --dev` turn on. Anywhere else, `/_/` and the superuser sign-in answer "not found", and the server makes no first superuser. To serve the dashboard from the binary too, set `Dashboard: true` in `lvtpb.Config`.
+
+Collections reach the server as the migrations in `pb_migrations/`. Settings are not in migrations, so set the ones the server needs in `main.go`. The app URL is one: when it starts with `https://`, the sign-in cookie gets the Secure flag. The mail server is `settings.SMTP`, and the rate limits are `settings.RateLimits`.
+
+```go
+// main.go, before app.Start(): the server takes its app URL from APP_URL.
+// It needs the imports "os" and "ganigeorgiev.com/pocketbase/pocketbase/core".
+app.OnServe().BindFunc(func(se *core.ServeEvent) error {
+	if appURL := os.Getenv("APP_URL"); appURL != "" {
+		settings := se.App.Settings()
+		settings.Meta.AppURL = appURL
+		if err := se.App.Save(settings); err != nil {
+			return err
+		}
+	}
+	return se.Next()
+})
+```
 
 ## Things that are easy to get wrong
 

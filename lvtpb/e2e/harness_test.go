@@ -65,7 +65,9 @@ func (s *server) url(path string) string {
 }
 
 // startServer runs the test app against a fresh data dir, with alice, bob,
-// a superuser and the tasks collection.
+// a superuser and the tasks collection. The app is not in development
+// mode, so PB_DASHBOARD=true keeps the superuser sign-in that the tests
+// change records with.
 func startServer(t *testing.T, env ...string) *server {
 	t.Helper()
 	srv := e2etest.StartServer(t, e2etest.ServerOptions{
@@ -76,6 +78,7 @@ func startServer(t *testing.T, env ...string) *server {
 			"LOCALES=" + localesDir,
 			"SEED_USERS=" + alice + ":" + alicePw + "," + bob + ":" + bobPw,
 			"SEED_SUPERUSER=" + admin + ":" + adminPw,
+			"PB_DASHBOARD=true",
 		}, env...),
 		PortEnv:      func(port int) []string { return []string{"APP_URL=" + e2etest.GetChromeTestURL(port)} },
 		ReadyPath:    "/signin",
