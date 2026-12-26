@@ -14,6 +14,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The tags input has no `keydown_tag_<ID>` any more.** Its template named two keys, but the client accepts only one. So the browser never sent this action. You can remove the method from your app.
 - **An app without password reset does not offer it.** After `lvt gen auth --no-password-reset`, the login page still had "Forgot password?". The form behind it did nothing. This concerns only new apps. In an existing app, remove the button from `app/auth/auth.tmpl`.
 
+## [v0.15.7] - 2026-12-25
+
+### Changes
+
+- perf(lvtpb): a change wakes only the pages whose rows it changed (#415) (a1a1240)
+
+
+
+## [v0.15.6] - 2026-12-23
+
+### Changes
+
+- fix: name the version of sqlc in the go.mod of a new app (#414) (c621749)
+
+
+
 ## [v0.15.5] - 2026-12-22
 
 ### Changes

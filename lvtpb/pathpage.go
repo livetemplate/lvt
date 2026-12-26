@@ -298,7 +298,7 @@ func (s *server) actionGuard(p *Page) func(*livetemplate.Context) error {
 		if ctx.IsHTTP() {
 			return nil
 		}
-		missing, err := s.requiredMissing(p, s.authRecord(ctx.UserID()), p.pathParams(ctx.ConnectRequest()))
+		missing, err := s.requiredMissing(p, s.pageUser(ctx), p.pathParams(ctx.ConnectRequest()))
 		if err != nil { // fail closed: an error refuses the action, and the log says why
 			s.app.Logger().Warn("lvtpb: check the page's required queries", "error", err)
 			return livetemplate.ErrNotFound

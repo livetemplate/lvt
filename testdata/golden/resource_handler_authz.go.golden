@@ -589,11 +589,13 @@ func Handler(queries *models.Queries) http.Handler {
 		livetemplate.WithAuthenticator(authz.NewCookieAuthenticator("users_token", func(ctx context.Context, token string) (string, error) {
 			row, err := controller.Queries.GetUserToken(ctx, models.GetUserTokenParams{
 				Token:     token,
-				Context:   "session",
 				ExpiresAt: sql.NullTime{Time: time.Now(), Valid: true},
 			})
 			if err != nil {
 				return "", err
+			}
+			if row.Context != "session" {
+				return "", sql.ErrNoRows // the token of a link in a mail is no login
 			}
 			return row.UserID, nil
 		})),

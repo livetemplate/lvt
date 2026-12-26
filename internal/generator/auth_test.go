@@ -1120,8 +1120,8 @@ func main() {
 		})
 	}
 	want := map[string]string{
-		"Login": "AllowPassword ", "HandlePasswordLogin": "AllowPassword ", "Register": "AllowPassword ",
-		"MagicLink": "AllowMail ", "ForgotPassword": "AllowMail ",
+		"Login": "AllowPassword ", "HandlePasswordLogin": "AllowPassword ",
+		"Register": "AllowMail ", "MagicLink": "AllowMail ", "ForgotPassword": "AllowMail ",
 		"userOfMailToken": "AllowToken ",
 	}
 	if !reflect.DeepEqual(calls, want) {
@@ -1144,6 +1144,54 @@ func TestAuthTemplate_EachCodeHasAMessage(t *testing.T) {
 		if !regexp.MustCompile(`"` + code[1] + `": +"`).Match(src) {
 			t.Errorf("the code %s has no message", code[1])
 		}
+	}
+}
+
+// TestAuthTemplate_EachTokenHasAKind: the query for a token finds all kinds, so
+// all code that reads a token must check its kind.
+func TestAuthTemplate_EachTokenHasAKind(t *testing.T) {
+	load := func(kit, name string) string {
+		src, err := kits.DefaultLoader().LoadKitTemplate(kit, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(src)
+	}
+	auth := load("multi", "auth/handler.go.tmpl")
+	if n := strings.Count(auth, "queries.Get{{.StructName}}Token("); n != 1 {
+		t.Errorf("%d places read a token, want only tokenOwner", n)
+	}
+	if !strings.Contains(auth, "if row.Context != kind {") {
+		t.Error("tokenOwner does not check the kind")
+	}
+	var kinds []string
+	for _, m := range regexp.MustCompile(`c\.(?:tokenOwner\(|userOfMailToken\(r, )\w+, "(\w+)"\)`).FindAllStringSubmatch(auth, -1) {
+		kinds = append(kinds, m[1])
+	}
+	if want := []string{"magic", "reset", "reset", "confirm", "session"}; !reflect.DeepEqual(kinds, want) {
+		t.Errorf("kinds of tokens: got %v, want %v", kinds, want)
+	}
+	for _, kit := range []string{"multi", "single"} {
+		resource := load(kit, "resource/handler.go.tmpl")
+		if reads, checks := strings.Count(resource, ".GetUserToken("), strings.Count(resource, `if row.Context != "session" {`); reads != 1 || checks != 1 {
+			t.Errorf("%s: %d places read a token and %d check its kind, want 1 and 1", kit, reads, checks)
+		}
+	}
+}
+
+// TestAuthTemplate_TokenQueryOfTheRelease: an app that exists keeps its query
+// for a token. New code for this app compiles only with the same query.
+func TestAuthTemplate_TokenQueryOfTheRelease(t *testing.T) {
+	src, err := kits.DefaultLoader().LoadKitTemplate("multi", "auth/queries.sql.tmpl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(src), `-- name: Get{{.StructName}}Token :one
+SELECT * FROM {{.TableName}}_tokens
+WHERE token = ? AND (expires_at IS NULL OR expires_at > ?)
+LIMIT 1;
+`) {
+		t.Error("the query for a token is not the one of lvt v0.15.7")
 	}
 }
 
@@ -1188,7 +1236,7 @@ func TestGenerateAuth_NoPassword(t *testing.T) {
 			t.Errorf("auth.go uses %s", gone)
 		}
 	}
-	if !strings.Contains(string(src), `return userToken.UserID, ""`) {
+	if !strings.Contains(string(src), `return row.UserID, nil`) {
 		t.Error("a magic link has no user")
 	}
 }
@@ -1208,7 +1256,7 @@ func TestGenerateAuth_TokenColumn(t *testing.T) {
 		filepath.Join(dir, "database", "schema.sql"):  "    hero_id TEXT",
 		filepath.Join(dir, "database", "queries.sql"): "    hero_id,",
 		migrations[0]:                          "    hero_id TEXT",
-		filepath.Join(dir, "app/auth/auth.go"): "userToken.HeroID",
+		filepath.Join(dir, "app/auth/auth.go"): "row.HeroID",
 	} {
 		src, err := os.ReadFile(path)
 		if err != nil {

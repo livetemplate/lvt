@@ -301,9 +301,13 @@ The app limits logins, registrations, magic links and password resets. The limit
 | Count for | At once | Then |
 |---|---|---|
 | One address, all actions | 50 | one each second |
-| One email at one address, for logins and registrations | 5 | one in 10 seconds |
-| One email from all addresses, for logins and registrations | 50 | one each second |
-| One email from all addresses, for each kind of mail | 5 | one in 10 seconds |
+| One email at one address, for logins | 5 | one in 10 seconds |
+| One email from all addresses, for logins | 50 | one each second |
+| One mailbox from all addresses, for each kind of mail | 5 | one in 10 seconds |
+
+A registration counts as a kind of mail, because the app sends a mail to confirm the email.
+
+A different spelling of an email gives no new count. For example, `"ann"@example.com` and `ann@EXAMPLE.com` are the mailbox `ann@example.com`. All emails with a tag, such as `ann+1@example.com` and `ann+2@example.com`, share one more count.
 
 A person who tries more often sees "Too many requests" on the login page. The message is the same for an email without an account.
 
@@ -313,7 +317,7 @@ Somebody at the same address as the owner, for example in the same office, can c
 
 A link from a mail, to `/auth/magic`, `/auth/reset` or `/auth/confirm`, still works there. Only a wrong token counts for the address.
 
-Two environment variables change the count for one address. The other counts are fixed.
+Two environment variables change the count for one address. The other counts are fixed. So a load test needs more than one account.
 
 ```bash
 RATE_LIMIT_AUTH_RPS=1      # each second
@@ -323,6 +327,8 @@ RATE_LIMIT_AUTH_BURST=50   # at once
 The counts use 6 MB of memory, also under an attack. They are for one server, and a restart empties them. `RATE_LIMIT_MAX_IPS` is for the limit of the whole app and does not change them.
 
 **Address of a visitor behind a proxy:**
+
+The proxy must keep the header `Host`. If it changes `Host`, the password login does not work. A new password from a mail works, but the person must log in after it.
 
 The proxy must replace the header `X-Forwarded-For`, because the app reads the first address in it. If the proxy only adds to the header, a client can choose its address, and the limits for one address do nothing.
 

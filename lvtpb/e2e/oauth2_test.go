@@ -103,6 +103,8 @@ func TestOAuth2_CancelledOrTurnedOff(t *testing.T) {
 		chromedp.Navigate(chromeURL(s, "/signin/oauth2/return?error=access_denied&state=s1")),
 		e2etest.WaitForText(`body`, "did not finish", 10*time.Second),
 
+		// The page's first update would put the form's own action back.
+		waitReady(),
 		chromedp.SetAttributeValue(`form[action="/signin/oauth2/oidc"]`, "action", "/signin/oauth2/github", chromedp.ByQuery),
 		chromedp.Click(`form[action="/signin/oauth2/github"] button`, chromedp.ByQuery),
 		e2etest.WaitForText(`body`, "Signing in with that site is turned off.", 10*time.Second),

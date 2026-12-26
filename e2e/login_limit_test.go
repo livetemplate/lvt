@@ -28,10 +28,13 @@ func TestLoginLimitInChrome(t *testing.T) {
 	require.NoError(t, runLvtCommand(t, appDir, "migration", "up"))
 	port := allocateTestPort()
 	_ = buildAndRunNative(t, appDir, port)
-	mails := func(email string) int {
+	mails := func(emails ...string) (n int) {
 		log, err := os.ReadFile(filepath.Join(appDir, "server.log"))
 		require.NoError(t, err)
-		return strings.Count(string(log), "To: "+email+"\n")
+		for _, email := range emails {
+			n += strings.Count(string(log), "To: "+email+"\n")
+		}
+		return n
 	}
 	const tooMany = "Too many requests"
 
@@ -61,15 +64,16 @@ func TestLoginLimitInChrome(t *testing.T) {
 	}
 
 	t.Run("14 magic links over the WebSocket", func(t *testing.T) {
-		both := tabs(t) // two, because one connection may send only 10 at once
-		for _, tab := range both {
-			tab.run(t, "send 7", send("socket@example.com", 7))
+		emails := [2]string{"socket@example.com", `"socket"@example.com`} // one mailbox
+		both := tabs(t)                                                   // two, because one connection may send only 10 at once
+		for i, tab := range both {
+			tab.run(t, "send 7", send(emails[i], 7))
 		}
 		for _, tab := range both {
 			tab.run(t, "see the refusal", waitFor(fmt.Sprintf(`document.body.innerText.includes(%q)`, tooMany), 5*time.Second))
 			require.True(t, tab.sentAction("MagicLink"), tab.dump())
 		}
-		n := mails("socket@example.com")
+		n := mails(emails[:]...)
 		t.Logf("14 requests sent %d mails", n)
 		require.LessOrEqual(t, n, 6, "5 at once, and one more after 10 seconds%s", both[1].dump())
 		require.Positive(t, n)
@@ -126,6 +130,13 @@ func TestLoginLimitInChrome(t *testing.T) {
 			signedIn := waitFor(fmt.Sprintf(`location.pathname === "/" && document.body.innerText.includes(%q)`, email), 5*time.Second)
 			tab.run(t, link.action+": see the home page as "+email, signedIn)
 			tab.run(t, link.action+": still signed in after a reload", chromedp.Reload(), waitForWebSocketReady(5*time.Second), signedIn)
+			if link.path == "/auth/reset" {
+				tab.run(t, "log in with the new password", network.ClearBrowserCookies(),
+					chromedp.Navigate(getTestURL(port)+"/auth"), waitForWebSocketReady(5*time.Second),
+					chromedp.SetValue(`form[action="/auth/login"] input[name="email"]`, email, chromedp.ByQuery),
+					chromedp.SetValue(`form[action="/auth/login"] input[name="password"]`, "new-password", chromedp.ByQuery),
+					chromedp.Click(`form[action="/auth/login"] button[type="submit"]`, chromedp.ByQuery), signedIn)
+			}
 		}
 	})
 

@@ -195,3 +195,49 @@ func TestAuthLimiter_Environment(t *testing.T) {
 		})
 	}
 }
+
+// TestAuthLimiter_SpellingsOfOneMailbox: a different spelling of an email gives
+// no new count, if the mails reach the same mailbox.
+func TestAuthLimiter_SpellingsOfOneMailbox(t *testing.T) {
+	quoted := func(i int) string { // each letter with or without a backslash
+		email := `"`
+		for bit, letter := range "victim" {
+			if i>>bit&1 == 1 {
+				email += `\`
+			}
+			email += string(letter)
+		}
+		return email + `"@example.com`
+	}
+	list := func(emails ...string) func(int) string {
+		return func(i int) string { return emails[i%len(emails)] }
+	}
+	for name, spelling := range map[string]func(i int) string{
+		"quotes":           quoted,
+		"domain":           list("a@example.com", "a@EXAMPLE.com", "a@example.com\u200b", "a@exam\u200bple.com", "a@\uff45xample.com", "a@example\u3002com", "a@example.com\u3002", "a@exa\u00admple.com"),
+		"domain with ü":    list("a@müller.example", "a@MÜLLER.example", "a@mu\u0308ller.example", "a@xn--mller-kva.example"),
+		"tags":             func(i int) string { return fmt.Sprintf("a+%d@example.com", i) },
+		"quoted tags":      func(i int) string { return fmt.Sprintf(`"a+%d"@example.com`, i) },
+		"dots at Gmail":    list("first.last@gmail.com", "f.irstlast@gmail.com", "firstlast@googlemail.com", `"first.last"@gmail.com`),
+		"only with quotes": func(i int) string { return fmt.Sprintf(`"a> %d"@example.com`, i) },
+		"wrong domain":     func(i int) string { return fmt.Sprintf("a@xn--%d-\u00fc.com", i) },
+		"no email":         func(i int) string { return fmt.Sprint("a", i) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			withAuthLimiter(t, func(t *testing.T, a *AuthLimiter) {
+				wantAllowed(t, "64 mails", allowed(64, func(i int) bool { return a.AllowMail(manyIPs(i), "magic_link", spelling(i)) }), 5)
+			})
+		})
+	}
+
+	withAuthLimiter(t, func(t *testing.T, a *AuthLimiter) {
+		for _, other := range []string{"a+1@example.com", `"a b"@example.com`, "aa@example.com", "a@example.org", "jörg@example.com"} {
+			allowed(64, func(i int) bool { return a.AllowMail(manyIPs(i), "magic_link", other) })
+		}
+		for _, email := range []string{"a@example.com", "first.last@example.com", "firstlast@example.com", "jorg@example.com", "a@fussball.example", "a@fußball.example", "+@example.com"} {
+			if !a.AllowMail(manyIPs(0), "magic_link", email) {
+				t.Errorf("mails to other people use up the count of %s", email)
+			}
+		}
+	})
+}
