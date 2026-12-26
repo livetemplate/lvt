@@ -79,11 +79,11 @@ func TestE2E_EscapedItemKeys(t *testing.T) {
 			}
 			e2e.PollUntil(t, ctx, `window.liveTemplateClient && window.liveTemplateClient.isReady()`,
 				10*time.Second, "the client never connected", dump)
-			// The client names its rules in lvt:updated: y8 and z7 mean that only
+			// The client names its rules in lvt:updated: y3 and z7 mean that only
 			// rows changed. A full comparison of the page hides a wrong key.
 			if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__rowUpdates = 0;
 document.addEventListener("lvt:updated", ({detail: {rules}}) => {
-	if ([...rules.y, ...rules.z].map(d => d.rule).join() === "y8,z7") window.__rowUpdates++;
+	if ([...rules.y, ...rules.z].map(d => d.rule).join() === "y3,z7") window.__rowUpdates++;
 }, true)`, nil)); err != nil {
 				t.Fatal(err)
 			}
