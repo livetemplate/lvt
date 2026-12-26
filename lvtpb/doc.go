@@ -80,6 +80,12 @@
 // file route with a fresh file token, so a protected file follows the view
 // rule and the link does not expire.
 //
+// A page takes a request of 32 MB, as PocketBase does. A form with files can
+// have more, if the file fields of the page's collection take more. For a
+// visitor who is not signed in, this is so only if the create rule or the
+// update rule does not use @request.auth. A limit that the app sets for all
+// routes, such as se.Router.Bind(apis.BodyLimit(n)), is stronger.
+//
 // lvt gen page <collection> writes pages/<collection>.tmpl with a widget
 // for each field; it runs the app's hidden "page" command, which Register
 // adds when the app is a *pocketbase.PocketBase. A relation field becomes a

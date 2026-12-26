@@ -5,6 +5,7 @@ package e2e
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -361,5 +362,54 @@ func TestServe_ContextCancellation(t *testing.T) {
 		t.Log("✅ Server shut down cleanly via context cancellation")
 	case <-ctx.Done():
 		t.Fatal("Timeout waiting for server shutdown")
+	}
+}
+
+// TestServe_SlowUpload sends a body for more than 15 seconds through the dev server,
+// to an app that permits this.
+func TestServe_SlowUpload(t *testing.T) {
+	appDir := createTestApp(t, t.TempDir(), "slowapp", &AppOptions{Kit: "simple"})
+	const slow = `package main
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"time"
+)
+
+func init() {
+	http.HandleFunc("/slow", func(w http.ResponseWriter, r *http.Request) {
+		c := http.NewResponseController(w)
+		_, _ = c.SetReadDeadline(time.Time{}), c.SetWriteDeadline(time.Time{})
+		body, err := io.ReadAll(r.Body)
+		fmt.Fprint(w, string(body), err)
+	})
+}
+`
+	if err := os.WriteFile(filepath.Join(appDir, "slow.go"), []byte(slow), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	handle, err := startServeInBackground(t, appDir, "--no-browser", "--port", "9884")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = handle.Shutdown() }()
+	waitForServer(t, "http://localhost:9884", 10*time.Second)
+
+	body, writer := io.Pipe()
+	go func() {
+		_, _ = writer.Write([]byte("first "))
+		time.Sleep(16 * time.Second)
+		_, _ = writer.Write([]byte("last "))
+		writer.Close()
+	}()
+	resp, err := http.Post("http://localhost:9884/slow", "text/plain", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if got, err := io.ReadAll(resp.Body); err != nil || string(got) != "first last <nil>" {
+		t.Errorf("status %d, %q, %v", resp.StatusCode, got, err)
 	}
 }

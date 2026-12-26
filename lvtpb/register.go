@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/hook"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 	"github.com/livetemplate/livetemplate"
 )
@@ -156,11 +158,20 @@ func Register(app core.App, cfg Config) {
 			pb.RootCmd.AddCommand(pageCommand(app, cfg))
 		}
 	}
+	var bodyLimit *limitHandler
+	app.OnServe().Bind(&hook.Handler[*core.ServeEvent]{
+		Priority: math.MinInt, // before the app can set a limit of its own
+		Func: func(se *core.ServeEvent) error {
+			bodyLimit = limitOf(se.Router)
+			return se.Next()
+		},
+	})
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		s, err := newServer(se.App, cfg)
 		if err != nil {
 			return fmt.Errorf("lvtpb: %w", err)
 		}
+		s.bodyLimit = bodyLimit
 		if err := s.bindRoutes(se); err != nil {
 			return fmt.Errorf("lvtpb: %w", err)
 		}
@@ -192,6 +203,9 @@ type server struct {
 	handlers map[string]livetemplate.LiveHandler
 	// notFoundPage is not-found.tmpl in the layout.
 	notFoundPage *livetemplate.Template
+
+	// bodyLimit is PocketBase's own limit for all routes.
+	bodyLimit *limitHandler
 
 	// srv serves the app; page writes go through its handler.
 	srv *http.Server
@@ -335,6 +349,10 @@ func (s *server) bindRoutes(se *core.ServeEvent) error {
 	}
 	collectionPages := true
 	inner := newInnerRoutes(s.notFound)
+	page := func(route string, serve func(*core.RequestEvent) error, collection func(*core.RequestEvent) *core.Collection) {
+		se.Router.Any(route, serve).Bind(s.limitBody(se.Router, collection))
+	}
+	noCollection := func(*core.RequestEvent) *core.Collection { return nil }
 	for _, name := range names {
 		if err := checkPageName(name); err != nil {
 			return err
@@ -360,7 +378,10 @@ func (s *server) bindRoutes(se *core.ServeEvent) error {
 			}
 			continue
 		}
-		se.Router.Any(route, serve)
+		page(route, serve, func(*core.RequestEvent) *core.Collection {
+			col, _ := s.app.FindCachedCollectionByNameOrId(pageCollection(name))
+			return col
+		})
 	}
 	for _, p := range builtinPages {
 		var ctrl any
@@ -373,7 +394,7 @@ func (s *server) bindRoutes(se *core.ServeEvent) error {
 		if err != nil {
 			return err
 		}
-		se.Router.Any(p.route, s.opensLinks(p.name, serve))
+		page(p.route, s.opensLinks(p.name, serve), noCollection)
 	}
 	// A collection page is built for its collection on first use, because a
 	// collection can be added while the app runs. Its template is checked here.
@@ -386,21 +407,27 @@ func (s *server) bindRoutes(se *core.ServeEvent) error {
 	se.Router.GET(oauth2ReturnPath, s.finishOAuth2)
 	se.Router.GET("/files/{collection}/{record}/{filename}", s.serveFile)
 	if inner.empty() {
-		se.Router.Any("/{collection}", s.serveCollection)
+		page("/{collection}", s.serveCollection, func(e *core.RequestEvent) *core.Collection {
+			return s.listedCollection(e.Request.PathValue("collection"))
+		})
 		// PocketBase adds a "/" route of its own when nothing has one.
 		if !se.Router.HasRoute("", "/") {
 			se.Router.Any("/", s.notFound)
 		}
 	} else {
+		collection := noCollection
 		if collectionPages {
 			if err := inner.add("/{collection}", s.serveCollection); err != nil {
 				return err
+			}
+			collection = func(e *core.RequestEvent) *core.Collection {
+				return s.listedCollection(e.Request.PathValue("lvtpbPath"))
 			}
 		}
 		// One catch-all hands these routes to lvtpb's own mux. Registered
 		// with PocketBase directly, a route such as /{shop}/orders would
 		// clash with /_/{path...}: neither is more specific.
-		se.Router.Any("/{lvtpbPath...}", inner.serve)
+		page("/{lvtpbPath...}", inner.serve, collection)
 	}
 	return nil
 }
@@ -422,27 +449,34 @@ func (s *server) serve(key, page string, ctrl any) (func(*core.RequestEvent) err
 				return s.notFound(e)
 			}
 		}
-		s.varyByLanguage(e.Response)
-		h.ServeHTTP(e.Response, e.Request)
+		s.answer(h, e)
 		return nil
 	}, nil
 }
 
+// listedCollection returns the collection that the generic collection page
+// lists under name, or nil. PocketBase's own collections are not listed. A
+// nil list rule lets only superusers list, and superusers cannot sign in to
+// these pages, so a locked collection is a 404 like a missing one: the page
+// does not tell visitors that it exists.
+func (s *server) listedCollection(name string) *core.Collection {
+	col, err := s.app.FindCachedCollectionByNameOrId(name)
+	if err != nil || col.System || col.IsView() || col.Name != name || col.ListRule == nil {
+		return nil
+	}
+	return col
+}
+
 // serveCollection lists any collection that has no page template, with the
-// generic collection page. PocketBase's own collections are not listed.
+// generic collection page.
 func (s *server) serveCollection(e *core.RequestEvent) error {
 	name := e.Request.PathValue("collection")
-	col, err := s.app.FindCachedCollectionByNameOrId(name)
-	// A nil list rule lets only superusers list, and superusers cannot sign
-	// in to these pages, so a locked collection is a 404 like a missing one:
-	// the page does not tell visitors that it exists.
-	if err != nil || col.System || col.IsView() || col.Name != name || col.ListRule == nil {
+	if s.listedCollection(name) == nil {
 		return s.notFound(e)
 	}
 	key := "collection:" + name
-	s.varyByLanguage(e.Response)
 	if h := s.cached(key); h != nil {
-		h.ServeHTTP(e.Response, e.Request)
+		s.answer(h, e)
 		return nil
 	}
 	ctrl, err := s.page(key, "collection", name)

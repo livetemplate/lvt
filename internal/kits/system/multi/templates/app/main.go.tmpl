@@ -236,8 +236,7 @@ func redactSensitiveParams(rawQuery string) string {
 	return strings.Join(parts, "&")
 }
 
-// responseWriter wraps http.ResponseWriter to capture the status code
-// and implements http.Hijacker for WebSocket support
+// responseWriter wraps http.ResponseWriter to capture the status code.
 type responseWriter struct {
 	http.ResponseWriter
 	statusCode int
@@ -248,13 +247,13 @@ func (rw *responseWriter) WriteHeader(code int) {
 	rw.ResponseWriter.WriteHeader(code)
 }
 
+// Unwrap lets http.NewResponseController reach the connection, to give a slow upload more
+// time or to send an answer in pieces. Each middleware with a writer of its own needs it.
+func (rw *responseWriter) Unwrap() http.ResponseWriter { return rw.ResponseWriter }
+
 // Hijack implements http.Hijacker to support WebSocket upgrades
 func (rw *responseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	hijacker, ok := rw.ResponseWriter.(http.Hijacker)
-	if !ok {
-		return nil, nil, fmt.Errorf("responseWriter does not implement http.Hijacker")
-	}
-	return hijacker.Hijack()
+	return http.NewResponseController(rw.ResponseWriter).Hijack()
 }
 
 // recoveryMiddleware recovers from panics and logs them
