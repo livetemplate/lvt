@@ -330,8 +330,8 @@ func Command(cfg Config) *cobra.Command {
 The storage is read from these variables, because the server that knew it can
 be lost: BACKUP_S3_BUCKET, BACKUP_S3_REGION, BACKUP_S3_ENDPOINT,
 BACKUP_S3_ACCESS_KEY, BACKUP_S3_SECRET, and BACKUP_S3_PATH_STYLE=true
-where the storage needs it. They are the values of Settings, Backups in the
-dashboard.`,
+where the storage needs it. They are the ones that the server has, or the
+values of its settings under Backups.`,
 	}
 	list := &cobra.Command{
 		Use: "list", Short: "List the backups, the newest first", Args: cobra.NoArgs, SilenceUsage: true,

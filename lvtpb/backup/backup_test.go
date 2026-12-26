@@ -882,6 +882,35 @@ func TestRegister_OwnCommand(t *testing.T) {
 	}
 }
 
+// TestBackup_Env: a server without a dashboard takes its storage from the
+// environment, and the settings do not change that. Half of the variables is
+// an error at the start.
+func TestBackup_Env(t *testing.T) {
+	env, settings := fakes3.New(t), fakes3.New(t)
+	t.Setenv("BACKUP_S3_BUCKET", env.Config.Bucket)
+	app := pocketbase.NewWithConfig(pocketbase.Config{DefaultDataDir: t.TempDir(), HideStartBanner: true})
+	Register(app, Config{})
+	if err := app.OnServe().Trigger(&core.ServeEvent{App: app}); err == nil || !strings.Contains(err.Error(), "BACKUP_S3_") {
+		t.Errorf("with the bucket alone: %v", err)
+	}
+	t.Setenv("BACKUP_S3_REGION", env.Config.Region)
+	t.Setenv("BACKUP_S3_ENDPOINT", env.Config.Endpoint)
+	t.Setenv("BACKUP_S3_ACCESS_KEY", env.Config.AccessKey)
+	t.Setenv("BACKUP_S3_SECRET", env.Config.Secret)
+	t.Setenv("BACKUP_S3_PATH_STYLE", "true")
+	served := open(t, t.TempDir(), settings.Config, Config{})
+	note(t, served, "a")
+	copied(t, served)
+	use(t, served, core.S3Config{})
+	note(t, served, "b")
+	copied(t, served)
+	to, _ := restore(t, RestoreOptions{Storage: env.Config})
+	want(t, to, "a", "b")
+	if keys := settings.Keys(); len(keys) != 0 {
+		t.Errorf("the storage of the settings has %v", keys)
+	}
+}
+
 // TestCommand: the storage comes from the environment, and a folder with data
 // is left alone.
 func TestCommand(t *testing.T) {

@@ -140,7 +140,7 @@ A page has no HTTP request of its own. So lvtpb refuses to list a collection who
 
 These pages come built in, for the `users` collection: `/signup`, `/signin`, `/signout` (a POST from the sign-out button), `/forgot-password` and `/account`, where a user verifies their email or changes it. To change one, add a file with the same name to `pages/`, for example `pages/signin.tmpl`. The same works for `layout.tmpl` and `index.tmpl`.
 
-The links in PocketBase's emails open these pages. In the dashboard settings, set the mail server so that the emails go out, and the app URL so that their links point at your site.
+The links in PocketBase's emails open these pages. In the dashboard settings, set the mail server so that the emails go out, and the app URL so that their links point at your site. The built binary has no dashboard, so on the server these settings come from `main.go`: see [Ship it](#ship-it).
 
 The sign-in page shows only the methods that the `users` collection turns on:
 
@@ -340,7 +340,7 @@ This needs the imports `time`, `ganigeorgiev.com/pocketbase/dbx` and `ganigeorgi
 
 The app starts only if `guests` is an auth collection whose email field is not required. The default layout shows a guest as signed out; templates can read `.Guest`.
 
-Every post without a sign-in cookie makes a new guest, so a script can make many. Pages refuse posts from other sites. Turn on PocketBase's rate limits in the dashboard settings too, and keep the nightly clean-up above.
+Every post without a sign-in cookie makes a new guest, so a script can make many. Pages refuse posts from other sites. Turn on PocketBase's rate limits too, and keep the nightly clean-up above. The dashboard has them in its settings, and [Ship it](#ship-it) says how to set them on the server.
 
 ## Speak more than one language
 
@@ -508,34 +508,62 @@ go build
 
 `go build` names the binary after this directory, which `.gitignore` already leaves out. Replace `APP` with that name.
 
-Copy only the binary. It makes `pb_data/` beside itself and runs the migrations at start. Before production, set the app URL in the dashboard settings to the `https://` address, so the sign-in cookie gets the Secure flag.
+Copy only the binary. It makes `pb_data/` beside itself and runs the migrations at start.
+
+The binary serves no dashboard. The dashboard signs in to the whole database, so lvtpb serves it only in development mode, which `go run` and `serve --dev` turn on. Anywhere else, `/_/` and the superuser sign-in answer "not found", and the server makes no first superuser. PocketBase also turns development mode on for a binary whose path starts with the system's temp folder, so a server that keeps the binary there starts it with `serve --dev=false`. A server in development mode that listens beyond its own machine logs a warning that names this flag. To serve the dashboard from the binary too, set `Dashboard: true` in `lvtpb.Config`.
+
+The emails of `users` link to the app's own pages, so they work without the dashboard. If you add a second auth collection, PocketBase's default emails for it link to pages under `/_/`, which the binary does not serve. Give that collection's `VerificationTemplate`, `ResetPasswordTemplate` and `ConfirmEmailChangeTemplate` links to pages of your own in its migration.
+
+Collections reach the server as the migrations in `pb_migrations/`. Settings are not in migrations, so set the ones the server needs in `main.go`. The app URL is one: when it starts with `https://`, the sign-in cookie gets the Secure flag. The mail server is `settings.SMTP`, and the rate limits are `settings.RateLimits`.
+
+```go
+// main.go, before app.Start(): the server takes its app URL from APP_URL,
+// in place of one that the dashboard saved.
+// It needs the imports "os" and "ganigeorgiev.com/pocketbase/pocketbase/core".
+app.OnServe().BindFunc(func(se *core.ServeEvent) error {
+	if appURL := os.Getenv("APP_URL"); appURL != "" {
+		settings := se.App.Settings()
+		settings.Meta.AppURL = appURL
+		if err := se.App.Save(settings); err != nil {
+			return err
+		}
+	}
+	return se.Next()
+})
+```
 
 ## Back up the data
 
-`pb_data/` is all that the app knows. PocketBase can back it up as a zip file on a schedule: open the dashboard, **Settings**, **Backups**. Enter an S3 storage there too, or the backups are lost together with the server.
-
-A zip each night can lose a day. The package `backup` backs up the app continuously: it copies each change of the database to the same storage within seconds, and the uploaded files with it. Add it with `go get github.com/livetemplate/lvt/lvtpb/backup`, and one line in `main.go` before `app.Start()`:
+`pb_data/` is all that the app knows. The package `backup` backs it up continuously: it copies each change of the database to an S3 storage within seconds, and the uploaded files with it. Add it with `go get github.com/livetemplate/lvt/lvtpb/backup`, and one line in `main.go` before `app.Start()`:
 
 ```go
 backup.Register(app, backup.Config{})
 ```
 
-It does nothing until the dashboard names a storage. Keep the zip files too, as a second way back.
-
-When the server is lost, make a new data folder from the backup on any machine that has the app's binary. The keys of the storage were in the lost database, so keep them in a safe place now. Keep the key of `--encryptionEnv` there too, if you use one:
+Give the server the storage. Keep the same lines in a safe place too, because a restore needs them when the server is lost. Keep the key of `--encryptionEnv` there as well, if you use one:
 
 ```sh
 export BACKUP_S3_BUCKET=my-bucket BACKUP_S3_REGION=eu-central-1 BACKUP_S3_ENDPOINT=https://s3.example.com
 export BACKUP_S3_ACCESS_KEY=KEY BACKUP_S3_SECRET=SECRET
+./APP serve --http=0.0.0.0:8090
+```
+
+If the storage needs addresses of the form `https://s3.example.com/my-bucket`, also set `BACKUP_S3_PATH_STYLE=true`. Without these variables, the backup goes to the S3 storage in PocketBase's settings under **Backups**. Without either, there is no backup.
+
+When the server is lost, make a new data folder from the backup on any machine that has the app's binary and the variables:
+
+```sh
 ./APP backup list                                          # what the storage has
 ./APP backup restore restored                              # the newest state, into the new folder restored/
 ./APP backup restore then --at 2027-01-31T14:30:00Z        # or as it was, up to 7 days back
 ./APP serve --dir=restored
 ```
 
-If the storage needs addresses of the form `https://s3.example.com/my-bucket`, also set `BACKUP_S3_PATH_STYLE=true`. Try a restore before you need one. The restored app has the real mail server and storage in its settings, so change those before you try things in it. Its own backup goes to a new place in the storage and never overwrites the one it came from. Once the new server runs, `./APP backup delete ID` deletes the backup of the lost one. Nothing else does.
+Try a restore before you need one. The restored app has the real mail server in its settings, so change that before you try things in it. Its own backup goes to a new place in the storage and never overwrites the one it came from. Once the new server runs, `./APP backup delete ID` deletes the backup of the lost one. Nothing else does.
 
-If the dashboard also names an S3 storage under **Settings**, **Files storage**, the uploaded files are only there, and not in this backup.
+PocketBase can also make a zip file of `pb_data/` on a schedule, as a second way back: `settings.Backups.Cron` and `settings.Backups.S3`, set in `main.go` as in [Ship it](#ship-it).
+
+If the app keeps its uploaded files in an S3 storage, with `settings.S3`, they are only there, and not in this backup.
 
 `backup.StatusOf(app)` says whether the backup is late, for a health check. Do not run the `litestream` command for the same database.
 

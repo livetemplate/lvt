@@ -17,7 +17,7 @@ import (
 )
 
 // TestStarter_Backup follows "Back up the data" of the starter's AGENTS.md:
-// the line in main.go copies to the storage that the dashboard names, and the
+// the line in main.go copies to the storage of the environment, and the
 // commands bring the page back on another machine.
 func TestStarter_Backup(t *testing.T) {
 	app := newStarter(t)
@@ -55,12 +55,12 @@ func TestStarter_Backup(t *testing.T) {
 
 	storage := fakes3.New(t)
 	first := t.TempDir()
+	env := append(os.Environ(), "BACKUP_S3_BUCKET="+storage.Config.Bucket, "BACKUP_S3_REGION="+storage.Config.Region, "BACKUP_S3_ENDPOINT="+storage.Config.Endpoint,
+		"BACKUP_S3_ACCESS_KEY="+storage.Config.AccessKey, "BACKUP_S3_SECRET="+storage.Config.Secret, "BACKUP_S3_PATH_STYLE=true")
 	run := func(args ...string) string {
 		t.Helper()
 		cmd := exec.Command(bin, args...)
-		cmd.Dir = first
-		cmd.Env = append(os.Environ(), "BACKUP_S3_BUCKET="+storage.Config.Bucket, "BACKUP_S3_REGION="+storage.Config.Region, "BACKUP_S3_ENDPOINT="+storage.Config.Endpoint,
-			"BACKUP_S3_ACCESS_KEY="+storage.Config.AccessKey, "BACKUP_S3_SECRET="+storage.Config.Secret, "BACKUP_S3_PATH_STYLE=true")
+		cmd.Dir, cmd.Env = first, env
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("%v: %v\n%s", args, err, out)
@@ -71,9 +71,9 @@ func TestStarter_Backup(t *testing.T) {
 	run("superuser", "upsert", admin, adminPw, "--dir="+data)
 	port, _ := e2etest.GetFreePort()
 	serve := exec.Command(bin, "serve", fmt.Sprintf("--http=0.0.0.0:%d", port), "--dir="+data)
+	serve.Env = env
 	s := runApp(t, serve, port)
 	token, _ := s.signInAPI(t, "_superusers", admin, adminPw)
-	s.api(t, http.MethodPatch, "/api/settings", token, map[string]any{"backups": map[string]any{"s3": storage.Config}})
 	s.api(t, http.MethodPost, "/api/collections", token, map[string]any{
 		"name": "tasks", "type": "base", "listRule": "", "viewRule": "",
 		"fields": []map[string]any{{"name": "title", "type": "text"}},

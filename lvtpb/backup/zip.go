@@ -17,7 +17,7 @@ import (
 // The backups have no folder. Another app that shares the storage has one too.
 func (c *copier) hideFromBackups(e *core.ServeEvent) {
 	e.Router.BindFunc(func(r *core.RequestEvent) error {
-		if r.Request.Method != http.MethodGet || r.Request.URL.Path != "/api/backups" || !r.HasSuperuserAuth() || !c.wanted.Load().copies.Enabled {
+		if r.Request.Method != http.MethodGet || r.Request.URL.Path != "/api/backups" || !r.HasSuperuserAuth() || !r.App.Settings().Backups.S3.Enabled {
 			return r.Next()
 		}
 		fs, err := r.App.NewBackupsFilesystem()

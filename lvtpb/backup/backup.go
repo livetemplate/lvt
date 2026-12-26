@@ -5,9 +5,12 @@
 //
 //	backup.Register(app, backup.Config{})
 //
-// The backup goes to the storage that the dashboard names under Settings,
-// Backups, in the folder backup/. Without a storage there, there is no backup.
-// A storage that is entered, changed or removed takes effect at once.
+// The backup goes to the storage of the environment variables BACKUP_S3_BUCKET,
+// BACKUP_S3_REGION, BACKUP_S3_ENDPOINT, BACKUP_S3_ACCESS_KEY, BACKUP_S3_SECRET
+// and, where the storage needs it, BACKUP_S3_PATH_STYLE=true. Without them it
+// goes to the one in PocketBase's settings, under Backups, and a change there
+// takes effect at once. Without either there is no backup. In the storage it
+// has the folder backup/.
 //
 // When the server is lost, at most the last seconds are lost with it. An
 // orderly stop loses nothing. PocketBase's own backups are zip files, made at
@@ -32,6 +35,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -115,7 +119,7 @@ func cleanPrefix(prefix string) string {
 
 // Status says how the backup is.
 type Status struct {
-	// On is whether the dashboard names a storage, so that there is a backup.
+	// On is whether the app has a storage, so that there is a backup.
 	On bool
 	// Place is the folder of this backup in the storage.
 	Place string
@@ -144,12 +148,19 @@ func StatusOf(app core.App) Status {
 // before the call, and use Command, or Restore, Places and Delete, in it.
 func Register(app core.App, cfg Config) {
 	c := &copier{app: app}
+	var envErr error
+	if os.Getenv("BACKUP_S3_BUCKET") != "" {
+		c.env, envErr = storageFromEnv()
+	}
 	c.cfg, c.cfgErr = cfg.withDefaults().check()
 	app.Store().Set(storeKey, c)
 	if pb, ok := app.(*pocketbase.PocketBase); ok && !hasCommand(pb.RootCmd) {
 		pb.RootCmd.AddCommand(Command(c.cfg))
 	}
 	app.OnServe().Bind(&hook.Handler[*core.ServeEvent]{Id: hookID, Priority: 999, Func: func(e *core.ServeEvent) error {
+		if envErr != nil {
+			return fmt.Errorf("backup: %w", envErr)
+		}
 		c.noteSettings()
 		if c.cfgErr != nil {
 			app.Logger().Error("backup: a file is not backed up", slog.String("error", c.cfgErr.Error()))
@@ -255,6 +266,8 @@ type copier struct {
 	// wanted are the settings now. The app's own ones can change while a
 	// background job reads them.
 	wanted atomic.Pointer[wanted]
+	// env is the storage of the environment, if it names one.
+	env core.S3Config
 
 	// view is what a status shows. It never waits for a start or a stop.
 	view atomic.Pointer[view]
@@ -351,7 +364,11 @@ func (c *copier) status(now time.Time) Status {
 
 func (c *copier) noteSettings() {
 	s := c.app.Settings()
-	c.wanted.Store(&wanted{copies: s.Backups.S3, uploads: s.S3.Enabled})
+	copies := s.Backups.S3
+	if c.env.Enabled {
+		copies = c.env
+	}
+	c.wanted.Store(&wanted{copies: copies, uploads: s.S3.Enabled})
 }
 
 func (c *copier) serve() {
