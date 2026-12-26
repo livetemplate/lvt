@@ -140,7 +140,7 @@ A page has no HTTP request of its own. So lvtpb refuses to list a collection who
 
 These pages come built in, for the `users` collection: `/signup`, `/signin`, `/signout` (a POST from the sign-out button), `/forgot-password` and `/account`, where a user verifies their email or changes it. To change one, add a file with the same name to `pages/`, for example `pages/signin.tmpl`. The same works for `layout.tmpl` and `index.tmpl`.
 
-The links in PocketBase's emails open these pages. In the dashboard settings, set the mail server so that the emails go out, and the app URL so that their links point at your site.
+The links in PocketBase's emails open these pages. In the dashboard settings, set the mail server so that the emails go out, and the app URL so that their links point at your site. The built binary has no dashboard, so on the server these settings come from `main.go`: see [Ship it](#ship-it).
 
 The sign-in page shows only the methods that the `users` collection turns on:
 
@@ -340,7 +340,7 @@ This needs the imports `time`, `ganigeorgiev.com/pocketbase/dbx` and `ganigeorgi
 
 The app starts only if `guests` is an auth collection whose email field is not required. The default layout shows a guest as signed out; templates can read `.Guest`.
 
-Every post without a sign-in cookie makes a new guest, so a script can make many. Pages refuse posts from other sites. Turn on PocketBase's rate limits in the dashboard settings too, and keep the nightly clean-up above.
+Every post without a sign-in cookie makes a new guest, so a script can make many. Pages refuse posts from other sites. Turn on PocketBase's rate limits too, and keep the nightly clean-up above. The dashboard has them in its settings, and [Ship it](#ship-it) says how to set them on the server.
 
 ## Speak more than one language
 
@@ -499,6 +499,52 @@ curl -s -X PATCH http://127.0.0.1:8090/api/collections/tasks/records/RECORD_ID \
 
 When a page shows nothing or a write fails, search the output of `go run . serve` for `lvtpb:`. Under `go run`, lvtpb's warnings print there, among PocketBase's SQL and DEBUG lines. A DEBUG line is not an error. The dashboard shows the warnings too, under Logs.
 
+## See how the app is used
+
+`lvtpb/analytics` counts how often each page is opened and what came of it, and brings a page with the numbers. They say nothing about who opened a page, and it needs no cookie and no script. In `main.go`, import `github.com/livetemplate/lvt/lvtpb/analytics` and `ganigeorgiev.com/pocketbase/pocketbase/core`, and put this in the place of the `lvtpb.Register` line:
+
+```go
+cfg := lvtpb.Config{Pages: pages}
+analytics.Register(app, &cfg, analytics.Config{
+	Page:    "statistics",
+	Allow:   func(user, _ *core.Record) bool { return user.Verified() && user.Email() == "me@example.com" },
+	Results: []string{"order"},
+	Sources: []string{"poster"},
+})
+lvtpb.Register(app, cfg)
+```
+
+Then run `go mod tidy`. Your own `Controllers`, `Live` and `Locales` go into the `lvtpb.Config` line, before `analytics.Register`.
+
+The page is `/statistics`. Everybody that `Allow` refuses gets the not-found page. Anybody can sign up with any address, so ask for a verified one: verify yours at `/account`, which needs the mail server. Under `go run` you can also tick `verified` for the user in the dashboard.
+
+Count a result in the Go action that makes something new. For a page `orders` with a form that creates a record:
+
+```go
+type ordersController struct {
+	lvtpb.Page
+	app core.App
+}
+
+func (c *ordersController) Create(s lvtpb.State, ctx *livetemplate.Context) (lvtpb.State, error) {
+	s, err := c.Page.Create(s, ctx)
+	if err == nil {
+		analytics.Add(c.app, nil, "order")
+	}
+	return s, err
+}
+```
+
+An address with `?via=poster`, for example in a QR code, shows how often it was opened. Give a page or a result a readable name with a message such as `"analytics:order": "Orders"` in `Config.Locales`. The name of a page there is its address: `"analytics:/tasks"`.
+
+- **What counts:** a person's browser asks for a page and gets it. A person who opens a page twice counts twice, and so does a reload or a step back. A collection's own page counts only once it has a file in `pages/`.
+- **What does not:** a click on a tab or a search link that the open page answers over its live connection. Search engines, link previews and other programs that say what they are do not count either, and nor do pages that the browser loads ahead of time. `Config.Skip` leaves out more, such as your own views.
+- **Stylesheets:** put them in `layout.tmpl`. A click to a page with a stylesheet link of its own loads that page twice, and counts twice.
+- **Many shops or teams in one app:** set `Config.Site`, and each one gets numbers and a page of its own.
+- **How long:** 25 months. Change it with `Config.Months`.
+
+Say in your privacy page what you count. PocketBase's own request log is another matter: it keeps the address, the IP and the browser name of each request for 5 days. Change that with `settings.Logs` in `main.go`, as in [Ship it](#ship-it). The numbers are saved once a minute and when the app stops.
+
 ## Ship it
 
 ```sh
@@ -508,7 +554,64 @@ go build
 
 `go build` names the binary after this directory, which `.gitignore` already leaves out. Replace `APP` with that name.
 
-Copy only the binary. It makes `pb_data/` beside itself and runs the migrations at start. Before production, set the app URL in the dashboard settings to the `https://` address, so the sign-in cookie gets the Secure flag.
+Copy only the binary. It makes `pb_data/` beside itself and runs the migrations at start.
+
+The binary serves no dashboard. The dashboard signs in to the whole database, so lvtpb serves it only in development mode, which `go run` and `serve --dev` turn on. Anywhere else, `/_/` and the superuser sign-in answer "not found", and the server makes no first superuser. PocketBase also turns development mode on for a binary whose path starts with the system's temp folder, so a server that keeps the binary there starts it with `serve --dev=false`. A server in development mode that listens beyond its own machine logs a warning that names this flag. To serve the dashboard from the binary too, set `Dashboard: true` in `lvtpb.Config`.
+
+The emails of `users` link to the app's own pages, so they work without the dashboard. If you add a second auth collection, PocketBase's default emails for it link to pages under `/_/`, which the binary does not serve. Give that collection's `VerificationTemplate`, `ResetPasswordTemplate` and `ConfirmEmailChangeTemplate` links to pages of your own in its migration.
+
+Collections reach the server as the migrations in `pb_migrations/`. Settings are not in migrations, so set the ones the server needs in `main.go`. The app URL is one: when it starts with `https://`, the sign-in cookie gets the Secure flag. The mail server is `settings.SMTP`, and the rate limits are `settings.RateLimits`.
+
+```go
+// main.go, before app.Start(): the server takes its app URL from APP_URL,
+// in place of one that the dashboard saved.
+// It needs the imports "os" and "ganigeorgiev.com/pocketbase/pocketbase/core".
+app.OnServe().BindFunc(func(se *core.ServeEvent) error {
+	if appURL := os.Getenv("APP_URL"); appURL != "" {
+		settings := se.App.Settings()
+		settings.Meta.AppURL = appURL
+		if err := se.App.Save(settings); err != nil {
+			return err
+		}
+	}
+	return se.Next()
+})
+```
+
+## Back up the data
+
+`pb_data/` is all that the app knows. The package `backup` backs it up continuously: it copies each change of the database to an S3 storage within seconds, and the uploaded files with it. Add it with `go get github.com/livetemplate/lvt/lvtpb/backup`, and one line in `main.go` before `app.Start()`:
+
+```go
+backup.Register(app, backup.Config{})
+```
+
+Give the server the storage. Keep the same lines in a safe place too, because a restore needs them when the server is lost. Keep the key of `--encryptionEnv` there as well, if you use one:
+
+```sh
+export BACKUP_S3_BUCKET=my-bucket BACKUP_S3_REGION=eu-central-1 BACKUP_S3_ENDPOINT=https://s3.example.com
+export BACKUP_S3_ACCESS_KEY=KEY BACKUP_S3_SECRET=SECRET
+./APP serve --http=0.0.0.0:8090
+```
+
+If the storage needs addresses of the form `https://s3.example.com/my-bucket`, also set `BACKUP_S3_PATH_STYLE=true`. Without these variables, the backup goes to the S3 storage in PocketBase's settings under **Backups**. Without either, there is no backup.
+
+When the server is lost, make a new data folder from the backup on any machine that has the app's binary and the variables:
+
+```sh
+./APP backup list                                          # what the storage has
+./APP backup restore restored                              # the newest state, into the new folder restored/
+./APP backup restore then --at 2027-01-31T14:30:00Z        # or as it was, up to 7 days back
+./APP serve --dir=restored
+```
+
+Try a restore before you need one. The restored app has the real mail server in its settings, so change that before you try things in it. Its own backup goes to a new place in the storage and never overwrites the one it came from. Once the new server runs, `./APP backup delete ID` deletes the backup of the lost one. Nothing else does.
+
+PocketBase can also make a zip file of `pb_data/` on a schedule, as a second way back: `settings.Backups.Cron` and `settings.Backups.S3`, set in `main.go` as in [Ship it](#ship-it).
+
+If the app keeps its uploaded files in an S3 storage, with `settings.S3`, they are only there, and not in this backup.
+
+`backup.StatusOf(app)` says whether the backup is late, for a health check. Do not run the `litestream` command for the same database.
 
 ## Things that are easy to get wrong
 

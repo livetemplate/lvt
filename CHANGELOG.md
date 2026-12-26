@@ -5,6 +5,31 @@ All notable changes to the LVT CLI will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.18.0] - 2026-12-26
+
+### Changes
+
+- feat(lvtpb): analytics shows how a PocketBase app is used (#420) (60ac8bc)
+
+
+
+## [v0.17.0] - 2026-12-26
+
+### Changes
+
+- feat(lvtpb): backup keeps a continuous backup of a PocketBase app's data (#419) (8c7e330)
+
+
+
+## [v0.16.0] - 2026-12-26
+
+### Changes
+
+- feat(lvtpb)!: the dashboard answers only in development mode (#418) (5fdbbdc)
+- test(lvtpb): the list tests wait for their lists before the app closes (#416) (987b51f)
+
+
+
 ## [v0.15.7] - 2026-12-25
 
 ### Changes
