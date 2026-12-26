@@ -577,12 +577,15 @@ func TestFieldWithNameOfMember(t *testing.T) {
 				<p class="{{if .Gone}}bad{{end}}">text</p> <input type="file" id="file" name="photo"> <button name="save">Save</button>
 			</form>
 			<form><input name="`+name+`"><b id="tap" lvt-el:addClass:on:click="tapped">tap</b>
-				<ul>{{range .Fields}}<li data-key="{{.Name}}" class="{{.Class}}">text</li>{{end}}</ul></form>`, livetemplate.UploadConfig{})
+				<ul>{{range .Fields}}<li data-key="{{.Name}}" class="{{.Class}}">text</li>{{end}}</ul></form>
+			<form name="extra" class="{{if .Bad}}bad{{end}}"><input name="`+name+`">
+				{{if .Bad}}<b id="new" lvt-el:addClass:on:mouseenter="over">new</b>{{end}}</form>`, livetemplate.UploadConfig{})
 			chooseFile(t, tab, "#file", "a.txt")
 			tab.Click(t, "#tap")
 			tab.WaitFor(t, `!!document.querySelector("#tap.tapped")`)
 			tab.Click(t, "[name=mark]") // changes the list, and not the first form
 			tab.WaitFor(t, `!!document.querySelector("li.bob")`)
+			tab.WaitFor(t, `(el => !!el && el.dispatchEvent(new Event("mouseenter")) && el.className === "over")(document.querySelector(".bad #new"))`)
 			tab.Click(t, "[name=remove]") // changes the first form
 			tab.WaitFor(t, `!!document.querySelector("p.bad")`)
 			checkFile(t, tab, "#file", "a.txt")
