@@ -3,6 +3,7 @@
 package e2e_test
 
 import (
+	"context"
 	"errors"
 	"sync/atomic"
 	"testing"
@@ -46,10 +47,11 @@ func TestRefusedUploadShowsItsReason(t *testing.T) {
 	}
 }
 
-// TestNamedFormKeepsItsText: the guard refuses the name of the form. The page says it, and
-// the form is open with its text.
+// TestNamedFormKeepsItsText: the app has no method for the name of the form, or the guard
+// refuses it. The page says it, and the form is open with its text.
 func TestNamedFormKeepsItsText(t *testing.T) {
 	for _, tt := range []struct{ name, form, want string }{
+		{"no method", "note", "This action does not exist."},
 		{"the guard refuses", "saveA", "no right"},
 	} {
 		for transport, opts := range map[string][]livetemplate.Option{"websocket": nil, "http": {livetemplate.WithWebSocketDisabled()}} {
@@ -161,4 +163,73 @@ func TestShortListLoadsAfterAnError(t *testing.T) {
 	if n := c.failures.Load(); n != -2 {
 		t.Errorf("the client asked %d times, want 4", 2-n)
 	}
+}
+
+type rowState struct {
+	Rows []string
+	At   int
+	Text string
+}
+
+// Row panics if At is no row.
+func (s rowState) Row() string { return s.Rows[s.At] }
+
+type rowController struct{ results chan struct{} }
+
+// Load breaks the page at once or with its result, as the button says.
+func (c *rowController) Load(s rowState, ctx *livetemplate.Context) (rowState, error) {
+	breaks := ctx.GetString("breaks")
+	if breaks == "now" {
+		s.At = 1
+	}
+	livetemplate.Async(ctx, func(work context.Context) (string, error) {
+		select {
+		case <-c.results:
+		case <-work.Done():
+		}
+		return "loaded", nil
+	}, func(s rowState, text string, _ error) (rowState, error) {
+		s.Text, s.At = text, 0
+		if breaks == "later" {
+			s.At = 1
+		}
+		return s, nil
+	})
+	return s, nil
+}
+
+func (c *rowController) Mend(s rowState, _ *livetemplate.Context) (rowState, error) {
+	s.At = 0
+	return s, nil
+}
+
+// TestLoadingEndsAfterAPanicOfThePage: a method of the state panics while the page renders.
+// "Loading" goes away, the page says that there was an error, and the next click works.
+func TestLoadingEndsAfterAPanicOfThePage(t *testing.T) {
+	const pageError = "An error occurred rendering the page. Please try again."
+	c := &rowController{results: make(chan struct{})}
+	tab, _ := openCoreApp(t, livetemplate.Must(livetemplate.New("loading-e2e", livetemplate.WithParseText(`<!DOCTYPE html>
+<html><head><title>Loading</title></head>
+<body><p id="row">{{.Row}}</p><p id="text">{{.Text}}</p><p id="error">{{.lvt.Error "_general"}}</p>
+{{if .lvt.Pending}}<p id="loading">Loading</p>{{end}}
+<button name="load" data-breaks="now">Now</button><button name="load" data-breaks="later">Later</button><button name="mend">Mend</button>
+<script src="/client.js"></script>
+<script>document.querySelector("[data-lvt-id]").addEventListener("lvt:error", (e) => { if (e.detail.code) document.title += " " + e.detail.code; });</script>
+</body></html>`))).Handle(c, livetemplate.AsState(&rowState{Rows: []string{"first"}})))
+	tab.WaitFor(t, `!!window.liveTemplateClient?.isReady()`)
+
+	// The reply has an error, so the page never shows "Loading". The result is good.
+	tab.Click(t, "[data-breaks=now]")
+	c.results <- struct{}{}
+	tab.WaitText(t, "#text", "loaded")
+	tab.WaitFor(t, `!document.querySelector("#loading")`)
+
+	tab.Click(t, "[data-breaks=later]")
+	tab.WaitText(t, "#loading", "Loading")
+	c.results <- struct{}{}
+	tab.WaitText(t, "#error", pageError)
+	tab.WaitFor(t, `!document.querySelector("#loading") && document.title === "Loading render"`)
+	tab.Click(t, "[name=mend]")
+	tab.WaitText(t, "#error", "")
+	tab.WaitText(t, "#row", "first")
 }
