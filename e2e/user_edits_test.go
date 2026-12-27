@@ -269,7 +269,7 @@ func TestUserEditsWithKeys(t *testing.T) {
 		}},
 		{"the server locks the field of the user", 6, []step{
 			`field("note").focus();`, keys("mi"), `await push({locked: true}); is(wrong, "the lock waits", field("note").disabled, false);`, keys("ne"),
-			`is(wrong, "note", shows("note"), "mine"); $("#go").focus(); is(wrong, "the lock after the user left", field("note").disabled, true);`,
+			`is(wrong, "note", shows("note"), "mine"); $("#go").focus(); await push({class: "b"}); is(wrong, "the lock after the user left", field("note").disabled, true);`,
 		}},
 		{"a button that is locked while its action runs", 6, []step{
 			`hold.up = true; field("note").focus();`, keys("mine" + kb.Tab + " "), `is(wrong, "the button is locked", $("#go").disabled, true); await sleep(50);
@@ -285,7 +285,8 @@ func TestUserEditsWithKeys(t *testing.T) {
 		}},
 		{"Change() does not store a field, and gives no error", 8, []step{
 			`await plan({Always: {area: false}}); field("area").focus();`, keys("mine"), `await until(() => hold.got > 1, "answer"); await sleep(350);
-			 field("note").focus(); is(wrong, "after the user left", shows("area"), "mine"); await push({class: "b"}); await push({area: "theirs"}); is(wrong, "after a push", shows("area"), "mine");`,
+			 field("note").focus(); is(wrong, "after the user left", shows("area"), "mine"); await push({class: "b"}); is(wrong, "after a push", shows("area"), "mine");
+			 await push({area: "theirs"}); is(wrong, "after a different person changed it", shows("area"), "theirs");`,
 		}},
 		{"the socket closes before the answer to a save", 8, []step{
 			`hold.up = true; field("area").focus();`, keys("mine"), `await until(() => hold.ups.length, "save"); await reconnect(); await until(() => field("area").defaultValue === "mine", "second save");

@@ -74,6 +74,10 @@ func TestPageScripts(t *testing.T) {
 			const at = scrollY; await push({cards: [...all].reverse().join()}); await new Promise(requestAnimationFrame); await sleep(50);
 			is(wrong, "the first row", $("li").dataset.key, "k59"); is(wrong, "the position", scrollY, at); if (at < 200) wrong.push("the page does not scroll");`,
 		}},
+		{"Tab goes to the new rows if the row with the focus went away", 0, []step{
+			`await push({cards: "a,b,c"}); $("[data-key=b] button").focus(); await push({cards: "d,e"});`, typed(kb.Tab),
+			`is(wrong, "the focus", document.activeElement.closest("li")?.dataset.key, "d");`,
+		}},
 		{"what a script or the user changed on the field with the focus", 4, []step{
 			`$("textarea").focus(); $("textarea").style.height = "123px"; $("textarea").setAttribute("aria-expanded", "true"); await push({head: "x", class: "b"});
 			 is(wrong, "the height", $("textarea").style.height, "123px"); is(wrong, "aria-expanded", $("textarea").getAttribute("aria-expanded"), "true"); is(wrong, "the class", $("textarea").className, "b");
