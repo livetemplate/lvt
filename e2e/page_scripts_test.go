@@ -85,6 +85,7 @@ func TestPageScripts(t *testing.T) {
 		{html: `<form name="post"><input name="note"><button id="go">Add</button><div id="own" onclick="this.closest('form').requestSubmit()">Add</div></form><p>{{.V.list}}{{.V.head}}</p>`},
 		{html: `<form name="post"><details><summary>Menu</summary><input type="radio" name="color" value="red" onchange="this.form.requestSubmit()"><input type="hidden" name="size">
 			<div id="own" onclick="field('size').value = 'L'; this.closest('form').requestSubmit()">Large</div></details></form><p>{{.V.color}}{{.V.size}}</p>`},
+		{html: `<form lvt-on:change="post"><input name="note"></form><input name="area"><button id="out">Out</button><p>{{.V.list}}</p>`},
 	}
 	open := openEdits(t, pageScripts, pages...)
 	typed := func(text string) chromedp.Action { return chromedp.KeyEvent(text) }
@@ -225,6 +226,11 @@ func TestPageScripts(t *testing.T) {
 		{"a letter after a click on Add stays a shortcut of the page", 21, []step{
 			`field("note").focus();`, typed("one"), `hold.got = 0;`, click("#go"), `await until(() => hold.got, "answer");`, typed("j"),
 			`is(wrong, "the focus after the letter", document.activeElement.id, "go"); await message(() => post("/release")); is(wrong, "the focus after the change", document.activeElement.name, "note");`,
+		}},
+		{"the user goes to the next field, and the change of the field before it comes later", 23, []step{
+			click("[name=note]"), click("#out"), click("[name=note]"), typed("x"), `hold.got = 0;`, click("[name=area]"),
+			`await until(() => hold.got, "answer"); await message(() => post("/release")); is(wrong, "the list", $("p").textContent, "x;");`, typed("mine"),
+			`is(wrong, "the text", shows("area"), "mine"); is(wrong, "the first text", shows("note"), "x");`,
 		}},
 		{"a menu in its form closes after a choice that a script sends", 22, []step{
 			click("summary"), `hold.got = 0;`, click("[name=color]"), `await until(() => hold.got, "answer"); is(wrong, "open before the change", $("details").open, true);
