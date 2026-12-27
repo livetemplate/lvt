@@ -29,6 +29,25 @@ customElements.define("x-bar", class extends HTMLElement {
 		this.querySelector("h6").textContent = v + " things";
 	}
 });
+/** Needs its parent, so its code throws in an element that is in no page. */
+let errors = 0;
+addEventListener("error", (e) => { if (e.message.includes("no parent")) { e.preventDefault(); errors++; } });
+customElements.define("x-place", class extends HTMLElement {
+	static observedAttributes = ["v"];
+	attributeChangedCallback(_, __, v) {
+		if (!this.parentElement) throw new Error("no parent");
+		if (!this.querySelector("h6")) this.prepend(document.createElement("h6"));
+		this.querySelector("h6").textContent = this.parentElement.localName + v;
+	}
+});
+/** Puts an element beside itself. */
+customElements.define("x-tip", class extends HTMLElement {
+	static observedAttributes = ["v"];
+	attributeChangedCallback(_, __, v) {
+		if (this.nextElementSibling?.localName !== "output") this.after(document.createElement("output"));
+		this.nextElementSibling.textContent = "tip " + v;
+	}
+});
 const all = (css) => Array.from(document.querySelectorAll(css));
 const keys = (css) => Array.from(document.querySelectorAll(css), (el) => el.dataset.key).join();
 /** A page can put its own function around the one of the client. */
@@ -59,6 +78,13 @@ func TestPageScripts(t *testing.T) {
 			<x-bar class="rows" v="{{.V.price}}"><ul>` + cards + `</ul></x-bar>`},
 		{html: `<p>{{.V.head}}</p><ul>{{range .All "cards"}}<li>{{.}} {{if eq . "c7"}}{{$.V.head}}{{end}} <x-price v="5"></x-price></li>{{end}}</ul>`},
 		{html: `<form name="post">{{if .Is "step" "2"}}<input name="area" autofocus>{{else}}<input name="note"><input type="hidden" name="step" value="{{.V.next}}">{{end}}<button id="go">Add</button></form><p>{{.V.list}}</p>`},
+		{html: `<dl>{{range .All "cards"}}<dt data-key="{{.}}">{{.}}</dt><dd><x-price v="{{if eq . "a"}}{{$.V.price}}{{end}}"></x-price></dd>{{end}}</dl><ul>{{range .All "cards"}}{{if .}}<li data-key="{{.}}"><x-price v="{{if eq . "a"}}{{$.V.price}}{{end}}"></x-price></li>{{end}}{{end}}</ul>`},
+		{html: `<x-price v="{{range .All "cards"}}{{.}} {{end}}"></x-price>`},
+		{html: `{{range .All "cards"}}<div data-key="{{.}}"><x-place v="{{$.V.price}}">{{range $.All "lines"}}<i>{{.}}</i>{{end}}</x-place></div>{{end}}`},
+		{html: `<ul>{{range .All "cards"}}<li><x-tip v="{{.}}"></x-tip><i>{{.}}</i></li>{{else}}<li>none</li>{{end}}</ul>`},
+		{html: `<form name="post"><input name="note"><button id="go">Add</button><div id="own" onclick="this.closest('form').requestSubmit()">Add</div></form><p>{{.V.list}}{{.V.head}}</p>`},
+		{html: `<form name="post"><details><summary>Menu</summary><input type="radio" name="color" value="red" onchange="this.form.requestSubmit()"><input type="hidden" name="size">
+			<div id="own" onclick="field('size').value = 'L'; this.closest('form').requestSubmit()">Large</div></details></form><p>{{.V.color}}{{.V.size}}</p>`},
 	}
 	open := openEdits(t, pageScripts, pages...)
 	typed := func(text string) chromedp.Action { return chromedp.KeyEvent(text) }
@@ -167,8 +193,8 @@ func TestPageScripts(t *testing.T) {
 			const button = $("#b button"); button.textContent = "Moving..."; await push({cards: "b,a,c"}); is(wrong, "the button", $("#b button").textContent, "Up"); is(wrong, "its element", $("#b button"), button);`,
 		}},
 		{"the cursor goes back to the text field after a click on Send, but not after a push", 10, []step{
-			`await push({lines: "a,b"}); hold.up = true;`, click("li:nth-child(2) input"), typed("x"), click("#go"), `await push({head: "y"});
-			 is(wrong, "during the action", document.activeElement === document.querySelectorAll("input")[1], false); await free(); await until(() => document.activeElement.tagName === "INPUT", "the cursor");
+			`await push({lines: "a,b"}); hold.up = true;`, click("li:nth-child(2) input"), typed("x"), click("#go"),
+			`is(wrong, "during the action", document.activeElement === document.querySelectorAll("input")[1], false); await free(); await push({head: "y"}); await until(() => document.activeElement.tagName === "INPUT", "the cursor");
 			 is(wrong, "after the answer", document.activeElement, document.querySelectorAll("input")[1]);`, typed(kb.Tab),
 			`is(wrong, "the button", document.activeElement.id, "go"); await push({head: "z"}); is(wrong, "after a push", document.activeElement.id, "go");`,
 		}},
@@ -185,13 +211,42 @@ func TestPageScripts(t *testing.T) {
 			 await message(() => post("/release")); is(wrong, "the focus after the change", document.activeElement.name, "note");`, typed("two"), `hold.got = 0;`, typed(kb.Enter),
 			`await until(() => hold.got, "answer"); await message(() => post("/release")); is(wrong, "the list", $("p").textContent, "one;two;");`,
 		}},
-		{"the user types on before the change comes", 16, []step{
-			`field("note").focus();`, typed("one"), `hold.got = 0;`, click("#go"), `await until(() => hold.got, "answer"); await sleep(5);`, typed("two"),
-			`is(wrong, "the text", shows("note"), "two"); await message(() => post("/release")); is(wrong, "the text after the change", shows("note"), "two"); is(wrong, "the focus", document.activeElement.name, "note");`,
-		}},
 		{"the next step of a form with autofocus comes after the answer", 16, []step{
 			`await push({next: "2"}); field("note").focus();`, typed("one"), `hold.got = 0;`, click("#go"), `await until(() => hold.got, "answer"); await message(() => post("/release"));`, typed("next"),
 			`is(wrong, "the new field", shows("area"), "next");`,
+		}},
+		{"an element that is no button sends the form with a script, and the cursor goes back", 21, []step{
+			`field("note").focus();`, typed("one"), `hold.got = 0;`, click("#own"), `await until(() => hold.got, "answer"); await message(() => post("/release"));
+			 is(wrong, "the focus", document.activeElement.name, "note"); is(wrong, "the list", $("p").textContent, "one;");`,
+		}},
+		{"the cursor goes back with the push of a different person before the answer", 21, []step{
+			`field("note").focus();`, typed("one"), `hold.up = true;`, click("#go"), `await push({head: "x"}); is(wrong, "the focus", document.activeElement.name, "note"); await free(); await message(() => post("/release"));`,
+		}},
+		{"a letter after a click on Add stays a shortcut of the page", 21, []step{
+			`field("note").focus();`, typed("one"), `hold.got = 0;`, click("#go"), `await until(() => hold.got, "answer");`, typed("j"),
+			`is(wrong, "the focus after the letter", document.activeElement.id, "go"); await message(() => post("/release")); is(wrong, "the focus after the change", document.activeElement.name, "note");`,
+		}},
+		{"a menu in its form closes after a choice that a script sends", 22, []step{
+			click("summary"), `hold.got = 0;`, click("[name=color]"), `await until(() => hold.got, "answer"); is(wrong, "open before the change", $("details").open, true);
+			 await message(() => post("/release")); is(wrong, "the color", $("p").textContent, "red"); is(wrong, "open after the change", $("details").open, false);`,
+			click("summary"), `hold.got = 0;`, click("#own"), `await until(() => hold.got, "answer"); await message(() => post("/release"));
+			 is(wrong, "the size", $("p").textContent, "redL"); is(wrong, "open after the second change", $("details").open, false);`,
+		}},
+		{"custom elements in a list, and nothing outside of the list changes", 17, []step{`
+			const texts = (css) => all(css + " x-price").map((el) => el.textContent).join();
+			await push({cards: "a,b", price: "1"}); await reconnect(); // the page starts with these rows
+			for (const v of ["2", "3"]) { await push({price: v}); is(wrong, "two elements in a row", texts("dl"), "$" + v + ",$"); is(wrong, "a row from an if", texts("ul"), "$" + v + ",$"); }`,
+		}},
+		{"a custom element with a list in its attribute", 18, []step{`
+			for (const cards of ["a,b", "a,c", "c"]) { await push({cards}); is(wrong, "the text", $("x-price").textContent, "$" + cards.split(",").map((x) => x + " ").join("")); }`,
+		}},
+		{"a custom element that needs its parent, and only the first copy writes an error", 19, []step{`
+			await push({cards: "a,b,c", lines: "x,y", price: "1"}); errors = 0;
+			for (const price of ["2", "3"]) { await push({price}); is(wrong, "the rows", all("x-place").map((el) => el.textContent).join(), ["div" + price + "xy", "div" + price + "xy", "div" + price + "xy"].join()); }
+			is(wrong, "the errors", errors, 1);`,
+		}},
+		{"a custom element that puts an element beside itself", 20, []step{`
+			await push({cards: "a,b"}); is(wrong, "the rows", all("li").map((el) => el.textContent).join(), "tip aa,tip bb");`,
 		}},
 		{"a number in two places, and a script writes one of them before the answer", 13, []step{`
 			const texts = () => $("b").textContent + "," + $("i").textContent;
