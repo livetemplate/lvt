@@ -36,6 +36,8 @@ func TestPageScripts(t *testing.T) {
 		{html: `<input type="checkbox" name="done" lvt-on:click="box"><input type="radio" name="color" value="red" lvt-on:click="box" data-color="red"><p>{{.V.head}}</p>`},
 		{html: `<input name="note" value="{{.V.note}}"><input name="area" value="{{.V.area}}"><p>{{.V.head}}</p>`, change: true},
 		{html: `<input name="note" value="{{.V.note}}"><button id="flow" lvt-on:click="flow">write</button>`},
+		{html: `<form name="save">{{range .All "lines"}}<li><input name="line" value="{{if ne . "-"}}{{.}}{{end}}"></li>{{end}}</form><p>{{.V.head}}</p>`},
+		{html: `<p>{{.V.head}}</p>{{if .V.count}}<x-badge>{{.V.count}} new</x-badge>{{else}}<x-badge></x-badge>{{end}}{{range .All "cards"}}<div id="{{.}}"><button>Up</button><b contenteditable>12.50</b></div>{{end}}`},
 	}
 	open := openEdits(t, pageScripts, pages...)
 	typed := func(text string) chromedp.Action { return chromedp.KeyEvent(text) }
@@ -112,6 +114,26 @@ func TestPageScripts(t *testing.T) {
 		}},
 		{"an event of a stream that a button starts", 9, []step{
 			`field("note").focus();`, typed("mine"), `await message(() => $("#flow").click()); await until(() => shows("note") === "from the stream", "text of the stream");`,
+		}},
+		{"the text of the user stays in its line when another blank line gets a text", 10, []step{`
+			await push({lines: "Anna,-,-,-"}); document.querySelectorAll("input")[2].focus();`, typed("mine"), `
+			const mine = document.activeElement, texts = () => Array.from(document.querySelectorAll("input"), (el) => el.value).join();
+			await push({lines: "Anna,Bob,-,-"}); is(wrong, "a line above", texts(), "Anna,Bob,mine,"); await push({lines: "-,Bob,-,-"}); is(wrong, "an empty line above", texts(), ",Bob,mine,");
+			await push({lines: "-,Bob,-,-,-"}); is(wrong, "a new line", texts(), ",Bob,mine,,"); is(wrong, "the focus", document.activeElement, mine); mine.blur();
+			await push({lines: "-,Bob,-,Eve,-"}); is(wrong, "after the user left", texts(), ",Bob,mine,Eve,");`,
+		}},
+		{"a custom element that the server empties, and a button in a row that has only an id", 11, []step{`
+			await push({cards: "a,b,c", count: "3"}); is(wrong, "the badge", $("x-badge").textContent, "3 new"); await push({count: ""}); is(wrong, "the empty badge", $("x-badge").textContent, "");
+			const button = $("#b button"); button.textContent = "Moving..."; await push({cards: "b,a,c"}); is(wrong, "the button", $("#b button").textContent, "Up"); is(wrong, "its element", $("#b button"), button);`,
+		}},
+		{"a cell that the user edited in place shows the text of the server after the user left it", 11, []step{
+			`await push({cards: "a,b"}); $("#a b").focus();`, typed("9"), `await push({head: "x"}); if (!$("#a b").textContent.includes("9")) wrong.push("the text of the user is gone");
+			 $("#a b").blur(); await push({head: "y"}); is(wrong, "the cell", $("#a b").textContent, "12.50");`,
+		}},
+		{"a row that a script shows elsewhere and puts back", 0, []step{`
+			await push({cards: "a,b", head: "x"}); const row = $("[data-key=a]"), list = row.parentNode;
+			document.body.append(row); await sleep(5); row.className = "large"; await sleep(5); list.prepend(row); await sleep(5);
+			await push({head: "y"}); is(wrong, "the class", row.className, ""); is(wrong, "the row", $("[data-key=a]"), row);`,
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
