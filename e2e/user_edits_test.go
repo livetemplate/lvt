@@ -281,8 +281,8 @@ func TestUserEditsWithKeys(t *testing.T) {
 		}},
 		{"a button that is locked while its action runs", 6, []step{
 			`hold.up = true; field("note").focus();`, keys("mine" + kb.Tab + " "), `is(wrong, "the button is locked", $("#go").disabled, true); await sleep(50);
-			 is(wrong, "the focus while it is locked", document.activeElement.tagName, "BODY"); await free(); is(wrong, "the focus after it", document.activeElement.id, "go");`,
-			keys(" "), `await until(() => !$("#go").disabled, "second answer"); is(wrong, "the focus after the second time", document.activeElement.id, "go");`,
+			 is(wrong, "the focus while it is locked", document.activeElement.tagName, "BODY"); await free(); is(wrong, "the focus after it", document.activeElement.name, "note");`,
+			keys(kb.Tab), `await push({class: "b"}); is(wrong, "the focus after a push", document.activeElement.id, "go");`,
 		}},
 		{"a date and Enter", 7, []step{
 			`field("day").focus();`, keys("01022024"), `hold.up = true;`, keys(kb.Enter),

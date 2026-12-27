@@ -36,7 +36,7 @@ func TestPageScripts(t *testing.T) {
 		{html: `<input type="checkbox" name="done" lvt-on:click="box"><input type="radio" name="color" value="red" lvt-on:click="box" data-color="red"><p>{{.V.head}}</p>`},
 		{html: `<input name="note" value="{{.V.note}}"><input name="area" value="{{.V.area}}"><p>{{.V.head}}</p>`, change: true},
 		{html: `<input name="note" value="{{.V.note}}"><button id="flow" lvt-on:click="flow">write</button>`},
-		{html: `<form name="save">{{range .All "lines"}}<li><input name="line" value="{{if ne . "-"}}{{.}}{{end}}"></li>{{end}}</form><p>{{.V.head}}</p>`},
+		{html: `<form name="save">{{range .All "lines"}}<li><input name="line" value="{{if ne . "-"}}{{.}}{{end}}"></li>{{end}}<button id="go">Send</button></form><p>{{.V.head}}</p>`},
 		{html: `<p>{{.V.head}}</p>{{if .V.count}}<x-badge>{{.V.count}} new</x-badge>{{else}}<x-badge></x-badge>{{end}}{{range .All "cards"}}<div id="{{.}}"><button>Up</button><b contenteditable>12.50</b></div>{{end}}`},
 	}
 	open := openEdits(t, pageScripts, pages...)
@@ -125,6 +125,17 @@ func TestPageScripts(t *testing.T) {
 		{"a custom element that the server empties, and a button in a row that has only an id", 11, []step{`
 			await push({cards: "a,b,c", count: "3"}); is(wrong, "the badge", $("x-badge").textContent, "3 new"); await push({count: ""}); is(wrong, "the empty badge", $("x-badge").textContent, "");
 			const button = $("#b button"); button.textContent = "Moving..."; await push({cards: "b,a,c"}); is(wrong, "the button", $("#b button").textContent, "Up"); is(wrong, "its element", $("#b button"), button);`,
+		}},
+		{"the cursor goes back to the text field after a click on Send, but not after a push", 10, []step{
+			`await push({lines: "a,b"}); hold.up = true;`, click("li:nth-child(2) input"), typed("x"), click("#go"), `await push({head: "y"});
+			 is(wrong, "during the action", document.activeElement === document.querySelectorAll("input")[1], false); await free(); await until(() => document.activeElement.tagName === "INPUT", "the cursor");
+			 is(wrong, "after the answer", document.activeElement, document.querySelectorAll("input")[1]);`, typed(kb.Tab),
+			`is(wrong, "the button", document.activeElement.id, "go"); await push({head: "z"}); is(wrong, "after a push", document.activeElement.id, "go");`,
+		}},
+		{"a table that a script sorted stays so while only values change", 0, []step{`
+			await push({cards: "a,b,c", head: "1"}); const list = $("ul"); list.append(...[...list.children].reverse()); await sleep(5);
+			await push({head: "2"}); is(wrong, "after a text beside it", keys("li"), "c,b,a"); await push({head: "3"}); is(wrong, "after one more", keys("li"), "c,b,a");
+			await push({cards: "a,b,c,d"}); is(wrong, "after a new row", keys("li"), "a,b,c,d");`,
 		}},
 		{"a cell that the user edited in place shows the text of the server after the user left it", 11, []step{
 			`await push({cards: "a,b"}); $("#a b").focus();`, typed("9"), `await push({head: "x"}); if (!$("#a b").textContent.includes("9")) wrong.push("the text of the user is gone");
