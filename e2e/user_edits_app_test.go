@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -50,7 +51,7 @@ func (s editState) with(values map[string]string) editState {
 
 // editPlan is what the test wants from the server for the next actions.
 type editPlan struct {
-	Save   string            // "" stores what came, "clean" stores it clean, "ignore" and "refuse" do not store it
+	Save   string            // "" stores what came, "clean" stores it clean, "numbers" stores only numbers, "ignore" and "refuse" do not store it
 	Always map[string]bool   // the fields that Save always stores, or never, also without an error
 	Load   map[string]string // what the action load stores
 	Reset  []string          // the names for ctx.ResetField in the next action
@@ -109,6 +110,9 @@ func (c *editController) Save(s editState, ctx *livetemplate.Context) (editState
 		stores, ok := plan.Always[name]
 		return !stores && (ok || plan.Save == "ignore")
 	})
+	if plan.Save == "numbers" {
+		maps.DeleteFunc(values, func(_, text string) bool { _, err := strconv.ParseFloat(text, 64); return err != nil })
+	}
 	switch plan.Save {
 	case "refuse":
 		return s, errors.New("refused")
@@ -125,6 +129,11 @@ func (c *editController) Load(s editState, ctx *livetemplate.Context) (editState
 	plan := c.next()
 	ctx.ResetField(plan.Reset...)
 	return s.with(plan.Load), nil
+}
+
+// AddTag is a second button of the form. It reads only one field.
+func (c *editController) AddTag(s editState, ctx *livetemplate.Context) (editState, error) {
+	return s.with(map[string]string{"list": s.V["list"] + ctx.GetString("tag") + ";"}), nil
 }
 
 // Box turns a checkbox, or takes the radio button in data-color.
@@ -248,6 +257,7 @@ const message = async (work) => {
 	await sleep(0);
 };
 const push = (values) => message(() => post("/push", values));
+const reload = (record) => message(async () => { await plan({Load: record}); await post("/reload"); });
 const press = (id) => message(() => $("#" + id).click());
 const down = async () => { hold.downs.shift()(); await sleep(0); };
 /** The server gets the oldest held message, and its answer comes back. */
@@ -333,6 +343,14 @@ func openEdits(t *testing.T, scripts string, pages ...editPage) (open func(t *te
 		}
 		for _, h := range handlers {
 			if err := h.Publish("edits", "put", values); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+			}
+		}
+	})
+	// Each page loads its record again, as an app does after a push. The record is Load of the plan.
+	mux.HandleFunc("/reload", func(w http.ResponseWriter, r *http.Request) {
+		for _, h := range handlers {
+			if err := h.Publish("edits", "load", nil); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 			}
 		}

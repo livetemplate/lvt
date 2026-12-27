@@ -136,7 +136,7 @@ func TestUserEditsOfABox(t *testing.T) {
 
 // TestOpenState: the open state of a <details>, a dialog and a popover.
 func TestOpenState(t *testing.T) {
-	const page = `<details id="d" {{if .Is "d" "true"}}open{{end}}><summary>s</summary><p class="n">{{.N}}</p></details>
+	const page = `<details id="d" {{if .Is "d" "true"}}open{{end}}><summary>s</summary><p class="n">{{.N}}</p><button id="in" name="tick">in</button><a id="link" href="?other=1">link</a></details>
 <dialog id="g" {{if .Is "g" "true"}}open{{end}}><p class="n">{{.N}}</p></dialog>
 <div id="p" popover><p class="n">{{.N}}</p></div>
 <button id="tick" name="tick">+</button><button id="load" name="load">reset</button>`
@@ -148,6 +148,10 @@ const isNew = () => document.querySelectorAll(".n").forEach((p) => is(wrong, "th
 			await message(() => liveTemplateClient.send({action: "tick"})); isNew();
 			for (const id of ["d", "g", "p"]) is(wrong, id, isOpen(id), true);
 			is(wrong, "the dialog is modal", $("#g").matches(":modal"), true);`},
+		{"a menu closes after a choice, and not after a push", `
+			$("summary").click(); await push({x: "1"}); is(wrong, "after a push", isOpen("d"), true);
+			await plan({Save: "ignore"}); await press("in"); is(wrong, "after a button in it", isOpen("d"), false);
+			$("summary").click(); await press("link"); is(wrong, "after a link in it", isOpen("d"), false);`},
 		{"what the user closed stays closed", `
 			await push({d: true, g: true}); is(wrong, "d", isOpen("d"), true); is(wrong, "g", isOpen("g"), true);
 			$("summary").click(); $("#g").close(); await press("tick"); isNew();
@@ -190,6 +194,9 @@ func TestUserEditsWithKeys(t *testing.T) {
 		{html: `<form name="save"><input name="note" value="{{.V.note}}" {{if .Is "locked" "true"}}disabled{{end}}><button id="go" lvt-form:disable-with="Saving">Save</button></form>`},
 		{html: `<form name="save"><fieldset><input type="date" name="day" value="{{.V.day}}"><button id="go">Save</button></fieldset></form>`},
 		{html: `<form name="send"><input name="note" value="{{.V.note}}" class="{{.V.class}}"><input name="area" value="{{.V.area}}"><button id="go">Send</button></form>`, change: true},
+		{html: `<form name="save" lvt-form:preserve><input name="note" value="{{.V.note}}"><input name="area" value="{{.V.area}}"></form><button id="load" name="load">load</button>`, change: true},
+		{html: `<form name="save" lvt-form:preserve><input name="note" value="{{.V.note}}"><textarea name="area">{{.V.area}}</textarea><input type="number" name="qty" value="{{.V.qty}}">
+<input name="tag"><button id="go">Save</button><button id="add" name="addTag">Add a tag</button></form>`},
 	}
 	open := openEdits(t, "const wrong = [];", pages...)
 	keys := func(text string) chromedp.Action { return chromedp.KeyEvent(text) }
@@ -258,7 +265,8 @@ func TestUserEditsWithKeys(t *testing.T) {
 		{"a form that locks its fieldset does not write what waits", 4, []step{
 			`await plan({Save: "clean"}); field("note").focus();`, keys(" a"), `await until(() => field("note").defaultValue === "A", "answer"); is(wrong, "after the save", shows("note"), " a");
 			 await plan({Save: "refuse"}); hold.up = true; $("#go").click(); is(wrong, "the fieldset is locked", $("fieldset").disabled, true); is(wrong, "while it is locked", shows("note"), " a");
-			 await free(); is(wrong, "after the answer", shows("note"), "A"); is(wrong, "the focus", document.activeElement?.name, "note");`,
+			 await free(); is(wrong, "after the refusal", shows("note"), " a"); is(wrong, "the focus", document.activeElement?.name, "note");
+			 $("#tick").focus(); is(wrong, "after the user left", shows("note"), "A");`,
 		}},
 		{"the scroll position stays, and the server can change an attribute of lvt-el:setAttr", 5, []step{
 			`const el = field("area"), lines = (n) => Array(50).fill(n).join("\n"); await push({area: lines("a"), title: "one"});
@@ -287,6 +295,34 @@ func TestUserEditsWithKeys(t *testing.T) {
 			`await plan({Always: {area: false}}); field("area").focus();`, keys("mine"), `await until(() => hold.got > 1, "answer"); await sleep(350);
 			 field("note").focus(); is(wrong, "after the user left", shows("area"), "mine"); await push({class: "b"}); is(wrong, "after a push", shows("area"), "mine");
 			 await push({area: "theirs"}); is(wrong, "after a different person changed it", shows("area"), "theirs");`,
+		}},
+		{"Change() stores only numbers: the text before does not come back", 9, []step{
+			`await plan({Save: "numbers"}); hold.up = true; field("area").focus();`, keys("12"), `await until(() => hold.ups.length, "save");`, keys(",50"),
+			`await answer(); is(wrong, "the server", field("area").defaultValue, "12"); await until(() => hold.ups.length, "second save"); await free();
+			 is(wrong, "in the field", shows("area"), "12,50"); field("note").focus(); is(wrong, "after the user left", shows("area"), "12,50");`,
+		}},
+		{"Change() keeps the text only in the state, and a push loads the record again", 9, []step{
+			`await push({area: "a"}); field("area").focus(); field("area").setSelectionRange(1, 1);`, keys(" my"), `await until(() => field("area").defaultValue === "a my", "answer");`,
+			`await reload({area: "a"}); is(wrong, "in the field", shows("area"), "a my");`, keys(" draft"), `await until(() => field("area").defaultValue === "a my draft", "second answer");
+			 await reload({area: "a"}); is(wrong, "after more text", shows("area"), "a my draft"); field("note").focus(); is(wrong, "after the user left", shows("area"), "a my draft");`,
+		}},
+		{"the same with a button for something else", 9, []step{
+			`await push({area: "a"}); field("area").focus(); field("area").select();`, keys("mine"), `await until(() => field("area").defaultValue === "mine", "answer");
+			 await plan({Load: {area: "a"}}); await press("load"); is(wrong, "area", shows("area"), "mine");`,
+		}},
+		{"a second button of the form, whose action does not read the text", 10, []step{
+			`field("note").focus();`, keys("mine"), `field("tag").focus();`, keys("x"), `await press("add"); field("note").focus(); await push({note: "theirs"}); is(wrong, "note", shows("note"), "mine");
+			 await press("go"); await push({note: "theirs 2"}); is(wrong, "after Save", shows("note"), "theirs 2");`,
+		}},
+		{"a number changes while all of it is marked", 10, []step{
+			`await push({qty: "10"}); field("qty").focus(); field("qty").select(); await push({qty: "12"});`, keys("5"), `is(wrong, "qty", shows("qty"), "5");`,
+		}},
+		{"a number changes, and the user types nothing", 10, []step{
+			`await push({qty: "10"}); field("qty").focus(); await push({qty: "12"}); field("note").focus(); is(wrong, "qty", shows("qty"), "12");`,
+		}},
+		{"a text changes before the user types", 10, []step{
+			`await push({note: "one two", area: "one two"}); field("note").focus(); field("note").setSelectionRange(7, 7); await push({note: "one two three", area: "one two three"});`, keys("XY"),
+			`is(wrong, "note", shows("note"), "one twoXY three"); field("area").focus(); field("area").select(); await push({area: "four five"});`, keys("6"), `is(wrong, "area", shows("area"), "6");`,
 		}},
 		{"the socket closes before the answer to a save", 8, []step{
 			`hold.up = true; field("area").focus();`, keys("mine"), `await until(() => hold.ups.length, "save"); await reconnect(); await until(() => field("area").defaultValue === "mine", "second save");
