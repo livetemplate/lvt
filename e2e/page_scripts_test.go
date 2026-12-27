@@ -1,0 +1,125 @@
+//go:build browser
+
+package e2e_test
+
+import (
+	"testing"
+
+	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
+)
+
+const pageScripts = `
+const wrong = [];
+/** Draws itself from its attribute, and the template has nothing in it. */
+customElements.define("x-price", class extends HTMLElement {
+	static observedAttributes = ["v"];
+	attributeChangedCallback(_, __, v) { this.textContent = "$" + v; }
+});
+const keys = (css) => Array.from(document.querySelectorAll(css), (el) => el.dataset.key).join();
+/** A page can put its own function around the one of the client. */
+const replace = (to) => { liveTemplateClient.updateDOM = to(liveTemplateClient.updateDOM.bind(liveTemplateClient)); };
+`
+
+// TestPageScripts: a script of the page changes it, or the user does with a control of the
+// script. Each case is as in the released client.
+func TestPageScripts(t *testing.T) {
+	const cards = `{{range .All "cards"}}<li data-key="{{.}}"><b>{{.}}</b><button>Add</button></li>{{end}}`
+	pages := []editPage{
+		{html: `<p title="{{.V.head}}">{{.V.head}}</p><ul>` + cards + `</ul>`},
+		{html: `<p>{{.V.head}}</p>{{range .All "columns"}}<section data-key="{{.}}">{{range $.All .}}<i data-key="{{.}}">{{.}}</i>{{else}}<em>none</em>{{end}}</section>{{end}}`},
+		{html: `<p>{{.V.head}}</p><x-price v="{{.V.price}}"></x-price>`},
+		{html: `<form name="save"><input name="note" value="{{.V.note}}"><button id="go">Save</button></form><p>{{.V.head}}</p>`},
+		{html: `<p>{{.V.head}}</p><textarea name="area" class="{{.V.class}}">{{.V.area}}</textarea><input type="password" name="note"><select name="size"><option>S</option></select>`},
+		{html: `<form name="save" lvt-form:preserve><input name="note" value="{{.V.note}}" {{.V.lock}}><button id="go">Save</button></form><p>{{.V.head}}</p>`},
+		{html: `<input name="note" value="{{.V.note}}"><ul {{if .V.shut}}hidden{{end}}><li><button id="pick" lvt-on:click="load">Berlin</button></li></ul>`},
+		{html: `<input type="checkbox" name="done" lvt-on:click="box"><input type="radio" name="color" value="red" lvt-on:click="box" data-color="red"><p>{{.V.head}}</p>`},
+		{html: `<input name="note" value="{{.V.note}}"><input name="area" value="{{.V.area}}"><p>{{.V.head}}</p>`, change: true},
+		{html: `<input name="note" value="{{.V.note}}"><button id="flow" lvt-on:click="flow">write</button>`},
+	}
+	open := openEdits(t, pageScripts, pages...)
+	typed := func(text string) chromedp.Action { return chromedp.KeyEvent(text) }
+	click := func(css string) chromedp.Action { return chromedp.Click(css, chromedp.ByQuery) }
+	type step = any // a string is a script, and everything else is an action
+	for _, c := range []struct {
+		name  string
+		page  int
+		steps []step
+	}{
+		{"what a script changed in a row goes back, but not when only other rows change", 0, []step{`
+			await push({cards: "a,b"}); const row = $("[data-key=a]"), [text, button] = row.children;
+			const change = () => { button.textContent = "Adding..."; button.className = "busy"; row.hidden = true; text.innerHTML = "<font>uno</font>"; };
+			const as = (when, want) => { is(wrong, when, row.hidden + " " + row.innerHTML, want); is(wrong, when + ": the row", $("[data-key=a]"), row); };
+			change(); await push({cards: "a,b,c"}); as("a new row", 'true <b><font>uno</font></b><button class="busy">Adding...</button>');
+			await push({head: "x"}); as("a text beside the list", "false <b>a</b><button>Add</button>");
+			const seen = []; document.addEventListener("lvt:updated", () => { seen.push(text.textContent); text.textContent = "€ " + text.textContent; }, true);
+			for (const head of ["1", "2", "3"]) await push({head}); is(wrong, "a script that gives a format", seen.join(), "a,a,a");`,
+		}},
+		{"a card that a script moved to an empty column goes back", 1, []step{`
+			await push({columns: "l,r", l: "card"}); const card = $("i"), right = $("[data-key=r]");
+			right.replaceChildren(card); await push({head: "refused"});
+			is(wrong, "the left column", $("[data-key=l]").innerHTML, '<i data-key="card">card</i>'); is(wrong, "the right column", right.innerHTML, "<em>none</em>");`,
+		}},
+		{"a custom element keeps what it drew", 2, []step{`
+			await push({price: "1"}); is(wrong, "the first price", $("x-price").textContent, "$1"); await push({head: "x"}); is(wrong, "after a push", $("x-price").textContent, "$1");
+			await push({price: "2"}); await push({head: "y"}); is(wrong, "the second price", $("x-price").textContent, "$2");`,
+		}},
+		{"a page that replaces updateDOM with an async function", 3, []step{`
+			replace((update) => async (...args) => { await sleep(1); return update(...args); }); await plan({Save: "clean"});
+			field("note").focus();`, typed("mine"), `await message(() => $("form").requestSubmit()); await sleep(20); is(wrong, "after the submit", shows("note"), "MINE");
+			for (const head of ["1", "2"]) await push({head}); await sleep(20); is(wrong, "the text", $("p").textContent, "2");`,
+		}},
+		{"the page does not jump when rows change their places", 0, []step{`
+			const all = Array.from({length: 60}, (_, i) => "k" + i); await push({cards: all.join()}); scrollTo(0, 300); await sleep(50);
+			const at = scrollY; await push({cards: [...all].reverse().join()}); await new Promise(requestAnimationFrame); await sleep(50);
+			is(wrong, "the first row", $("li").dataset.key, "k59"); is(wrong, "the position", scrollY, at); if (at < 200) wrong.push("the page does not scroll");`,
+		}},
+		{"what a script or the user changed on the field with the focus", 4, []step{
+			`$("textarea").focus(); $("textarea").style.height = "123px"; $("textarea").setAttribute("aria-expanded", "true"); await push({head: "x", class: "b"});
+			 is(wrong, "the height", $("textarea").style.height, "123px"); is(wrong, "aria-expanded", $("textarea").getAttribute("aria-expanded"), "true"); is(wrong, "the class", $("textarea").className, "b");
+			 $("[name=note]").type = "text"; $("[name=note]").focus(); await push({head: "y"}); is(wrong, "the type", $("[name=note]").type, "text"); is(wrong, "the height after the user left", $("textarea").style.height, "");`,
+		}},
+		{"a lock during the typing, and a click on Save", 5, []step{
+			`field("note").focus();`, typed("a"), `await push({lock: "disabled"});`, typed("b"), click("#go"),
+			`await until(() => field("note").defaultValue === "ab", "save"); await push({head: "x"}); is(wrong, "the lock", field("note").disabled, true);`,
+		}},
+		{"a hidden field during the typing", 5, []step{
+			`field("note").focus();`, typed("a"), `await push({lock: "hidden"});`, typed("b"), `is(wrong, "the text", shows("note"), "ab");`, typed(kb.Enter),
+			`await until(() => field("note").defaultValue === "ab", "save");`,
+		}},
+		{"a list of suggestions that an answer hides gives the focus back", 6, []step{
+			`await plan({Load: {note: "Berlin", shut: "1"}}); field("note").focus();`, typed("ber"), click("#pick"),
+			`await until(() => $("ul").hidden, "answer"); await sleep(50); is(wrong, "the focus", document.activeElement?.name, "note");`, typed("!"),
+			`if (!shows("note").includes("!")) wrong.push("the letter is lost: " + shows("note"));`,
+		}},
+		{"a tick that the template does not write", 7, []step{
+			`await message(() => $("[name=done]").click()); await message(() => $("[name=color]").click()); await push({head: "x"});
+			 is(wrong, "the checkbox", $("[name=done]").checked, true); is(wrong, "the radio button", $("[name=color]").checked, true);
+			 await plan({Save: "refuse"}); await message(() => $("[name=done]").click()); is(wrong, "after a refusal", $("[name=done]").checked, false);`,
+		}},
+		{"a lost save does not replace the newer text of a different person", 8, []step{
+			`hold.up = true; field("note").focus();`, typed("old"), `await until(() => hold.ups.length, "save"); await plan({Mount: {note: "newer"}}); await reconnect(); await plan({}); await sleep(500);
+			 is(wrong, "the server", field("note").defaultValue, "newer");`,
+		}},
+		{"a field that Change() corrected shows the later change of a different person", 8, []step{
+			`await push({note: "A"}); await plan({Save: "clean"}); field("note").focus(); document.execCommand("selectAll");`, typed("a"),
+			`await until(() => hold.got > 1, "answer"); await sleep(400); field("area").focus(); is(wrong, "the text of the user", shows("note"), "a");
+			 await push({note: "theirs"}); is(wrong, "the change of the other person", shows("note"), "theirs");`,
+		}},
+		{"an event of a stream that a button starts", 9, []step{
+			`field("note").focus();`, typed("mine"), `await message(() => $("#flow").click()); await until(() => shows("note") === "from the stream", "text of the stream");`,
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tab := open(t, c.page)
+			for _, s := range c.steps {
+				if action, ok := s.(chromedp.Action); ok {
+					tab.Run(t, "an action of the user", action)
+				} else {
+					problems(t, tab, `(async () => { wrong.length = 0; `+s.(string)+` return wrong; })()`)
+				}
+			}
+			tab.NoConsoleErrors(t)
+		})
+	}
+}

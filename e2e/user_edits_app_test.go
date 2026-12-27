@@ -34,6 +34,11 @@ func (s editState) Has(field, value string) bool {
 	return slices.Contains(strings.Split(s.V[field], ","), value)
 }
 
+// All are the parts of a value like "a,b".
+func (s editState) All(field string) []string {
+	return strings.FieldsFunc(s.V[field], func(r rune) bool { return r == ',' })
+}
+
 func (s editState) with(values map[string]string) editState {
 	s.V = maps.Clone(s.V)
 	if s.V == nil {
@@ -172,6 +177,19 @@ func (c *editController) Again(s editState, ctx *livetemplate.Context) (editStat
 		<-c.release
 		_ = session.TriggerAction("put", map[string]any{"note": "again"})
 	}()
+	return s, nil
+}
+
+// Flow starts a stream with one event, which writes in a field.
+func (c *editController) Flow(s editState, ctx *livetemplate.Context) (editState, error) {
+	livetemplate.Stream(ctx, "flow", func(context.Context) (<-chan string, error) {
+		events := make(chan string, 1)
+		events <- "from the stream"
+		close(events)
+		return events, nil
+	}, func(s editState, text string) (editState, error) {
+		return s.with(map[string]string{"note": text}), nil
+	})
 	return s, nil
 }
 
