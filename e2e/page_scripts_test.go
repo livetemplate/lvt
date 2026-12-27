@@ -38,6 +38,8 @@ func TestPageScripts(t *testing.T) {
 		{html: `<input name="note" value="{{.V.note}}"><button id="flow" lvt-on:click="flow">write</button>`},
 		{html: `<form name="save">{{range .All "lines"}}<li><input name="line" value="{{if ne . "-"}}{{.}}{{end}}"></li>{{end}}<button id="go">Send</button></form><p>{{.V.head}}</p>`},
 		{html: `<p>{{.V.head}}</p>{{if .V.count}}<x-badge>{{.V.count}} new</x-badge>{{else}}<x-badge></x-badge>{{end}}{{range .All "cards"}}<div id="{{.}}"><button>Up</button><b contenteditable>12.50</b></div>{{end}}`},
+		{html: `<form name="save">{{if .Is "step" "2"}}<input name="area" autofocus>{{else}}<input name="note"><input type="hidden" name="step" value="2">{{end}}<button id="go">Next</button></form>`},
+		{html: `Cart <b>{{.V.count}}</b> <p>You have <i>{{.V.count}}</i> things</p><div lvt-ignore>{{.V.total}}</div>`},
 	}
 	open := openEdits(t, pageScripts, pages...)
 	typed := func(text string) chromedp.Action { return chromedp.KeyEvent(text) }
@@ -131,6 +133,29 @@ func TestPageScripts(t *testing.T) {
 			 is(wrong, "during the action", document.activeElement === document.querySelectorAll("input")[1], false); await free(); await until(() => document.activeElement.tagName === "INPUT", "the cursor");
 			 is(wrong, "after the answer", document.activeElement, document.querySelectorAll("input")[1]);`, typed(kb.Tab),
 			`is(wrong, "the button", document.activeElement.id, "go"); await push({head: "z"}); is(wrong, "after a push", document.activeElement.id, "go");`,
+		}},
+		{"the cursor stays on the button if the answer changes nothing", 3, []step{
+			`await plan({Save: "refuse"}); field("note").focus();`, typed("mine"), `hold.got0 = hold.got;`, click("#go"),
+			`await until(() => hold.got > hold.got0, "answer"); await sleep(50); is(wrong, "the focus", document.activeElement.id, "go");`,
+		}},
+		{"the next step of a form has a field with autofocus", 12, []step{
+			`field("note").focus();`, typed("mine"), click("#go"), `await until(() => field("area"), "next step"); await sleep(50);`, typed("next"),
+			`is(wrong, "the new field", shows("area"), "next");`,
+		}},
+		{"a number in two places, and a script writes one of them before the answer", 13, []step{`
+			const texts = () => $("b").textContent + "," + $("i").textContent;
+			await push({count: "41", total: "41"}); $("b").textContent = "42";
+			for (const count of ["42", "43", "44"]) { await push({count}); is(wrong, "both places", texts(), count + "," + count); }
+			await push({count: "45", total: "45"}); await push({total: "46"}); is(wrong, "after a number in lvt-ignore", texts(), "45,45");
+			$("b").setAttribute("lvt-ignore", ""); for (const count of ["46", "47", "46"]) await push({count}); is(wrong, "after a script set lvt-ignore", texts(), "45,46");`,
+		}},
+		{"a custom element that the server empties after a lost connection", 11, []step{`
+			await push({cards: "a,b", count: "3"}); await reconnect(); is(wrong, "the badge", $("x-badge").textContent, "3 new");
+			await push({count: ""}); is(wrong, "the empty badge", $("x-badge").textContent, "");`,
+		}},
+		{"the page calls connect() again", 0, []step{`
+			await push({cards: "a,b"}); $("[data-key=a] button").textContent = "Saving..."; hold.socket.close(); await sleep(5);
+			await message(() => { liveTemplateClient.connect(); }); is(wrong, "the button", $("[data-key=a] button").textContent, "Add");`,
 		}},
 		{"a table that a script sorted stays so while only values change", 0, []step{`
 			await push({cards: "a,b,c", head: "1"}); const list = $("ul"); list.append(...[...list.children].reverse()); await sleep(5);

@@ -136,10 +136,10 @@ func TestUserEditsOfABox(t *testing.T) {
 
 // TestOpenState: the open state of a <details>, a dialog and a popover.
 func TestOpenState(t *testing.T) {
-	const page = `<details id="d" {{if .Is "d" "true"}}open{{end}}><summary>s</summary><p class="n">{{.N}}</p><button id="in" name="tick">in</button><a id="link" href="?other=1">link</a></details>
+	const page = `<details id="d" {{if .Is "d" "true"}}open{{end}}><summary>s</summary><p class="n">{{.N}}</p><button id="in" name="tick">in</button><button id="same" name="load">same</button><a id="link" href="?other=1">link</a></details>
 <dialog id="g" {{if .Is "g" "true"}}open{{end}}><p class="n">{{.N}}</p></dialog>
 <div id="p" popover><p class="n">{{.N}}</p></div>
-<button id="tick" name="tick">+</button><button id="load" name="load">reset</button>`
+<i>{{.V.x}}</i><button id="tick" name="tick">+</button><button id="load" name="load">reset</button>`
 	open := openEdits(t, `const wrong = [], isOpen = (id) => $("#" + id).matches(id === "p" ? ":popover-open" : "[open]");
 const isNew = () => document.querySelectorAll(".n").forEach((p) => is(wrong, "the text in #" + p.parentElement.id, p.textContent, "1"));`, editPage{html: page})
 	for _, c := range []struct{ name, script string }{
@@ -150,8 +150,9 @@ const isNew = () => document.querySelectorAll(".n").forEach((p) => is(wrong, "th
 			is(wrong, "the dialog is modal", $("#g").matches(":modal"), true);`},
 		{"a menu closes after a choice, and not after a push", `
 			$("summary").click(); await push({x: "1"}); is(wrong, "after a push", isOpen("d"), true);
+			await press("same"); is(wrong, "after a button that changes nothing", isOpen("d"), true);
 			await plan({Save: "ignore"}); await press("in"); is(wrong, "after a button in it", isOpen("d"), false);
-			$("summary").click(); await press("link"); is(wrong, "after a link in it", isOpen("d"), false);`},
+			$("summary").click(); await plan({Mount: {x: "2"}}); await press("link"); is(wrong, "after a link in it", isOpen("d"), false);`},
 		{"what the user closed stays closed", `
 			await push({d: true, g: true}); is(wrong, "d", isOpen("d"), true); is(wrong, "g", isOpen("g"), true);
 			$("summary").click(); $("#g").close(); await press("tick"); isNew();
@@ -313,6 +314,14 @@ func TestUserEditsWithKeys(t *testing.T) {
 		{"the same with a button for something else", 9, []step{
 			`await push({area: "a"}); field("area").focus(); field("area").select();`, keys("mine"), `await until(() => field("area").defaultValue === "mine", "answer");
 			 await plan({Load: {area: "a"}}); await press("load"); is(wrong, "area", shows("area"), "mine");`,
+		}},
+		{"Change() stores the text, something else changes, and then the user takes it back", 9, []step{
+			`await push({area: "1"}); field("area").focus(); field("area").select();`, keys("2"), `await until(() => field("area").defaultValue === "2", "answer");
+			 field("note").focus(); await push({note: "x"}); await plan({Load: {area: "1"}}); await press("load"); is(wrong, "area", shows("area"), "1");`,
+		}},
+		{"the user goes back to a text from before, for example with a button", 9, []step{
+			`field("area").focus();`, keys("a"), `await until(() => field("area").defaultValue === "a", "answer");`, keys("b"), `await until(() => field("area").defaultValue === "ab", "second answer");
+			 await plan({Load: {area: "a"}}); await press("load"); is(wrong, "area", shows("area"), "a");`,
 		}},
 		{"a second button of the form, whose action does not read the text", 10, []step{
 			`field("note").focus();`, keys("mine"), `field("tag").focus();`, keys("x"), `await press("add"); field("note").focus(); await push({note: "theirs"}); is(wrong, "note", shows("note"), "mine");
