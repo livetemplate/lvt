@@ -63,6 +63,7 @@ type editController struct {
 	mu      sync.Mutex
 	plan    editPlan
 	release chan struct{}
+	push    func(values map[string]any) error
 }
 
 func (c *editController) next() editPlan {
@@ -163,6 +164,23 @@ func (c *editController) Put(s editState, ctx *livetemplate.Context) (editState,
 // Send stores a message of a chat, and its field is empty after it.
 func (c *editController) Send(s editState, ctx *livetemplate.Context) (editState, error) {
 	return s.with(map[string]string{"note": "", "list": s.V["list"] + ctx.GetString("note") + ";"}), nil
+}
+
+// Post stores what came and answers with the old state, as the actions of lvtpb do. When the
+// test calls /release, a push brings the change.
+func (c *editController) Post(s editState, ctx *livetemplate.Context) (editState, error) {
+	values := map[string]any{}
+	for name, value := range sent(ctx) {
+		values[name] = value
+	}
+	if note, ok := values["note"]; ok {
+		values = map[string]any{"step": values["step"], "list": fmt.Sprint(s.V["list"], note, ";")}
+	}
+	go func() {
+		<-c.release
+		_ = c.push(values)
+	}()
+	return s, nil
 }
 
 // Late answers at once, and its result comes when the test calls /release.
@@ -336,15 +354,20 @@ func openEdits(t *testing.T, scripts string, pages ...editPage) (open func(t *te
 			c.mu.Unlock()
 		}
 	})
+	c.push = func(values map[string]any) error {
+		var all []error
+		for _, h := range handlers {
+			all = append(all, h.Publish("edits", "put", values))
+		}
+		return errors.Join(all...)
+	}
 	mux.HandleFunc("/push", func(w http.ResponseWriter, r *http.Request) {
 		var values map[string]any
 		if !read(w, r, &values) {
 			return
 		}
-		for _, h := range handlers {
-			if err := h.Publish("edits", "put", values); err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-			}
+		if err := c.push(values); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
 	})
 	// Each page loads its record again, as an app does after a push. The record is Load of the plan.

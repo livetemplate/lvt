@@ -40,6 +40,7 @@ func TestPageScripts(t *testing.T) {
 		{html: `<p>{{.V.head}}</p>{{if .V.count}}<x-badge>{{.V.count}} new</x-badge>{{else}}<x-badge></x-badge>{{end}}{{range .All "cards"}}<div id="{{.}}"><button>Up</button><b contenteditable>12.50</b></div>{{end}}`},
 		{html: `<form name="save">{{if .Is "step" "2"}}<input name="area" autofocus>{{else}}<input name="note"><input type="hidden" name="step" value="2">{{end}}<button id="go">Next</button></form>`},
 		{html: `Cart <b>{{.V.count}}</b> <p>You have <i>{{.V.count}}</i> things</p><div lvt-ignore>{{.V.total}}</div>`},
+		{html: `<form name="post">{{if .Is "step" "2"}}<input name="area" autofocus>{{else}}<input name="note"><input type="hidden" name="step" value="{{.V.next}}">{{end}}<button id="go">Add</button></form><p>{{.V.list}}</p>`},
 	}
 	open := openEdits(t, pageScripts, pages...)
 	typed := func(text string) chromedp.Action { return chromedp.KeyEvent(text) }
@@ -140,6 +141,19 @@ func TestPageScripts(t *testing.T) {
 		}},
 		{"the next step of a form has a field with autofocus", 12, []step{
 			`field("note").focus();`, typed("mine"), click("#go"), `await until(() => field("area"), "next step"); await sleep(50);`, typed("next"),
+			`is(wrong, "the new field", shows("area"), "next");`,
+		}},
+		{"the change comes after the answer to a click on Add, and the user types on", 14, []step{
+			`field("note").focus();`, typed("one"), `hold.got = 0;`, click("#go"), `await until(() => hold.got, "answer"); is(wrong, "the focus after the answer", document.activeElement.id, "go");
+			 await message(() => post("/release")); is(wrong, "the focus after the change", document.activeElement.name, "note");`, typed("two"), `hold.got = 0;`, typed(kb.Enter),
+			`await until(() => hold.got, "answer"); await message(() => post("/release")); is(wrong, "the list", $("p").textContent, "one;two;");`,
+		}},
+		{"the user types on before the change comes", 14, []step{
+			`field("note").focus();`, typed("one"), `hold.got = 0;`, click("#go"), `await until(() => hold.got, "answer"); await sleep(5);`, typed("two"),
+			`is(wrong, "the text", shows("note"), "two"); await message(() => post("/release")); is(wrong, "the text after the change", shows("note"), "two"); is(wrong, "the focus", document.activeElement.name, "note");`,
+		}},
+		{"the next step of a form with autofocus comes after the answer", 14, []step{
+			`await push({next: "2"}); field("note").focus();`, typed("one"), `hold.got = 0;`, click("#go"), `await until(() => hold.got, "answer"); await message(() => post("/release"));`, typed("next"),
 			`is(wrong, "the new field", shows("area"), "next");`,
 		}},
 		{"a number in two places, and a script writes one of them before the answer", 13, []step{`

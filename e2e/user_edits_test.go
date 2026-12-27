@@ -136,7 +136,7 @@ func TestUserEditsOfABox(t *testing.T) {
 
 // TestOpenState: the open state of a <details>, a dialog and a popover.
 func TestOpenState(t *testing.T) {
-	const page = `<details id="d" {{if .Is "d" "true"}}open{{end}}><summary>s</summary><p class="n">{{.N}}</p><button id="in" name="tick">in</button><button id="same" name="load">same</button><a id="link" href="?other=1">link</a></details>
+	const page = `<details id="d" {{if .Is "d" "true"}}open{{end}}><summary>s</summary><p class="n">{{.N}}</p><button id="in" name="tick">in</button><button id="same" name="load">same</button><button id="later" name="post" data-x="3">later</button><a id="link" href="?other=1">link</a></details>
 <dialog id="g" {{if .Is "g" "true"}}open{{end}}><p class="n">{{.N}}</p></dialog>
 <div id="p" popover><p class="n">{{.N}}</p></div>
 <i>{{.V.x}}</i><button id="tick" name="tick">+</button><button id="load" name="load">reset</button>`
@@ -153,6 +153,10 @@ const isNew = () => document.querySelectorAll(".n").forEach((p) => is(wrong, "th
 			await press("same"); is(wrong, "after a button that changes nothing", isOpen("d"), true);
 			await plan({Save: "ignore"}); await press("in"); is(wrong, "after a button in it", isOpen("d"), false);
 			$("summary").click(); await plan({Mount: {x: "2"}}); await press("link"); is(wrong, "after a link in it", isOpen("d"), false);`},
+		{"a menu closes if the change comes after the answer, but not after a press on something else", `
+			$("summary").click(); await press("later"); is(wrong, "after the answer", isOpen("d"), true);
+			await message(() => post("/release")); is(wrong, "after the change", isOpen("d"), false); is(wrong, "the change", $("i").textContent, "3");
+			$("summary").click(); await press("later"); event($("i"), "pointerdown"); await message(() => post("/release")); await push({x: "4"}); is(wrong, "after a press", isOpen("d"), true);`},
 		{"what the user closed stays closed", `
 			await push({d: true, g: true}); is(wrong, "d", isOpen("d"), true); is(wrong, "g", isOpen("g"), true);
 			$("summary").click(); $("#g").close(); await press("tick"); isNew();
