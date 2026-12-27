@@ -218,6 +218,10 @@ func TestUserEditsWithKeys(t *testing.T) {
 			 await push({min: "", class: "c"});`, keys("10"), `await push({hour: "03:04", class: "d"});`, keys("30a"), `is(wrong, "hour", shows("hour"), "10:30"); field("qty").focus();`,
 			keys("1e"), `is(wrong, "badInput", field("qty").validity.badInput, true); await push({qty: "7", class: "e"});`, keys("3"), `is(wrong, "qty", shows("qty"), "1e3");`,
 		}},
+		{"a number with a point, and a push after each key", 0, []step{
+			`field("qty").focus();`, keys("1"), `await push({class: "b"});`, keys("."), `await push({class: "c"});`, keys("0"), `await push({class: "d"});`, keys("5"),
+			`is(wrong, "qty", shows("qty"), "1.05");`,
+		}},
 		{"the user leaves a part of a date, and the field shows the server", 0, []step{
 			`field("day").focus();`, keys("01"), `await push({day: "2025-02-02"}); field("note").focus(); is(wrong, "day", shows("day"), "2025-02-02");`,
 		}},
