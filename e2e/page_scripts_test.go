@@ -16,6 +16,20 @@ customElements.define("x-price", class extends HTMLElement {
 	static observedAttributes = ["v"];
 	attributeChangedCallback(_, __, v) { this.textContent = "$" + v; }
 });
+/** Gives itself attributes. */
+customElements.define("x-host", class extends HTMLElement {
+	static observedAttributes = ["v"];
+	attributeChangedCallback(_, __, v) { this.setAttribute("role", "img"); this.setAttribute("aria-label", v + " stars"); this.style.width = v + "0px"; }
+});
+/** Puts a title before the content of the template. */
+customElements.define("x-bar", class extends HTMLElement {
+	static observedAttributes = ["v"];
+	attributeChangedCallback(_, __, v) {
+		if (!this.querySelector("h6")) this.prepend(document.createElement("h6"));
+		this.querySelector("h6").textContent = v + " things";
+	}
+});
+const all = (css) => Array.from(document.querySelectorAll(css));
 const keys = (css) => Array.from(document.querySelectorAll(css), (el) => el.dataset.key).join();
 /** A page can put its own function around the one of the client. */
 const replace = (to) => { liveTemplateClient.updateDOM = to(liveTemplateClient.updateDOM.bind(liveTemplateClient)); };
@@ -40,6 +54,10 @@ func TestPageScripts(t *testing.T) {
 		{html: `<p>{{.V.head}}</p>{{if .V.count}}<x-badge>{{.V.count}} new</x-badge>{{else}}<x-badge></x-badge>{{end}}{{range .All "cards"}}<div id="{{.}}"><button>Up</button><b contenteditable>12.50</b></div>{{end}}`},
 		{html: `<form name="save">{{if .Is "step" "2"}}<input name="area" autofocus>{{else}}<input name="note"><input type="hidden" name="step" value="2">{{end}}<button id="go">Next</button></form>`},
 		{html: `Cart <b>{{.V.count}}</b> <p>You have <i>{{.V.count}}</i> things</p><div lvt-ignore>{{.V.total}}</div>`},
+		{html: `<p>{{.V.head}}</p>{{if .V.head}}<x-price v="{{.V.price}}"></x-price>{{end}}<x-price v="{{.V.price}}">
+			</x-price><x-price v="{{.V.price}}">{{.V.price}}</x-price><x-host v="{{.V.price}}"></x-host><x-bar v="{{.V.price}}"><i>a</i><i>b</i></x-bar>
+			<x-bar class="rows" v="{{.V.price}}"><ul>` + cards + `</ul></x-bar>`},
+		{html: `<p>{{.V.head}}</p><ul>{{range .All "cards"}}<li>{{.}} {{if eq . "c7"}}{{$.V.head}}{{end}} <x-price v="5"></x-price></li>{{end}}</ul>`},
 		{html: `<form name="post">{{if .Is "step" "2"}}<input name="area" autofocus>{{else}}<input name="note"><input type="hidden" name="step" value="{{.V.next}}">{{end}}<button id="go">Add</button></form><p>{{.V.list}}</p>`},
 	}
 	open := openEdits(t, pageScripts, pages...)
@@ -68,6 +86,25 @@ func TestPageScripts(t *testing.T) {
 		{"a custom element keeps what it drew", 2, []step{`
 			await push({price: "1"}); is(wrong, "the first price", $("x-price").textContent, "$1"); await push({head: "x"}); is(wrong, "after a push", $("x-price").textContent, "$1");
 			await push({price: "2"}); await push({head: "y"}); is(wrong, "the second price", $("x-price").textContent, "$2");`,
+		}},
+		{"custom elements that draw themselves from their attributes, in many places", 14, []step{`
+			const look = (when, v, rows) => {
+				is(wrong, when + ": the prices", all("x-price").map((el) => el.textContent).join(), ["$" + v, "$" + v, "$" + v].join());
+				is(wrong, when + ": the attributes", $("x-host").outerHTML, '<x-host v="' + v + '" role="img" aria-label="' + v + ' stars" style="width: ' + v + '0px;"></x-host>');
+				is(wrong, when + ": the title", $("x-bar").innerHTML, "<h6>" + v + " things</h6><i>a</i><i>b</i>");
+				is(wrong, when + ": the list", all(".rows > *").map((el) => el.localName).join() + " " + keys("li"), "h6,ul " + rows);
+			};
+			await push({head: "x", price: "5", cards: "a,b"}); look("first", "5", "a,b"); const price = $("x-price"), row = $("[data-key=b]");
+			await push({head: "y"}); look("a text beside them", "5", "a,b"); await push({price: "7"}); look("a new value", "7", "a,b");
+			await push({cards: "b,c"}); look("other rows", "7", "b,c"); await reconnect(); look("after a lost connection", "7", "b,c"); await push({head: "z"}); look("one more text", "7", "b,c");
+			is(wrong, "the same elements", $("x-price") === price && $("[data-key=b]") === row, true);`,
+		}},
+		{"80 rows with such an element come at one time", 15, []step{`
+			await push({head: "one", cards: Array.from({length: 80}, (_, i) => "c" + i).join()});
+			for (const head of ["two", "three"]) {
+				await push({head}); is(wrong, "the changed row", all("li")[7].textContent, "c7 " + head + " $5");
+				is(wrong, "the rows with a price", all("x-price").filter((el) => el.textContent === "$5").length, 80);
+			}`,
 		}},
 		{"a page that replaces updateDOM with an async function", 3, []step{`
 			replace((update) => async (...args) => { await sleep(1); return update(...args); }); await plan({Save: "clean"});
@@ -143,16 +180,16 @@ func TestPageScripts(t *testing.T) {
 			`field("note").focus();`, typed("mine"), click("#go"), `await until(() => field("area"), "next step"); await sleep(50);`, typed("next"),
 			`is(wrong, "the new field", shows("area"), "next");`,
 		}},
-		{"the change comes after the answer to a click on Add, and the user types on", 14, []step{
+		{"the change comes after the answer to a click on Add, and the user types on", 16, []step{
 			`field("note").focus();`, typed("one"), `hold.got = 0;`, click("#go"), `await until(() => hold.got, "answer"); is(wrong, "the focus after the answer", document.activeElement.id, "go");
 			 await message(() => post("/release")); is(wrong, "the focus after the change", document.activeElement.name, "note");`, typed("two"), `hold.got = 0;`, typed(kb.Enter),
 			`await until(() => hold.got, "answer"); await message(() => post("/release")); is(wrong, "the list", $("p").textContent, "one;two;");`,
 		}},
-		{"the user types on before the change comes", 14, []step{
+		{"the user types on before the change comes", 16, []step{
 			`field("note").focus();`, typed("one"), `hold.got = 0;`, click("#go"), `await until(() => hold.got, "answer"); await sleep(5);`, typed("two"),
 			`is(wrong, "the text", shows("note"), "two"); await message(() => post("/release")); is(wrong, "the text after the change", shows("note"), "two"); is(wrong, "the focus", document.activeElement.name, "note");`,
 		}},
-		{"the next step of a form with autofocus comes after the answer", 14, []step{
+		{"the next step of a form with autofocus comes after the answer", 16, []step{
 			`await push({next: "2"}); field("note").focus();`, typed("one"), `hold.got = 0;`, click("#go"), `await until(() => hold.got, "answer"); await message(() => post("/release"));`, typed("next"),
 			`is(wrong, "the new field", shows("area"), "next");`,
 		}},
