@@ -88,6 +88,11 @@ addEventListener("dragstart", (e) => { dragged = e.target; e.dataTransfer.setDat
 addEventListener("dragover", (e) => { e.preventDefault(); put(e.target.closest?.("ul[data-sort]")); });
 addEventListener("drop", (e) => e.preventDefault());
 addEventListener("dragend", () => { if (dragged) drop(); });
+/** Draws its field a moment after it is in the page, and its focus() needs the field. */
+customElements.define("x-later", class extends HTMLElement {
+	connectedCallback() { if (!this.firstChild) setTimeout(() => this.append(document.createElement("input"))); }
+	focus() { this.querySelector("input").focus(); }
+});
 const all = (css) => Array.from(document.querySelectorAll(css));
 const keys = (css) => Array.from(document.querySelectorAll(css), (el) => el.dataset.key).join();
 /** A page can put its own function around the one of the client. */
@@ -197,6 +202,7 @@ func TestPageScripts(t *testing.T) {
 		{html: boards("native")},
 		{html: boards("pointer"), noSocket: true},
 		{html: `<button id="sort" onclick="const list = $('ul'); list.append(...[...list.children].reverse())">Sort</button><ul>` + cards + `</ul><form name="save"><button id="go">Save</button></form><p>{{.V.head}}</p>`},
+		{html: `<button id="open" lvt-on:click="load">Open</button>{{if .V.note}}<x-later autofocus></x-later>{{end}}`},
 	}
 	open := openEdits(t, pageScripts, pages...)
 	typed := func(text string) chromedp.Action { return chromedp.KeyEvent(text) }
@@ -439,6 +445,10 @@ func TestPageScripts(t *testing.T) {
 		{"a table that a script sorted stays so if an unrelated action fails", 34, []step{
 			`await push({cards: "a,b,c"}); await plan({Save: "refuse"});`, click("#sort"), `hold.n = answers;`, click("#go"),
 			`await until(() => answers > hold.n, "the answer"); is(wrong, "the order", keys("li"), "c,b,a");`,
+		}},
+		{"a new element with autofocus gets the focus when it drew its field", 35, []step{
+			`await plan({Load: {note: "x"}});`, click("#open"),
+			`await until(() => document.activeElement.matches("x-later input"), "the focus in the field");`,
 		}},
 		{"a table that a script sorted stays so while only values change", 0, []step{`
 			await push({cards: "a,b,c", head: "1"}); const list = $("ul"); list.append(...[...list.children].reverse()); await sleep(5);
