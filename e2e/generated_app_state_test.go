@@ -120,8 +120,11 @@ func startApp(t *testing.T, appDir string) *e2etest.Server {
 	t.Helper()
 	injectComponentsForTest(t, appDir)
 	runSqlc(t, appDir)
-	binary := filepath.Join(appDir, "server")
-	build := exec.Command("go", "build", "-o", binary, "./cmd/...")
+	binary, mainDir := filepath.Join(appDir, "server"), "./cmd/..."
+	if _, err := os.Stat(filepath.Join(appDir, "main.go")); err == nil {
+		mainDir = "." // kit simple
+	}
+	build := exec.Command("go", "build", "-o", binary, mainDir)
 	build.Dir, build.Env = appDir, append(os.Environ(), "GOWORK=off")
 	out, err := build.CombinedOutput()
 	require.NoError(t, err, "%s", out)
