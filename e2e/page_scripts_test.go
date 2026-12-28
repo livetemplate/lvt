@@ -48,6 +48,25 @@ customElements.define("x-tip", class extends HTMLElement {
 		this.nextElementSibling.textContent = "tip " + v;
 	}
 });
+/** Counts its rows, and draws nothing if it has none. */
+customElements.define("x-foot", class extends HTMLElement {
+	static observedAttributes = ["v"];
+	attributeChangedCallback(_, __, v) {
+		const rows = this.querySelectorAll("i").length;
+		if (!rows) return;
+		if (!this.querySelector("small")) this.append(document.createElement("small"));
+		this.querySelector("small").textContent = v + " of " + rows;
+	}
+});
+/** Puts an element beside itself, but only if it has a value. */
+customElements.define("x-nav", class extends HTMLElement {
+	static observedAttributes = ["v"];
+	attributeChangedCallback(_, __, v) {
+		if (!v) return;
+		if (this.nextElementSibling?.localName !== "nav") this.after(document.createElement("nav"));
+		this.nextElementSibling.textContent = "nav " + v;
+	}
+});
 const all = (css) => Array.from(document.querySelectorAll(css));
 const keys = (css) => Array.from(document.querySelectorAll(css), (el) => el.dataset.key).join();
 /** A page can put its own function around the one of the client. */
@@ -86,6 +105,13 @@ func TestPageScripts(t *testing.T) {
 		{html: `<form name="post"><details><summary>Menu</summary><input type="radio" name="color" value="red" onchange="this.form.requestSubmit()"><input type="hidden" name="size">
 			<div id="own" onclick="field('size').value = 'L'; this.closest('form').requestSubmit()">Large</div></details></form><p>{{.V.color}}{{.V.size}}</p>`},
 		{html: `<form lvt-on:change="post"><input name="note"></form><input name="area"><button id="out">Out</button><p>{{.V.list}}</p>`},
+		{html: `<form name="save" onchange="this.requestSubmit()" lvt-form:preserve><input name="note"><input name="area"></form><p style="height: 40px">{{.V.note}} {{.V.area}}</p>`},
+		{html: `<form name="post"><input name="note"></form><div id="own" tabindex="0" onclick="document.forms[0].requestSubmit()">Add</div><p>{{.V.list}}</p>`},
+		{html: `<form name="post"><input name="note" {{if .Is "step" "2"}}disabled{{end}}>{{if .Is "step" "2"}}<input name="area" autofocus>{{end}}<input type="hidden" name="step" value="2"><button id="go">Next</button></form>`},
+		{html: `<form name="post" data-key="f{{.V.list}}"><input name="note"><button id="go">Add</button></form>{{range .All "list"}}<form name="answer"><input name="note"></form>{{end}}<p>{{.V.list}}</p>`},
+		{html: `<form name="post"><details><summary>Menu</summary><input type="hidden" name="size" value="L"><button id="go" onclick="setTimeout(() => $('summary').focus())">Large</button></details></form><p>{{.V.size}}</p>`},
+		{html: `<p>{{.V.head}}</p>{{range .All "columns"}}<x-foot data-key="{{.}}" v="x">{{range $.All .}}<i data-key="{{.}}">{{.}}</i>{{end}}</x-foot>{{end}}<div class="beside"><x-nav v="{{.V.price}}"></x-nav></div><ul>` + cards + `</ul>`},
+		{html: `<ul>{{range .All "ids"}}<li><form lvt-on:input="row" lvt-mod:debounce="60"><input type="hidden" name="id" value="{{if ne . "-"}}{{.}}{{end}}"><input name="title" value="{{index $.V (print "r" .)}}"></form></li>{{end}}</ul>`},
 	}
 	open := openEdits(t, pageScripts, pages...)
 	typed := func(text string) chromedp.Action { return chromedp.KeyEvent(text) }
@@ -189,6 +215,10 @@ func TestPageScripts(t *testing.T) {
 			await push({lines: "-,Bob,-,-,-"}); is(wrong, "a new line", texts(), ",Bob,mine,,"); is(wrong, "the focus", document.activeElement, mine); mine.blur();
 			await push({lines: "-,Bob,-,Eve,-"}); is(wrong, "after the user left", texts(), ",Bob,mine,Eve,");`,
 		}},
+		{"the first save of a new row gives it an id, and the next save has this id", 30, []step{
+			`await push({ids: "-"});`, click("[name=title]"), typed("Hel"), `await until(() => all("li").length === 2, "the next empty row"); is(wrong, "the first row", field("id").value, "1");`, typed("lo"),
+			`await until(() => field("title").defaultValue === "Hello", "the second save"); is(wrong, "the rows", all("li").map((el) => el.querySelector("[name=title]").value).join(), "Hello,"); is(wrong, "the focus", document.activeElement, field("title"));`,
+		}},
 		{"a custom element that the server empties, and a button in a row that has only an id", 11, []step{`
 			await push({cards: "a,b,c", count: "3"}); is(wrong, "the badge", $("x-badge").textContent, "3 new"); await push({count: ""}); is(wrong, "the empty badge", $("x-badge").textContent, "");
 			const button = $("#b button"); button.textContent = "Moving..."; await push({cards: "b,a,c"}); is(wrong, "the button", $("#b button").textContent, "Up"); is(wrong, "its element", $("#b button"), button);`,
@@ -238,6 +268,24 @@ func TestPageScripts(t *testing.T) {
 			click("summary"), `hold.got = 0;`, click("#own"), `await until(() => hold.got, "answer"); await message(() => post("/release"));
 			 is(wrong, "the size", $("p").textContent, "redL"); is(wrong, "open after the second change", $("details").open, false);`,
 		}},
+		{"a form saves itself, and the user goes on after a press on an empty place", 24, []step{
+			click("[name=note]"), typed("aa"), `hold.got = 0;`, click("[name=area]"), `await until(() => hold.got, "the first save");`, typed("bb"), `hold.got = 0;`, click("p"),
+			`await until(() => hold.got, "the second save"); await sleep(20); is(wrong, "the focus", document.activeElement.name, "area");`, typed("cc"), `is(wrong, "the text", shows("note") + " " + shows("area"), "aa bbcc");`,
+		}},
+		{"an element outside of the form sends it, and the cursor goes back", 25, []step{
+			click("[name=note]"), typed("one"), `hold.got = 0;`, click("#own"), `await until(() => hold.got, "answer"); await message(() => post("/release"));`, typed("two"),
+			`hold.got = 0;`, click("#own"), `await until(() => hold.got, "answer"); await message(() => post("/release")); is(wrong, "the list", $("p").textContent, "one;two;");`,
+		}},
+		{"the next step locks the old field and brings one with autofocus", 26, []step{
+			click("[name=note]"), typed("one"), `hold.got = 0;`, click("#go"), `await until(() => hold.got, "answer"); await message(() => post("/release"));`, typed("next"), `is(wrong, "the new field", shows("area"), "next");`,
+		}},
+		{"the form gets a new data-key, and more fields have the name of its field", 27, []step{
+			click("[name=note]"), typed("one"), `hold.got = 0;`, click("#go"), `await until(() => hold.got, "answer"); await message(() => post("/release"));`, typed("two"), `is(wrong, "the field", shows("note"), "two");`,
+		}},
+		{"a menu closes if its script gives the focus back to it, or if a script clicks the choice", 28, []step{
+			click("summary"), `hold.got = 0;`, click("#go"), `await until(() => hold.got, "answer"); await sleep(5); await message(() => post("/release")); is(wrong, "open after a choice of the user", $("details").open, false);
+			 await push({size: ""});`, click("summary"), `hold.got = 0; $("#go").click(); await until(() => hold.got, "answer"); await message(() => post("/release")); is(wrong, "open after a click of a script", $("details").open, false);`,
+		}},
 		{"custom elements in a list, and nothing outside of the list changes", 17, []step{`
 			const texts = (css) => all(css + " x-price").map((el) => el.textContent).join();
 			await push({cards: "a,b", price: "1"}); await reconnect(); // the page starts with these rows
@@ -246,13 +294,19 @@ func TestPageScripts(t *testing.T) {
 		{"a custom element with a list in its attribute", 18, []step{`
 			for (const cards of ["a,b", "a,c", "c"]) { await push({cards}); is(wrong, "the text", $("x-price").textContent, "$" + cards.split(",").map((x) => x + " ").join("")); }`,
 		}},
-		{"a custom element that needs its parent, and only the first copy writes an error", 19, []step{`
+		{"a custom element that needs its parent, and its code writes no error", 19, []step{`
 			await push({cards: "a,b,c", lines: "x,y", price: "1"}); errors = 0;
 			for (const price of ["2", "3"]) { await push({price}); is(wrong, "the rows", all("x-place").map((el) => el.textContent).join(), ["div" + price + "xy", "div" + price + "xy", "div" + price + "xy"].join()); }
-			is(wrong, "the errors", errors, 1);`,
+			is(wrong, "the errors", errors, 0);`,
 		}},
 		{"a custom element that puts an element beside itself", 20, []step{`
 			await push({cards: "a,b"}); is(wrong, "the rows", all("li").map((el) => el.textContent).join(), "tip aa,tip bb");`,
+		}},
+		{"what elements draw for their rows or beside themselves stays, also if the first one of the class draws nothing", 29, []step{`
+			const look = (when, feet, nav) => { is(wrong, when + ": in them", all("x-foot").map((el) => el.textContent).join(), feet); is(wrong, when + ": beside", $(".beside").textContent, nav); };
+			await push({columns: "l,r", r: "a,b"}); look("first", ",abx of 2", ""); await push({head: "y"}); look("a text", ",abx of 2", "");
+			await push({cards: "a"}); look("a list beside them", ",abx of 2", ""); await push({price: "5"}); look("a value", ",abx of 2", "nav 5");
+			await push({head: "z"}); look("one more text", ",abx of 2", "nav 5"); await push({cards: "a,b"}); look("one more row", ",abx of 2", "nav 5");`,
 		}},
 		{"a number in two places, and a script writes one of them before the answer", 13, []step{`
 			const texts = () => $("b").textContent + "," + $("i").textContent;

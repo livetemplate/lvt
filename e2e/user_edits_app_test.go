@@ -183,6 +183,16 @@ func (c *editController) Post(s editState, ctx *livetemplate.Context) (editState
 	return s, nil
 }
 
+// Row stores a row while the user types. Its first save gives it an id, and a new empty row, which is "-", comes.
+func (c *editController) Row(s editState, ctx *livetemplate.Context) (editState, error) {
+	id, ids := ctx.GetString("id"), s.V["ids"]
+	if id == "" {
+		id = strconv.Itoa(len(s.All("ids")))
+		ids = strings.Replace(ids, "-", id+",-", 1)
+	}
+	return s.with(map[string]string{"ids": ids, "r" + id: ctx.GetString("title")}), nil
+}
+
 // Late answers at once, and its result comes when the test calls /release.
 func (c *editController) Late(s editState, ctx *livetemplate.Context) (editState, error) {
 	livetemplate.Async(ctx, func(run context.Context) (string, error) {
