@@ -158,3 +158,71 @@ func TestOAuth2_MFASiteThenCode(t *testing.T) {
 		t.Fatalf("%v\n%s\n%s", err, bodyHTML(t, b.ctx), s.log.String())
 	}
 }
+
+// popupSignIn does what PocketBase's JavaScript SDK does for its popup
+// sign-in, except that the test opens the popup: it subscribes to @oauth2,
+// leaves the provider's address in window.popupURL, and swaps the code that
+// arrives for a token, whose account it leaves in window.signedInAs.
+const popupSignIn = `(() => {
+	const users = "/api/collections/users/";
+	const redirectURL = location.origin + "/api/oauth2-redirect";
+	const post = (url, body) => fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+	let provider;
+	const events = new EventSource("/api/realtime");
+	events.addEventListener("PB_CONNECT", async (e) => {
+		const clientId = e.lastEventId;
+		await post("/api/realtime", {clientId, subscriptions: ["@oauth2"]});
+		provider = (await (await fetch(users + "auth-methods")).json()).oauth2.providers[0];
+		const url = new URL(provider.authURL + redirectURL);
+		url.searchParams.set("state", clientId);
+		window.popupURL = url.href;
+	});
+	events.addEventListener("@oauth2", async (e) => {
+		const {code} = JSON.parse(e.data);
+		const res = await post(users + "auth-with-oauth2", {provider: provider.name, code, codeVerifier: provider.codeVerifier, redirectURL});
+		const body = await res.json();
+		window.signedInAs = body.token ? body.record.email : JSON.stringify(body);
+	});
+})()`
+
+// TestOAuth2_PopupWithoutDashboard: PocketBase sends the popup of its
+// JavaScript SDK to a page of the dashboard at the end. With the dashboard
+// closed the popup ends on the not-found page, and the page that opened it
+// is signed in.
+func TestOAuth2_PopupWithoutDashboard(t *testing.T) {
+	const carol = "carol@example.com"
+	s := startServer(t, "PB_DASHBOARD=false", "PB_OIDC=sub-carol:"+carol+":Carol")
+	b := newBrowser(t, startChrome(t))
+	var popupURL string
+	if err := chromedp.Run(b.ctx,
+		chromedp.Navigate(chromeURL(s, "/signin")),
+		chromedp.Evaluate(popupSignIn, nil),
+		chromedp.Poll(`window.popupURL`, &popupURL, chromedp.WithPollingTimeout(10*time.Second)),
+	); err != nil {
+		t.Fatalf("%v\n%s", err, s.log.String())
+	}
+
+	popup, closePopup := chromedp.NewContext(b.ctx)
+	defer closePopup()
+	var popupEnd string
+	if err := chromedp.Run(popup,
+		chromedp.Navigate(popupURL),
+		chromedp.WaitVisible(`[data-testid="not-found"]`, chromedp.ByQuery),
+		chromedp.Location(&popupEnd),
+	); err != nil {
+		t.Fatalf("%v\n%s", err, bodyHTML(t, popup))
+	}
+	if !strings.Contains(popupEnd, "/_/#/auth/oauth2-redirect-success") {
+		t.Errorf("the popup ended at %s, want PocketBase's success page", popupEnd)
+	}
+
+	var signedInAs string
+	if err := chromedp.Run(b.ctx,
+		chromedp.Poll(`window.signedInAs`, &signedInAs, chromedp.WithPollingTimeout(10*time.Second)),
+	); err != nil {
+		t.Fatalf("%v\n%s", err, s.log.String())
+	}
+	if signedInAs != carol {
+		t.Errorf("signed in as %s, want %s", signedInAs, carol)
+	}
+}

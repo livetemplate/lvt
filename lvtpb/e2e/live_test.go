@@ -261,9 +261,10 @@ func TestLive_NewTokenSecretEndsSessions(t *testing.T) {
 }
 
 // TestAccounts_PasswordReset: the email link opens lvtpb's reset page, and
-// the new password works.
+// the new password works. PocketBase's own link opens the dashboard, so
+// the server has none here.
 func TestAccounts_PasswordReset(t *testing.T) {
-	s := startServer(t, "PB_MAIL_LOG=true")
+	s := startServer(t, "PB_DASHBOARD=false", "PB_MAIL_LOG=true")
 	b := newBrowser(t, startChrome(t))
 	requestReset := func() {
 		t.Helper()

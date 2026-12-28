@@ -1,0 +1,14 @@
+{{define "analytics"}}{{range .Live.analytics_report}}<div class="stats" data-key="stats" data-testid="stats">
+<style>.stats{max-width:560px;--bar:var(--stats-bar,#0f55f5)}.stats nav{display:flex;flex-wrap:wrap;justify-content:flex-start;gap:6px;margin:0 0 14px}.stats nav a{border:1px solid currentColor;border-radius:6px;padding:6px 11px;text-decoration:none;color:inherit}.stats nav a[aria-current]{font-weight:700;border-width:2px;padding:5px 10px}.stats .sum{font-size:2.4rem;font-weight:800;line-height:1.1;margin:0}.stats svg{display:block;width:100%;height:auto;margin:10px 0 4px;overflow:visible}.stats rect{fill:var(--bar)}.stats svg text{fill:currentColor;font-size:11px;text-anchor:middle}.stats h2{font-size:1.1rem;margin:22px 0 4px}.stats dl{margin:0}.stats dl div{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid color-mix(in srgb,currentColor 20%,transparent)}.stats dt{min-width:0;overflow-wrap:anywhere;font-weight:400}.stats dd{margin:0;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}.stats p{margin:.4em 0}</style>
+<nav aria-label="{{$.Text.analytics_period}}">{{range .periods}}<a href="{{.href}}" {{if .on}}aria-current="true"{{end}} data-key="{{.key}}" data-testid="stats-{{.key}}">{{.label}}</a>{{end}}</nav>
+{{if .off}}<p data-testid="stats-are-off">{{$.Text.analytics_off}}</p>{{end}}
+{{if .any}}<p class="sum" data-testid="stats-views">{{.views}}</p>
+<p data-testid="stats-change">{{.about}}</p>
+<svg viewBox="0 0 {{.width}} 128" aria-hidden="true">{{range .bars}}<g data-key="{{.key}}"><title>{{.name}}: {{.n}}</title><rect x="{{.x}}" y="{{.y}}" width="{{.w}}" height="{{.h}}" rx="2"></rect><text x="{{.mid}}" y="124">{{.label}}</text></g>{{end}}</svg>
+<details data-testid="stats-table"><summary>{{$.Text.analytics_table}}</summary><dl>{{range .bars}}<div data-key="{{.key}}"><dt>{{.name}}</dt><dd>{{.n}}</dd></div>{{end}}</dl></details>
+{{else if not .off}}<p data-testid="stats-none">{{$.Text.analytics_none}}</p>{{end}}
+{{range .lists}}<section data-key="{{.key}}" data-testid="stats-{{.key}}"><h2>{{.title}}</h2><dl>{{range .rows}}<div data-key="{{.key}}" data-testid="stats-row"><dt>{{.label}}</dt><dd>{{.n}}</dd></div>{{end}}</dl></section>{{end}}
+{{if or .any (not .off)}}<p><small>{{$.Text.analytics_note}}</small></p>{{end}}
+{{$.lvt.ErrorTag "_general"}}
+{{if .switch}}<form method="post"><input type="hidden" name="off" value="{{not .off}}"><button name="analyticsSwitch" class="secondary btn small quiet" data-testid="stats-switch">{{if .off}}{{$.Text.analytics_turn_on}}{{else}}{{$.Text.analytics_turn_off}}{{end}}</button></form>{{end}}
+</div>{{end}}{{end}}

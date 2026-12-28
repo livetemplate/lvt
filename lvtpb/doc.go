@@ -26,6 +26,16 @@
 // The page is static, so the client does not connect. Requests that do not
 // ask for HTML, and everything under /api/, get a plain 404.
 //
+// PocketBase's dashboard at /_/ signs in to the whole database, so lvtpb
+// serves it only in development mode, which go run and the --dev flag
+// turn on. Anywhere else the dashboard and the API of the superuser
+// collection are not found, and the server makes no first superuser.
+// Config.Dashboard serves them there too. PocketBase also takes a binary
+// whose path starts with the system's temp folder for a go run build, so
+// a server that keeps its binary there starts it with --dev=false. A
+// server in development mode that listens beyond its own machine logs a
+// warning that names this flag.
+//
 // A page named after a collection gets three actions for its forms:
 // create, update and delete. They go through PocketBase's own record
 // routes, so the collection's write rules, field validation and request

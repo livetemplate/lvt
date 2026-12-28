@@ -13,6 +13,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A click on a suggestion of the autocomplete chooses it.** The press of the mouse took the focus from the field, so the list closed before the click arrived. Now the list stays open during the click, and closes after it. A click on the field or typing opens it again. If you ejected the template, make this change in your copy.
 - **The tags input has no `keydown_tag_<ID>` any more.** Its template named two keys, but the client accepts only one. So the browser never sent this action. You can remove the method from your app.
 - **An app without password reset does not offer it.** After `lvt gen auth --no-password-reset`, the login page still had "Forgot password?". The form behind it did nothing. This concerns only new apps. In an existing app, remove the button from `app/auth/auth.tmpl`.
+## [v0.18.1] - 2026-12-26
+
+### Changes
+
+- fix(lvtpb): analytics turns off over the live connection too (#421) (293ee79)
+
+
+
+## [v0.18.0] - 2026-12-26
+
+### Changes
+
+- feat(lvtpb): analytics shows how a PocketBase app is used (#420) (60ac8bc)
+
+
+
+## [v0.17.0] - 2026-12-26
+
+### Changes
+
+- feat(lvtpb): backup keeps a continuous backup of a PocketBase app's data (#419) (8c7e330)
+
+
+
+## [v0.16.0] - 2026-12-26
+
+### Changes
+
+- feat(lvtpb)!: the dashboard answers only in development mode (#418) (5fdbbdc)
+- test(lvtpb): the list tests wait for their lists before the app closes (#416) (987b51f)
+
+
 
 ## [v0.15.7] - 2026-12-25
 
