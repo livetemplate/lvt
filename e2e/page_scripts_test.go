@@ -3,8 +3,12 @@
 package e2e_test
 
 import (
+	"context"
+	"fmt"
 	"testing"
+	"time"
 
+	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 )
@@ -67,11 +71,88 @@ customElements.define("x-nav", class extends HTMLElement {
 		this.nextElementSibling.textContent = "nav " + v;
 	}
 });
+/**
+ * Two libraries that sort by drag, in short. On a list with data-sort="pointer", the row
+ * goes to the list under the pointer. A list with data-sort="native" uses the drag events
+ * of the browser. Both send the action save at the end of the drag.
+ */
+let dragged, answers = 0;
+addEventListener("lvt:updated", () => answers++, true);
+const listAt = (e) => document.elementFromPoint(e.clientX, e.clientY)?.closest("ul[data-sort]");
+const put = (list) => { if (list && list !== dragged.parentElement) list.append(dragged); };
+const drop = () => { dragged = undefined; liveTemplateClient.send({ action: "save", data: {} }); };
+addEventListener("pointerdown", (e) => { dragged = e.target.closest?.('ul[data-sort="pointer"] li'); });
+addEventListener("pointermove", (e) => { if (dragged && e.buttons) put(listAt(e)); });
+addEventListener("pointerup", () => { if (dragged?.closest('[data-sort="pointer"]')) drop(); });
+addEventListener("dragstart", (e) => { dragged = e.target; e.dataTransfer.setData("text/plain", dragged.textContent); });
+addEventListener("dragover", (e) => { e.preventDefault(); put(e.target.closest?.("ul[data-sort]")); });
+addEventListener("drop", (e) => e.preventDefault());
+addEventListener("dragend", () => { if (dragged) drop(); });
 const all = (css) => Array.from(document.querySelectorAll(css));
 const keys = (css) => Array.from(document.querySelectorAll(css), (el) => el.dataset.key).join();
 /** A page can put its own function around the one of the client. */
 const replace = (to) => { liveTemplateClient.updateDOM = to(liveTemplateClient.updateDOM.bind(liveTemplateClient)); };
 `
+
+// boards are two lists of which a script moves the rows by drag.
+func boards(how string) string {
+	list := func(id, field string) string {
+		return `<ul id="` + id + `" data-sort="` + how + `" style="min-height: 60px; width: 200px; border: 1px solid">{{range .All "` + field +
+			`"}}<li data-key="{{.}}" ` + map[bool]string{true: `draggable="true"`}[how == "native"] + `>{{.}}</li>{{end}}</ul>`
+	}
+	return list("todo", "cards") + list("done", "done") + `<p>{{.V.head}}</p>`
+}
+
+// drag presses on one element and lets go on another one, with the mouse of the browser.
+func drag(t *testing.T, from, to string) chromedp.Action {
+	return chromedp.ActionFunc(func(ctx context.Context) error {
+		var at []float64
+		js := fmt.Sprintf(`[%q, %q].flatMap((css) => { const r = document.querySelector(css).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })`, from, to)
+		if err := chromedp.Evaluate(js, &at).Do(ctx); err != nil {
+			return err
+		}
+		var native []*input.DragData
+		listen, stop := context.WithCancel(ctx)
+		defer stop()
+		intercepted := make(chan *input.DragData, 1)
+		chromedp.ListenTarget(listen, func(ev any) {
+			if e, ok := ev.(*input.EventDragIntercepted); ok {
+				intercepted <- e.Data
+			}
+		})
+		mouse := func(kind input.MouseType, x, y float64) error {
+			return input.DispatchMouseEvent(kind, x, y).WithButton(input.Left).WithButtons(1).WithClickCount(1).Do(ctx)
+		}
+		if err := input.SetInterceptDrags(true).Do(ctx); err != nil {
+			return err
+		}
+		for _, err := range []error{
+			mouse(input.MousePressed, at[0], at[1]),
+			mouse(input.MouseMoved, at[0]+10, at[1]+10),
+			mouse(input.MouseMoved, at[2], at[3]),
+		} {
+			if err != nil {
+				return err
+			}
+		}
+		select {
+		case data := <-intercepted:
+			native = append(native, data)
+		case <-time.After(200 * time.Millisecond):
+		}
+		for _, data := range native {
+			for _, kind := range []input.DispatchDragEventType{input.DragEnter, input.DragOver, input.Drop} {
+				if err := input.DispatchDragEvent(kind, at[2], at[3], data).Do(ctx); err != nil {
+					return err
+				}
+			}
+		}
+		if err := mouse(input.MouseReleased, at[2], at[3]); err != nil {
+			return err
+		}
+		return input.SetInterceptDrags(false).Do(ctx)
+	})
+}
 
 // TestPageScripts: a script of the page changes it, or the user does with a control of the
 // script. Each case is as in the released client.
@@ -112,11 +193,40 @@ func TestPageScripts(t *testing.T) {
 		{html: `<form name="post"><details><summary>Menu</summary><input type="hidden" name="size" value="L"><button id="go" onclick="setTimeout(() => $('summary').focus())">Large</button></details></form><p>{{.V.size}}</p>`},
 		{html: `<p>{{.V.head}}</p>{{range .All "columns"}}<x-foot data-key="{{.}}" v="x">{{range $.All .}}<i data-key="{{.}}">{{.}}</i>{{end}}</x-foot>{{end}}<div class="beside"><x-nav v="{{.V.price}}"></x-nav></div><ul>` + cards + `</ul>`},
 		{html: `<ul>{{range .All "ids"}}<li><form lvt-on:input="row" lvt-mod:debounce="60"><input type="hidden" name="id" value="{{if ne . "-"}}{{.}}{{end}}"><input name="title" value="{{index $.V (print "r" .)}}"></form></li>{{end}}</ul>`},
+		{html: boards("pointer")},
+		{html: boards("native")},
+		{html: boards("pointer"), noSocket: true},
+		{html: `<button id="sort" onclick="const list = $('ul'); list.append(...[...list.children].reverse())">Sort</button><ul>` + cards + `</ul><form name="save"><button id="go">Save</button></form><p>{{.V.head}}</p>`},
 	}
 	open := openEdits(t, pageScripts, pages...)
 	typed := func(text string) chromedp.Action { return chromedp.KeyEvent(text) }
 	click := func(css string) chromedp.Action { return chromedp.Click(css, chromedp.ByQuery) }
 	type step = any // a string is a script, and everything else is an action
+	// A refused drag goes back, and an accepted one stays. In both, the second list is empty at first.
+	// wait is for the answer to the last drag, and the lists of the server have the rows a, b and c.
+	const (
+		lists = `const lists = () => keys("#todo li") + "|" + keys("#done li");`
+		start = `await plan({Load: {cards: "a,b,c"}, Save: "refuse"}); hold.n = answers; liveTemplateClient.send({action: "load", data: {}});
+			await until(() => answers > hold.n, "the rows"); hold.n = answers;`
+		wait   = `await until(() => answers > hold.n, "the answer"); hold.n = answers;` + lists
+		refuse = wait + `is(wrong, "after a refused drag", lists(), "a,b,c|");`
+	)
+	drags := func(page int, name string) struct {
+		name  string
+		page  int
+		steps []step
+	} {
+		return struct {
+			name  string
+			page  int
+			steps []step
+		}{name, page, []step{
+			start, drag(t, "#todo [data-key=b]", "#done"), refuse,
+			drag(t, "#todo [data-key=c]", "#done"), refuse + `await plan({});`,
+			drag(t, "#todo [data-key=a]", "#done"), wait + `is(wrong, "after an accepted drag", lists(), "b,c|a"); await plan({Save: "refuse"});`,
+			drag(t, "#todo [data-key=b]", "#done"), wait + `is(wrong, "the accepted one stays", lists(), "b,c|a");`,
+		}}
+	}
 	for _, c := range []struct {
 		name  string
 		page  int
@@ -322,6 +432,13 @@ func TestPageScripts(t *testing.T) {
 		{"the page calls connect() again", 0, []step{`
 			await push({cards: "a,b"}); $("[data-key=a] button").textContent = "Saving..."; hold.socket.close(); await sleep(5);
 			await message(() => { liveTemplateClient.connect(); }); is(wrong, "the button", $("[data-key=a] button").textContent, "Add");`,
+		}},
+		drags(31, "a refused drag by the pointer goes back"),
+		drags(32, "a refused drag by the drag events of the browser goes back"),
+		drags(33, "a refused drag goes back without a socket"),
+		{"a table that a script sorted stays so if an unrelated action fails", 34, []step{
+			`await push({cards: "a,b,c"}); await plan({Save: "refuse"});`, click("#sort"), `hold.n = answers;`, click("#go"),
+			`await until(() => answers > hold.n, "the answer"); is(wrong, "the order", keys("li"), "c,b,a");`,
 		}},
 		{"a table that a script sorted stays so while only values change", 0, []step{`
 			await push({cards: "a,b,c", head: "1"}); const list = $("ul"); list.append(...[...list.children].reverse()); await sleep(5);
