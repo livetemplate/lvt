@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/input"
+	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 )
@@ -98,6 +99,13 @@ customElements.define("x-count", class extends HTMLElement {
 	static observedAttributes = ["v"];
 	attributeChangedCallback(_, __, v) { this.setAttribute("aria-label", v + " for " + this.querySelectorAll("i").length); }
 });
+/** Draws its field late, and says with updateComplete when it did. */
+customElements.define("x-slow", class extends HTMLElement {
+	connectedCallback() {
+		this.updateComplete ??= new Promise((done) => setTimeout(() => { this.append(document.createElement("input")); done(); }, 400));
+	}
+	focus() { this.querySelector("input").focus(); }
+});
 /** How often a script or the client gave the parser some HTML. */
 let parses = 0;
 const html = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
@@ -118,7 +126,8 @@ func boards(how string) string {
 }
 
 // drag presses on one element and lets go on another one, with the mouse of the browser.
-func drag(t *testing.T, from, to string) chromedp.Action {
+// held runs before the release, while the pointer is down.
+func drag(t *testing.T, from, to string, held ...string) chromedp.Action {
 	return chromedp.ActionFunc(func(ctx context.Context) error {
 		var at []float64
 		js := fmt.Sprintf(`[%q, %q].flatMap((css) => { const r = document.querySelector(css).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })`, from, to)
@@ -146,6 +155,12 @@ func drag(t *testing.T, from, to string) chromedp.Action {
 			mouse(input.MouseMoved, at[2], at[3]),
 		} {
 			if err != nil {
+				return err
+			}
+		}
+		for _, script := range held {
+			await := func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithAwaitPromise(true) }
+			if err := chromedp.Evaluate("(async () => {"+script+"})()", nil, await).Do(ctx); err != nil {
 				return err
 			}
 		}
@@ -212,6 +227,7 @@ func TestPageScripts(t *testing.T) {
 		{html: boards("pointer"), noSocket: true},
 		{html: `<button id="sort" onclick="const list = $('ul'); list.append(...[...list.children].reverse())">Sort</button><ul>` + cards + `</ul><form name="save"><button id="go">Save</button></form><p>{{.V.head}}</p>`},
 		{html: `<button id="open" lvt-on:click="load">Open</button>{{if .V.note}}<x-later autofocus></x-later>{{end}}`},
+		{html: `<div style="height: 1500px"><button id="open" lvt-on:click="load">Open</button></div>{{if .V.note}}<x-slow autofocus></x-slow>{{end}}<div style="height: 1500px"></div>`},
 		{html: `<ul>{{range .All "cards"}}<li data-key="{{.}}"><x-count v="{{$.V.price}}">{{range $.All "lines"}}<i data-key="{{.}}">{{.}}</i>{{end}}</x-count></li>{{end}}</ul>`},
 	}
 	open := openEdits(t, pageScripts, pages...)
@@ -220,6 +236,7 @@ func TestPageScripts(t *testing.T) {
 	type step = any // a string is a script, and everything else is an action
 	// A refused drag goes back, and an accepted one stays. In both, the second list is empty at first.
 	// wait is for the answer to the last drag, and the lists of the server have the rows a, b and c.
+	// A refused list gets the order of the server, so the app has to keep what it accepted.
 	const (
 		lists = `const lists = () => keys("#todo li") + "|" + keys("#done li");`
 		start = `await plan({Load: {cards: "a,b,c"}, Save: "refuse"}); hold.n = answers; liveTemplateClient.send({action: "load", data: {}});
@@ -239,7 +256,8 @@ func TestPageScripts(t *testing.T) {
 		}{name, page, []step{
 			start, drag(t, "#todo [data-key=b]", "#done"), refuse,
 			drag(t, "#todo [data-key=c]", "#done"), refuse + `await plan({});`,
-			drag(t, "#todo [data-key=a]", "#done"), wait + `is(wrong, "after an accepted drag", lists(), "b,c|a"); await plan({Save: "refuse"});`,
+			drag(t, "#todo [data-key=a]", "#done"), wait + `is(wrong, "after an accepted drag", lists(), "b,c|a"); await plan({Load: {cards: "b,c", done: "a"}, Save: "refuse"}); hold.n = answers;
+				liveTemplateClient.send({action: "load", data: {}}); await until(() => answers > hold.n, "the new lists"); hold.n = answers;`,
 			drag(t, "#todo [data-key=b]", "#done"), wait + `is(wrong, "the accepted one stays", lists(), "b,c|a");`,
 		}}
 	}
@@ -460,7 +478,18 @@ func TestPageScripts(t *testing.T) {
 			`await plan({Load: {note: "x"}});`, click("#open"),
 			`await until(() => document.activeElement.matches("x-later input"), "the focus in the field");`,
 		}},
-		{"many custom elements with lists draw with their rows, and the client parses the rows together", 36, []step{`
+		{"a new element with autofocus does not take the page back after the user scrolled", 36, []step{
+			`await plan({Load: {note: "x"}});`, click("#open"),
+			`await until(() => $("x-slow"), "the element"); scrollTo(0, 200); await $("x-slow").updateComplete; await sleep(50);
+			is(wrong, "the scroll position", scrollY, 200); is(wrong, "the focus", document.activeElement.matches("x-slow input"), false);`,
+		}},
+		{"an update leaves a dragged row where the user holds it, and a refusal then takes it back", 31, []step{
+			start, `await push({done: "x"}); hold.n = answers;`,
+			drag(t, "#todo [data-key=b]", "#done", `await push({done: "x,y"}); window.held = keys("#todo li") + "|" + keys("#done li"); window.seen = answers;`),
+			`is(wrong, "while the user holds it", window.held, "a,c|x,b,y"); await until(() => answers > window.seen, "the answer");
+			is(wrong, "after the refusal", keys("#todo li") + "|" + keys("#done li"), "a,b,c|x,y");`,
+		}},
+		{"many custom elements with lists draw with their rows, and the client parses the rows together", 37, []step{`
 			const cards = Array.from({length: 60}, (_, i) => "c" + i).join(); await push({cards, lines: "a,b", price: "1"}); await push({price: "2"});
 			parses = 0; await push({price: "3"}); is(wrong, "the labels", all("x-count").map((el) => el.getAttribute("aria-label")).join(), Array(60).fill("3 for 2").join());
 			is(wrong, "the rows", all("x-count i").length, 120); if (parses > 20) wrong.push("the parser ran " + parses + " times");`,
