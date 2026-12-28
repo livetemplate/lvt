@@ -93,6 +93,15 @@ customElements.define("x-later", class extends HTMLElement {
 	connectedCallback() { if (!this.firstChild) setTimeout(() => this.append(document.createElement("input"))); }
 	focus() { this.querySelector("input").focus(); }
 });
+/** Says how many rows it has, in an attribute. */
+customElements.define("x-count", class extends HTMLElement {
+	static observedAttributes = ["v"];
+	attributeChangedCallback(_, __, v) { this.setAttribute("aria-label", v + " for " + this.querySelectorAll("i").length); }
+});
+/** How often a script or the client gave the parser some HTML. */
+let parses = 0;
+const html = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
+Object.defineProperty(Element.prototype, "innerHTML", { ...html, set(value) { parses++; html.set.call(this, value); } });
 const all = (css) => Array.from(document.querySelectorAll(css));
 const keys = (css) => Array.from(document.querySelectorAll(css), (el) => el.dataset.key).join();
 /** A page can put its own function around the one of the client. */
@@ -203,6 +212,7 @@ func TestPageScripts(t *testing.T) {
 		{html: boards("pointer"), noSocket: true},
 		{html: `<button id="sort" onclick="const list = $('ul'); list.append(...[...list.children].reverse())">Sort</button><ul>` + cards + `</ul><form name="save"><button id="go">Save</button></form><p>{{.V.head}}</p>`},
 		{html: `<button id="open" lvt-on:click="load">Open</button>{{if .V.note}}<x-later autofocus></x-later>{{end}}`},
+		{html: `<ul>{{range .All "cards"}}<li data-key="{{.}}"><x-count v="{{$.V.price}}">{{range $.All "lines"}}<i data-key="{{.}}">{{.}}</i>{{end}}</x-count></li>{{end}}</ul>`},
 	}
 	open := openEdits(t, pageScripts, pages...)
 	typed := func(text string) chromedp.Action { return chromedp.KeyEvent(text) }
@@ -449,6 +459,11 @@ func TestPageScripts(t *testing.T) {
 		{"a new element with autofocus gets the focus when it drew its field", 35, []step{
 			`await plan({Load: {note: "x"}});`, click("#open"),
 			`await until(() => document.activeElement.matches("x-later input"), "the focus in the field");`,
+		}},
+		{"many custom elements with lists draw with their rows, and the client parses the rows together", 36, []step{`
+			const cards = Array.from({length: 60}, (_, i) => "c" + i).join(); await push({cards, lines: "a,b", price: "1"}); await push({price: "2"});
+			parses = 0; await push({price: "3"}); is(wrong, "the labels", all("x-count").map((el) => el.getAttribute("aria-label")).join(), Array(60).fill("3 for 2").join());
+			is(wrong, "the rows", all("x-count i").length, 120); if (parses > 20) wrong.push("the parser ran " + parses + " times");`,
 		}},
 		{"a table that a script sorted stays so while only values change", 0, []step{`
 			await push({cards: "a,b,c", head: "1"}); const list = $("ul"); list.append(...[...list.children].reverse()); await sleep(5);
