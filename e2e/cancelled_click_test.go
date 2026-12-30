@@ -57,7 +57,7 @@ func TestE2E_CancelledClick(t *testing.T) {
 		{"Enter in the text field of a form", enter("#text"), "in", []string{"in"}},
 		{"a button outside its form", click("#far"), "far", []string{"far"}},
 		{"a submit from a script", chromedp.Evaluate(`document.getElementById("form").requestSubmit()`, nil), "form", []string{"form"}},
-		{"a submit button with lvt-on:click", click("#both"), "both", []string{"on", "both"}},
+		{"a submit button with lvt-on:click", click("#both"), "both", []string{"on"}}, // one click sends one action
 		{"a listener that the page added later", click("#late"), "late", []string{"late"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
