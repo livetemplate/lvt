@@ -440,6 +440,45 @@ func TestLive_LongSortedList(t *testing.T) {
 	frameWith(t, page.frames, fmt.Sprintf("rows[%d=seven]", smallList+9), "a new sort value")
 }
 
+// TestMountList_NoSignal: SQL that goes around PocketBase sends no signal. A
+// page that opens shows this change, also when another page has the list.
+func TestMountList_NoSignal(t *testing.T) {
+	c := &listPage{}
+	c.read = func(ctx *livetemplate.Context) ([]string, error) { return showNotes(notes.Find(ctx)) }
+	b := newStoreApp(t, ownRows, map[string]any{"rows": c})
+	user, token := b.user(t)
+	b.note(t, "title", "one", "owner", user.Id)
+	first := b.openAt(t, "rows", token)
+	frameWith(t, first.frames, "rows[one]", "the first page")
+	if _, err := b.app.DB().NewQuery("UPDATE notes SET title = 'two'").Execute(); err != nil {
+		t.Fatal(err)
+	}
+	second := b.openAt(t, "rows", token)
+	frameWith(t, second.frames, "rows[two]", "the second page")
+	frameWith(t, first.frames, "rows[two]", "the first page after it")
+}
+
+// TestLive_RecordOfAnOldRule: a job loaded a record before the list rule
+// changed, and saves it afterwards. The list has the row.
+func TestLive_RecordOfAnOldRule(t *testing.T) {
+	a, s := listsApp(t, "tenant = 'a'")
+	task := a.addTask(t, a.alice, "one", "a")
+	a.tasks.ListRule = types.Pointer("tenant = 'b'")
+	if err := a.Save(a.tasks); err != nil {
+		t.Fatal(err)
+	}
+	stale := *a.tasks
+	stale.ListRule = types.Pointer("tenant = 'a'")
+	page := openSeat(t, s, source{name: "l", col: a.tasks}, a.alice)
+	page.waitTitles(t, "[]")
+	old := core.NewRecord(&stale)
+	old.Load(task.FieldsData())
+	old.Id = task.Id
+	old.MarkAsNotNew()
+	save(t, a, old, "tenant", "b")
+	page.waitTitles(t, "[one]")
+}
+
 // TestLive_ManyChangesAtOnce: a transaction with more rows than one query
 // can name leaves the list right.
 func TestLive_ManyChangesAtOnce(t *testing.T) {

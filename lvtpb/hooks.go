@@ -96,9 +96,9 @@ func (s *server) bindHooks() {
 // again.
 func (s *server) recheckHolders(rec *core.Record, deleted bool, by *write) {
 	s.recheckViews(rec, by)
-	colID := rec.Collection().Id
+	colID, brokerSees := rec.Collection().Id, s.brokerSees(rec)
 	s.live.each(&s.live.shows, colID, func(c *liveClient) {
-		if (!deleted && c.routed && c.mayShow(rec)) || c.holds(rec.Id) {
+		if !deleted && (c.routed || !brokerSees) && c.mayShow(rec) || c.holds(rec.Id) {
 			c.signal(rec.Id, deleted, by)
 		}
 	})
@@ -107,11 +107,24 @@ func (s *server) recheckHolders(rec *core.Record, deleted bool, by *write) {
 	})
 }
 
+// brokerSees reports whether PocketBase's broker tells the lists of rec. It
+// checks rec with the list rule that rec was loaded with. So it can leave out
+// a record that a job kept while the rule changed.
+func (s *server) brokerSees(rec *core.Record) bool {
+	now, err := s.app.FindCachedCollectionByNameOrId(rec.Collection().Id)
+	if err != nil {
+		return true
+	}
+	was, is := rec.Collection().ListRule, now.ListRule
+	return was == is || was != nil && is != nil && *was == *is
+}
+
 // recheckRouted queues a recheck of the new record rec for every routed
 // list that it can be a row of. The broker tells the other lists.
 func (s *server) recheckRouted(rec *core.Record, by *write) {
+	brokerSees := s.brokerSees(rec)
 	s.live.each(&s.live.shows, rec.Collection().Id, func(c *liveClient) {
-		if c.routed && c.mayShow(rec) {
+		if (c.routed || !brokerSees) && c.mayShow(rec) {
 			c.signal(rec.Id, false, by)
 		}
 	})
