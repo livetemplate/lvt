@@ -1,0 +1,14 @@
+{{define "title"}}Store{{end}}
+{{define "page"}}
+<form method="post" id="add"><input name="title"><button name="add">Add</button></form>
+{{range .Open}}<p class="open" data-key="{{.ID}}">{{.Title}}</p>{{end}}
+<h2>Done</h2>
+{{range .Finished}}<p class="finished" data-key="{{.ID}}">{{.Title}}</p>{{end}}
+<ul id="store">
+  {{range .All}}
+  <li data-key="{{.ID}}">
+    <form method="post"><input type="hidden" name="id" value="{{.ID}}">{{.Title}} <button name="finish">Finish</button></form>
+  </li>
+  {{end}}
+</ul>
+{{end}}

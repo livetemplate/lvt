@@ -18,6 +18,8 @@
 //	PB_TASKS_LIST_RULE the list rule of the tasks collection
 //	PB_PATH_PAGES   "true" adds the live query of the pages in pathpages/
 //	                (serve them with PAGES=pathpages)
+//	PB_STORE_PAGES  "true" adds the controller of the page in storepages/
+//	                (serve it with PAGES=storepages)
 //	PB_LANGUAGES    the page languages, such as "de,en"
 //	LOCALES         the app's message files (default ./locales)
 //	PB_GUESTS       "true" adds the guests and tickets collections and sets
@@ -75,11 +77,14 @@ func main() {
 	// PB_GUESTS adds the tickets page's controller and the guest collection;
 	// a test that serves its own pages folder then needs no tickets.tmpl.
 	controllers := map[string]any{}
-	if !pathPagesOn { // pathpages/ has no tasks page
-		controllers["tasks"] = &tasksController{}
-	} else {
+	switch {
+	case pathPagesOn: // pathpages/ has no tasks page
 		controllers["{code}/index"] = &codeController{}
 		controllers["{code}/about"] = &aboutController{}
+	case os.Getenv("PB_STORE_PAGES") == "true":
+		controllers["store"] = &storeController{}
+	default:
+		controllers["tasks"] = &tasksController{}
 	}
 	guestCollection := ""
 	if guestsOn {
@@ -290,6 +295,49 @@ func (c *tasksController) ClearDone(s lvtpb.State, ctx *livetemplate.Context) (l
 	}
 	ctx.SetFlash("success", fmt.Sprintf("Cleared %d tasks", len(done)))
 	return s, nil
+}
+
+// task and tasks are what lvt gen store writes for the collection tasks.
+type task struct {
+	ID    string `json:"id,omitempty"`
+	Title string `json:"title"`
+	Done  bool   `json:"done"`
+	Owner string `json:"owner"`
+}
+
+var tasks = struct {
+	lvtpb.Table[task]
+	Title lvtpb.Field[string]
+	Done  lvtpb.Field[bool]
+}{lvtpb.Table[task]{Collection: "tasks"}, "title", "done"}
+
+type storeState struct {
+	lvtpb.State
+	Open, Finished, All []task
+}
+
+// storeController reads its lists in Mount, with Go types.
+type storeController struct{ lvtpb.PageOf[storeState] }
+
+func (c *storeController) Mount(s storeState, ctx *livetemplate.Context) (_ storeState, err error) {
+	if s.Open, err = tasks.Find(ctx, tasks.Done.Is(false)); err != nil {
+		return s, err
+	}
+	if s.Finished, err = tasks.Find(ctx, tasks.Done.Is(true)); err != nil {
+		return s, err
+	}
+	s.All, err = tasks.Find(ctx, tasks.Title.Down())
+	return s, err
+}
+
+func (c *storeController) Add(s storeState, ctx *livetemplate.Context) (storeState, error) {
+	_, err := tasks.Create(ctx, task{Title: ctx.GetString("title")})
+	return s, err
+}
+
+func (c *storeController) Finish(s storeState, ctx *livetemplate.Context) (storeState, error) {
+	_, err := tasks.Update(ctx, ctx.GetString("id"), tasks.Done.To(true))
+	return s, err
 }
 
 // codeController adds an action to the {code} page: Touch adds a task

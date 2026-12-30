@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="{{.Lang}}">
+<head>
+  <meta charset="utf-8">
+  <title>{{block "title" .}}App{{end}}</title>
+  <script defer src="{{lvtClientScriptURL}}"></script>
+</head>
+<body>
+  {{if .Auth}}<b data-testid="auth-email">{{.Auth.email}}</b>{{end}}
+  {{.lvt.FlashTag "error"}}
+  {{template "page" .}}
+</body>
+</html>

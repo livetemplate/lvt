@@ -590,9 +590,10 @@ func (s *server) recheck(c *liveClient, rows []Row) []Row {
 // samePlaces reports whether the rows that found has anew keep their places
 // in rows: the values that they are sorted by are the same.
 func samePlaces(sort string, rows, found []Row) bool {
+	fields := search.ParseSortFromString(sort)
 	for _, now := range found {
 		at := slices.IndexFunc(rows, func(row Row) bool { return rowID(row) == rowID(now) })
-		for _, by := range search.ParseSortFromString(sort) {
+		for _, by := range fields {
 			// A value that the row does not have is a hidden field, or one of a
 			// different collection.
 			was, ok := rows[at][by.Name]
