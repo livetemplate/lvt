@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"path"
 	"regexp"
 	"slices"
@@ -187,44 +188,47 @@ func (p *Page) pathParams(r *http.Request) map[string]string {
 // remount. Over HTTP the data can be a posted form, so the query comes from
 // the address. ctx.IsHTTP cannot tell the two apart: it is false in the
 // Mount of a form post too.
-func mountQuery(ctx *livetemplate.Context) map[string]string {
+func mountQuery(ctx *livetemplate.Context) url.Values {
 	r := ctx.ConnectRequest()
-	if r == nil || !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
-		return queryParams(r)
+	if r == nil {
+		return nil
+	}
+	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		return r.URL.Query()
 	}
 	var data map[string]any
 	if err := ctx.Bind(&data); err != nil {
 		slog.Warn("lvtpb: read the page's query", "error", err)
 		return nil
 	}
-	return firstValues(data)
+	return queryValues(data)
 }
 
-// firstValues is queryParams for a query that core sends as data, where a
-// repeated parameter is a list. Every value of a query is a string.
-func firstValues(data map[string]any) map[string]string {
-	if len(data) == 0 {
-		return nil
-	}
-	values := map[string]string{}
+// queryValues is a query that core sends as data, where a repeated parameter
+// is a list. Every value of a query is a string.
+func queryValues(data map[string]any) url.Values {
+	query := url.Values{}
 	for name, v := range data {
-		if vs, ok := v.([]any); ok && len(vs) > 0 {
-			v = vs[0]
+		vs, ok := v.([]any)
+		if !ok {
+			vs = []any{v}
 		}
-		if text, ok := v.(string); ok {
-			values[name] = text
+		for _, v := range vs {
+			if text, ok := v.(string); ok {
+				query.Add(name, text)
+			}
 		}
 	}
-	return values
+	return query
 }
 
-// queryParams returns the first value of each query parameter of r's URL.
-func queryParams(r *http.Request) map[string]string {
-	if r == nil || r.URL.RawQuery == "" {
+// firstValues are the first values of the parameters of query.
+func firstValues(query url.Values) map[string]string {
+	if len(query) == 0 {
 		return nil
 	}
-	values := map[string]string{}
-	for name, vs := range r.URL.Query() {
+	values := make(map[string]string, len(query))
+	for name, vs := range query {
 		values[name] = vs[0]
 	}
 	return values

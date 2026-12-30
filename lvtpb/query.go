@@ -58,12 +58,11 @@ func (q QueryDef) Expand(paths ...string) *QueryDef {
 }
 
 // PageSize makes the list show n rows at first, and n more each time the
-// page's show-more action runs for it:
+// visitor follows the link of .MoreURL.<name>:
 //
-//	<form method="post"><input type="hidden" name="list" value="open">
-//	<button name="show-more">Show more</button></form>
+//	{{with .MoreURL.open}}<a href="{{.}}">Show more</a>{{end}}
 //
-// .More.<name> is true while rows are left to show. A list never shows
+// .MoreURL.<name> is empty when no rows are left to show. A list never shows
 // more than Config.MaxRows rows, and the server log warns when one
 // reaches it. n below 1 counts as 1. Without PageSize, a list shows up to
 // Config.MaxRows rows at once.

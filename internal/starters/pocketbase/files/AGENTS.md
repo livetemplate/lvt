@@ -437,10 +437,10 @@ lvtpb.Register(app, lvtpb.Config{
 
 ```html
 <ul id="recent">{{range .Live.recent}}<li data-key="{{.id}}">{{.title}}</li>{{end}}</ul>
-{{if index .More "recent"}}<form method="post"><input type="hidden" name="list" value="recent"><button name="show-more">Show more</button></form>{{end}}
+{{with .MoreURL.recent}}<a id="more" href="{{.}}">Show more</a>{{end}}
 ```
 
-The form posts the list's name in the `list` field. `.More.recent` is true while rows are left to show. The rows stay live: a new task appears at the top, and when a task leaves the page, the next one moves up. The form also works with JavaScript off, and a reload keeps the rows already shown.
+`.MoreURL.recent` is the page's address with 20 rows more, such as `?shown.recent=40`. It is empty when no rows are left to show. A reload and the Back button show the same number of rows, and the link also works with JavaScript off. The rows stay live: a new task appears at the top, and when a task leaves the page, the next one moves up.
 
 ## Show a related record
 

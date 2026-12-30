@@ -375,8 +375,9 @@ func liveQueries() lvtpb.Queries {
 		}
 	}
 	return lvtpb.Queries{
-		"board": lvtpb.Query("tasks").Expand("owner"),
-		"paged": lvtpb.Query("tasks").Sort("title").PageSize(20),
+		"board":  lvtpb.Query("tasks").Expand("owner"),
+		"paged":  lvtpb.Query("tasks").Sort("title").PageSize(20),
+		"latest": lvtpb.Query("tasks").Sort("-title").PageSize(10),
 	}
 }
 

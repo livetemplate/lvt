@@ -71,15 +71,20 @@
 // shows only to users that its collection's view rule lets see it. When a
 // related record changes, the rows that point at it update.
 //
-// A named query with PageSize shows a page of rows at first. A form that
-// posts its name in a "list" field to the show-more action shows the next
-// page: <input type="hidden" name="list" value="open"> and
-// <button name="show-more">. .More.<name> is true while rows are left. The
-// list stays live: a new row that sorts into it pushes the last one out,
-// and when a row leaves, the next one moves in. The number of rows shown is
-// kept with the session (lvt:"persist,sync"), so the form also works as a plain
-// post with JavaScript off, and a reload keeps the rows shown. The same
-// visitor's other tabs on the page show as many rows.
+// A named query with PageSize shows a page of rows at first. The link
+// {{with .MoreURL.open}}<a href="{{.}}">Show more</a>{{end}} shows the next
+// page, and is gone when no rows are left. The list stays live: a new row
+// that sorts into it pushes the last one out, and when a row leaves, the next
+// one moves in. The number of rows shown is in the page's address, such as
+// /tasks?shown.open=40. So the link works with JavaScript off, and a reload,
+// a new connection and the Back button show the same number of rows. Each tab
+// has its own number. An address never shows more than Config.MaxRows rows.
+//
+// A form can also show the next page: it posts the list's name in a "list"
+// field to the show-more action, with <input type="hidden" name="list"
+// value="open"> and <button name="show-more">. .More.<name> is true while
+// rows are left. Over a WebSocket, this button does not change the address, so
+// a reload or a new connection shows the first rows again. Use the link.
 //
 // A file field takes uploads from an <input type="file" name="<field>"> in
 // a form with enctype="multipart/form-data". The field's MaxSize, MimeTypes

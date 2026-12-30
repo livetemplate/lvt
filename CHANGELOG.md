@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **lvtpb: "Show more" is in the address.** `.MoreURL.<list>` is a link that shows the next page of a list with a `PageSize`, for example `?shown.recent=40`. The number of rows stays after a reload, after a break of the connection and in Back. The link also works without JavaScript:
+
+  ```html
+  {{with .MoreURL.recent}}<a href="{{.}}">Show more</a>{{end}}
+  ```
+
+  Put this link in the place of the form with `<button name="show-more">`. The button still shows the next page, and without a WebSocket it opens the same address. But over a WebSocket it does not change the address. So after a reload or a break, the page shows the first rows again.
+
+  `State.Shown` has no tag `lvt:"persist,sync"` any more. "Show more" in one tab does not change the other tabs of the visitor.
+
 ### Fixed
 
 - **Typing in the autocomplete sends no action for each key.** The component sent `keydown_<ID>` for every key. The next LiveTemplate shows "This action does not exist." if the app has no such method. Now the component sends it only for Enter, and only if Enter can choose something. That is so with `WithAllowCustom`, or while a suggestion is highlighted. An app that calls `SelectHighlighted` in this method does not change. If you ejected the template, make this change in your copy.

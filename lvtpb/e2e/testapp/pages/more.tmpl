@@ -1,0 +1,10 @@
+{{define "title"}}More{{end}}
+{{define "page"}}
+<nav><a id="milk" href="/more?q=milk+%26+tea">Milk</a> <a id="first" href="/more">First rows</a></nav>
+<p id="q">{{.QueryParams.q}}</p>
+<ul id="paged">{{range .Live.paged}}<li data-key="{{.id}}">{{.title}}</li>{{end}}</ul>
+{{with .MoreURL.paged}}<a id="paged-more" href="{{.}}">Show more</a>{{end}}
+{{if .More.paged}}<form method="post"><input type="hidden" name="list" value="paged"><button name="show-more">More</button></form>{{end}}
+<ul id="latest">{{range .Live.latest}}<li data-key="{{.id}}">{{.title}}</li>{{end}}</ul>
+{{with .MoreURL.latest}}<a id="latest-more" href="{{.}}">Show more</a>{{end}}
+{{end}}

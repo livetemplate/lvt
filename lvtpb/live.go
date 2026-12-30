@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -49,13 +50,11 @@ type State struct {
 	// so a search box can show its words. An action may change it.
 	QueryParams map[string]string
 	// More says, by list name, whether a list has rows left to show: the
-	// show-more action shows the next page of a list with a PageSize.
+	// link of MoreURL shows the next page of a list with a PageSize.
 	More map[string]bool
-	// Shown is how many rows each list with a PageSize shows now. It is
-	// kept across page loads, so "Show more" also works as a plain form
-	// post with JavaScript off, and a reload keeps the rows shown. The
-	// visitor's other tabs on the page follow it.
-	Shown map[string]int `lvt:"persist,sync"`
+	// Shown is how many rows each list with a PageSize shows now. The page's
+	// address holds it (MoreURL).
+	Shown map[string]int
 	// CodeSignIn is true on the account pages when the auth collection lets
 	// users sign in with a code sent by email.
 	CodeSignIn bool
@@ -67,6 +66,9 @@ type State struct {
 	// Collection and Fields describe the collection of the generic page.
 	Collection string
 	Fields     []string
+
+	query     url.Values     // the query of the address that Mount last ran for
+	pageSizes map[string]int // by list name, for the lists with a PageSize
 }
 
 // wakeup tells a page that some of its rows may have changed. The ids
@@ -132,12 +134,20 @@ func (p *Page) Mount(st State, ctx *livetemplate.Context) (State, error) {
 	p.s.setLanguage(&st, ctx.ConnectRequest())
 	st.Live = map[string][]Row{}
 	st.Params = p.pathParams(ctx.ConnectRequest())
-	st.QueryParams = mountQuery(ctx)
+	before := st.query
+	st.query = mountQuery(ctx)
+	st.QueryParams = firstValues(st.query)
+	st.initMaps()
 	if err := ctx.Subscribe(remountTopic(p.name)); err != nil {
 		return st, err
 	}
 	for _, src := range p.sources() {
 		src = bind(src, st.Params)
+		// A button can show more rows than the address says. They stay until
+		// a link changes the number.
+		if n := st.query.Get(shownParam + src.name); n != before.Get(shownParam+src.name) {
+			st.Shown[src.name], _ = strconv.Atoi(n) // 0 for no number; window has the limits
+		}
 		if err := p.show(ctx, &st, src, auth, p.s.window(src, st)); err != nil {
 			return st, err
 		}
@@ -146,6 +156,7 @@ func (p *Page) Mount(st State, ctx *livetemplate.Context) (State, error) {
 			st.Fields = fieldNames(src.col)
 		}
 	}
+	st.setPath(ctx.ConnectRequest())
 	return p.s.mount(st, ctx.ConnectRequest()), nil
 }
 
@@ -180,7 +191,7 @@ func (p *Page) show(ctx *livetemplate.Context, st *State, src source, auth *core
 	st.Live[src.name] = rows
 	st.More[src.name] = showMore
 	if src.pageSize > 0 {
-		st.Shown[src.name] = n
+		st.Shown[src.name], st.pageSizes[src.name] = n, src.pageSize
 	}
 	seat := newListSeat()
 	start := func() (*liveClient, []Row) {
@@ -208,10 +219,15 @@ func (st *State) initMaps() {
 	if st.Shown == nil {
 		st.Shown = map[string]int{}
 	}
+	if st.pageSizes == nil {
+		st.pageSizes = map[string]int{}
+	}
 }
 
 // ShowMore shows the next page of the list named by the form's "list"
-// field, for a query with a PageSize.
+// field, for a query with a PageSize. Over HTTP it redirects to the address
+// of MoreURL. On a WebSocket an action cannot change the address, so the rows
+// show at once, and a reload forgets them.
 func (p *Page) ShowMore(st State, ctx *livetemplate.Context) (State, error) {
 	name := ctx.GetString("list")
 	srcs := p.sources()
@@ -219,9 +235,14 @@ func (p *Page) ShowMore(st State, ctx *livetemplate.Context) (State, error) {
 	if i < 0 || srcs[i].pageSize == 0 {
 		return st, fmt.Errorf("lvtpb: %q is not a list with a page size on this page", name)
 	}
+	if ctx.IsHTTP() {
+		return st, ctx.Redirect("?"+st.address(name).Encode(), http.StatusSeeOther)
+	}
 	src := bind(srcs[i], p.pathParams(ctx.ConnectRequest()))
 	n := min(p.s.window(src, st)+src.pageSize, p.s.cfg.MaxRows)
-	return st, p.show(ctx, &st, src, p.s.pageUser(ctx), n)
+	err := p.show(ctx, &st, src, p.s.pageUser(ctx), n)
+	st.setPath(ctx.ConnectRequest())
+	return st, err
 }
 
 // checkLiveRule refuses a rule that reads the request's headers, query or

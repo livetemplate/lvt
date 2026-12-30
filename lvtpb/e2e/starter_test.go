@@ -325,7 +325,7 @@ func TestStarter_AgentsFilePaging(t *testing.T) {
 	if err := os.WriteFile(mainGo, []byte(strings.Replace(string(src), register, query, 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	page := `{{define "title"}}Recent{{end}}{{define "page"}}` + agentsBlock(t, app, "html", "show-more") + `{{end}}`
+	page := `{{define "title"}}Recent{{end}}{{define "page"}}` + agentsBlock(t, app, "html", ".MoreURL") + `{{end}}`
 	if err := os.WriteFile(filepath.Join(app, "pages", "recent.tmpl"), []byte(page), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -348,9 +348,9 @@ func TestStarter_AgentsFilePaging(t *testing.T) {
 		chromedp.Navigate(chromeURL(s, "/recent")),
 		waitReady(),
 		count(20), // tasks made in the same millisecond tie on created, so no order check
-		chromedp.Click(`button[name="show-more"]`, chromedp.ByQuery),
+		chromedp.Click(`#more`, chromedp.ByQuery),
 		count(25),
-		e2etest.WaitFor(`!document.querySelector('button[name="show-more"]')`, 10*time.Second),
+		e2etest.WaitFor(`!document.querySelector("#more") && location.search === "?shown.recent=40"`, 10*time.Second),
 	); err != nil {
 		t.Fatalf("%v\n%s", err, bodyHTML(t, b.ctx))
 	}
