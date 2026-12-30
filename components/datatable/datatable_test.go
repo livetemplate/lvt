@@ -642,8 +642,8 @@ func TestTemplates(t *testing.T) {
 	}
 }
 
-// TestRowKey checks the key of a row. Rows without an ID get an empty one, because one
-// key for all of them names none.
+// TestRowKey checks the key of a row. A row without an ID has its place in the page as the
+// key: with one key for all rows, each change sends the whole table.
 func TestRowKey(t *testing.T) {
 	set := Templates()
 	tmpl, err := template.New("page").Funcs(set.Funcs).ParseFS(set.FS, set.Pattern)
@@ -656,7 +656,7 @@ func TestRowKey(t *testing.T) {
 		want []string
 	}{
 		{"with an ID", []Row{{ID: "a"}, {ID: "b"}}, []string{"people-a", "people-b"}},
-		{"without an ID", []Row{{}, {}}, []string{"", ""}},
+		{"without an ID", []Row{{}, {}}, []string{"people-row-0", "people-row-1"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var html bytes.Buffer

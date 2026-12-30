@@ -76,7 +76,7 @@
         </tr>
         {{else}}
         {{range $index, $row := dtPageRows $dt}}
-        <tr data-key="{{with getRowID $row}}{{dtID $dt}}-{{.}}{{end}}" class="{{if $dt.Striped}}{{if mod $index 2}}{{$dt.Styles.RowStriped}}{{end}}{{end}} {{if $dt.Hoverable}}{{$dt.Styles.RowHover}}{{end}} {{if isRowSelected $row}}{{$dt.Styles.RowSelected}}{{end}}">
+        <tr data-key="{{with getRowID $row}}{{dtID $dt}}-{{.}}{{else}}{{dtID $dt}}-row-{{$index}}{{end}}" class="{{if $dt.Striped}}{{if mod $index 2}}{{$dt.Styles.RowStriped}}{{end}}{{end}} {{if $dt.Hoverable}}{{$dt.Styles.RowHover}}{{end}} {{if isRowSelected $row}}{{$dt.Styles.RowSelected}}{{end}}">
           {{if and $dt.Selectable $dt.MultiSelect}}
           <td class="w-10 {{$dt.Styles.Td}}">
             <input

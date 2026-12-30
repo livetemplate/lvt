@@ -81,16 +81,19 @@ func TestRecordKeys(t *testing.T) {
 		paths, err := filepath.Glob("internal/kits/system/*/components/*.tmpl")
 		if err == nil {
 			var pages []string
-			pages, err = filepath.Glob("internal/kits/system/*/templates/resource/template.tmpl.tmpl")
+			pages, err = filepath.Glob("internal/kits/system/*/templates/resource/*template.tmpl.tmpl")
 			paths = append(paths, pages...)
 		}
-		if err != nil || len(paths) < 10 {
+		if err != nil || len(paths) < 12 {
 			t.Fatalf("%v %v", paths, err)
 		}
 		live, kit := regexp.MustCompile(`\{\{[^}]*\}\}`), regexp.MustCompile(`\[\[.*?\]\]`)
 		for _, path := range paths {
 			text := live.ReplaceAllStringFunc(read(t, path), func(action string) string { return kit.ReplaceAllString(action, "X") })
-			check(t, path, kit.ReplaceAllString(text, ""), map[string]int{"form.tmpl": 1, "template.tmpl.tmpl": 2}[filepath.Base(path)])
+			check(t, path, kit.ReplaceAllString(text, ""), map[string]int{"form.tmpl": 1, "template.tmpl.tmpl": 2, "embedded_template.tmpl.tmpl": 1}[filepath.Base(path)])
+			if strings.HasSuffix(path, "embedded_template.tmpl.tmpl") && !strings.Contains(text, `_add-{{.ParentID}}">`) {
+				t.Errorf("%s: the form for a new child has no key of its parent", path)
+			}
 		}
 	})
 
