@@ -1,6 +1,7 @@
 package lvtpb
 
 import (
+	"context"
 	"embed"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase"
@@ -217,6 +219,8 @@ type server struct {
 
 	mu       sync.Mutex
 	handlers map[string]livetemplate.LiveHandler
+	// collectionPages holds the route handler of each generic page in use.
+	collectionPages sync.Map
 	// notFoundPage is not-found.tmpl in the layout.
 	notFoundPage *livetemplate.Template
 
@@ -228,6 +232,8 @@ type server struct {
 
 	// live holds the clients of the open lists, for the hooks.
 	live liveClients
+	// writes counts the committed changes of records.
+	writes atomic.Int64
 	// lists holds the live lists that are open, each shared by its pages.
 	lists liveLists
 	// secrets holds, by the id of an auth collection, the token secret
@@ -287,9 +293,6 @@ func (s *server) checkQueries(pageNames []string) error {
 	return nil
 }
 
-// pager is a controller that embeds Page.
-type pager interface{ lvtpbPage() *Page }
-
 // page returns the controller for a page template: the app's controller
 // from Config.Controllers, or a plain Page. collection is "" for a page
 // that is not named after a collection.
@@ -298,15 +301,19 @@ func (s *server) page(name, template, collection string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := Page{s: s, name: name, collection: collection, queries: pageQueries(text, s.cfg.Live, collection), params: pageParams(name)}
+	p := pageBase{s: s, name: name, collection: collection, queries: pageQueries(text, s.cfg.Live, collection), params: pageParams(name)}
 	ctrl, ok := s.cfg.Controllers[name]
 	if !ok {
-		return &p, nil
+		ctrl = &Page{}
 	}
 	pg, ok := ctrl.(pager)
 	if !ok {
 		return nil, fmt.Errorf("the controller of page %q must be a pointer to a struct that embeds lvtpb.Page", name)
 	}
+	if err := pg.checkState(ctrl); err != nil {
+		return nil, fmt.Errorf("the controller of page %q: %w", name, err)
+	}
+	p.self = pg
 	*pg.lvtpbPage() = p
 	return ctrl, nil
 }
@@ -464,6 +471,8 @@ func (s *server) serve(key, page string, ctrl any) (func(*core.RequestEvent) err
 			if missing {
 				return s.notFound(e)
 			}
+			v := &visit{p: pg, r: e.Request}
+			e.Request = e.Request.WithContext(context.WithValue(e.Request.Context(), visitKey{}, v))
 		}
 		s.answer(h, e)
 		return nil
@@ -491,9 +500,8 @@ func (s *server) serveCollection(e *core.RequestEvent) error {
 		return s.notFound(e)
 	}
 	key := "collection:" + name
-	if h := s.cached(key); h != nil {
-		s.answer(h, e)
-		return nil
+	if serve, ok := s.collectionPages.Load(key); ok {
+		return serve.(func(*core.RequestEvent) error)(e)
 	}
 	ctrl, err := s.page(key, "collection", name)
 	if err != nil {
@@ -503,6 +511,7 @@ func (s *server) serveCollection(e *core.RequestEvent) error {
 	if err != nil {
 		return err
 	}
+	s.collectionPages.Store(key, serve)
 	return serve(e)
 }
 
@@ -529,7 +538,11 @@ func (s *server) handler(key, page string, ctrl any) (livetemplate.LiveHandler, 
 	if pg, ok := ctrl.(pager); ok && pg.lvtpbPage().hasRequired() {
 		hopts = append(hopts, livetemplate.WithActionGuard(s.actionGuard(pg.lvtpbPage())))
 	}
-	h := tmpl.Handle(ctrl, livetemplate.AsState(&State{}), hopts...)
+	state := livetemplate.AsState(&State{})
+	if pg, ok := ctrl.(pager); ok {
+		state = pg.newState()
+	}
+	h := tmpl.Handle(ctrl, state, hopts...)
 	s.handlers[key] = h
 	return h, nil
 }
@@ -588,13 +601,6 @@ func uploadConfig(ff *core.FileField, c livetemplate.UploadConfig) livetemplate.
 	}
 	c.Accept = ff.MimeTypes
 	return c
-}
-
-// cached returns the handler stored under key, or nil.
-func (s *server) cached(key string) livetemplate.LiveHandler {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.handlers[key]
 }
 
 // allHandlers returns every handler built so far.

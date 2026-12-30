@@ -41,7 +41,7 @@ type Records struct {
 // As returns Records that act as the user of ctx. Their writes carry the
 // visitor's address and headers: from the post, or over the WebSocket from
 // the request that opened it.
-func (p *Page) As(ctx *livetemplate.Context) Records {
+func (p *pageBase) As(ctx *livetemplate.Context) Records {
 	return Records{s: p.s, auth: p.s.pageUser(ctx), from: ctx.ConnectRequest()}
 }
 
@@ -89,19 +89,23 @@ func (r Records) Delete(collection, id string) error {
 // collection from the form's fields. Each single relation to the auth
 // collection that the form leaves out or empty is set to the signed-in
 // user; the create rule still checks it.
-func (p *Page) Create(st State, ctx *livetemplate.Context) (State, error) {
+func (p *PageOf[S]) Create(st S, ctx *livetemplate.Context) (S, error) {
+	return st, p.create(ctx)
+}
+
+func (p *pageBase) create(ctx *livetemplate.Context) error {
 	col, err := p.writable()
 	if err != nil {
-		return st, err
+		return err
 	}
 	data, err := formData(col, ctx)
 	if err != nil {
-		return st, err
+		return err
 	}
 	cleanup, err := attachUploads(col, ctx, data, false)
 	defer cleanup()
 	if err != nil {
-		return st, err
+		return err
 	}
 	recs := p.As(ctx)
 	if auth := recs.auth; auth != nil {
@@ -113,40 +117,48 @@ func (p *Page) Create(st State, ctx *livetemplate.Context) (State, error) {
 		}
 	}
 	_, err = recs.Create(col.Name, data)
-	return st, p.s.visitorError(err)
+	return p.s.visitorError(err)
 }
 
 // Update is the built-in action that saves the form's fields into the
 // record whose id the form sends.
-func (p *Page) Update(st State, ctx *livetemplate.Context) (State, error) {
+func (p *PageOf[S]) Update(st S, ctx *livetemplate.Context) (S, error) {
+	return st, p.update(ctx)
+}
+
+func (p *pageBase) update(ctx *livetemplate.Context) error {
 	col, err := p.writable()
 	if err != nil {
-		return st, err
+		return err
 	}
 	data, err := formData(col, ctx)
 	if err != nil {
-		return st, err
+		return err
 	}
 	cleanup, err := attachUploads(col, ctx, data, true)
 	defer cleanup()
 	if err != nil {
-		return st, err
+		return err
 	}
 	_, err = p.As(ctx).Update(col.Name, ctx.GetString("id"), data)
-	return st, p.s.visitorError(err)
+	return p.s.visitorError(err)
 }
 
 // Delete is the built-in action that removes the record whose id the form
 // sends.
-func (p *Page) Delete(st State, ctx *livetemplate.Context) (State, error) {
-	col, err := p.writable()
-	if err != nil {
-		return st, err
-	}
-	return st, p.s.visitorError(p.As(ctx).Delete(col.Name, ctx.GetString("id")))
+func (p *PageOf[S]) Delete(st S, ctx *livetemplate.Context) (S, error) {
+	return st, p.remove(ctx)
 }
 
-func (p *Page) writable() (*core.Collection, error) {
+func (p *pageBase) remove(ctx *livetemplate.Context) error {
+	col, err := p.writable()
+	if err != nil {
+		return err
+	}
+	return p.s.visitorError(p.As(ctx).Delete(col.Name, ctx.GetString("id")))
+}
+
+func (p *pageBase) writable() (*core.Collection, error) {
 	if p.collection == "" {
 		return nil, errors.New("This page has no collection to change.")
 	}

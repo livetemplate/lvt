@@ -41,7 +41,7 @@ var ErrGuestNeedsHTTP = errors.New("lvtpb: SignInGuest sets the sign-in cookie, 
 // Nothing deletes guests: the app does, for example in a cron job. Each post
 // without a sign-in cookie makes a new guest, so two posts sent at once
 // before the first answer make two; the browser keeps the last cookie.
-func (p *Page) SignInGuest(ctx *livetemplate.Context) (Records, error) {
+func (p *pageBase) SignInGuest(ctx *livetemplate.Context) (Records, error) {
 	s := p.s
 	if s.cfg.GuestCollection == "" {
 		return Records{}, errors.New("lvtpb: SignInGuest needs Config.GuestCollection")
@@ -110,7 +110,7 @@ const (
 // browser that keeps no cookie gets the page signed out after one redirect;
 // let the page say why it shows nothing. An error from claim comes back as
 // it is, without a redirect.
-func (p *Page) ClaimLink(ctx *livetemplate.Context, holder string, claim func(guest Records) error) error {
+func (p *pageBase) ClaimLink(ctx *livetemplate.Context, holder string, claim func(guest Records) error) error {
 	if !ctx.IsInitialMount() {
 		return nil
 	}

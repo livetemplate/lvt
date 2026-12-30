@@ -33,7 +33,7 @@ func writeApp(t *testing.T) (*auditApp, *Page) {
 		t.Fatal(err)
 	}
 	s.srv = &http.Server{Handler: auditMux(t, a)}
-	return a, &Page{s: s, collection: a.tasks.Name}
+	return a, &Page{pageBase{s: s, collection: a.tasks.Name}}
 }
 
 func act(user *core.Record, action string, data map[string]any) *livetemplate.Context {

@@ -28,6 +28,7 @@ func (s *server) bindHooks() {
 	// They make no queries; the page reads the row itself.
 	s.app.OnModelAfterUpdateSuccess().BindFunc(func(e *core.ModelEvent) error {
 		if rec := recordOf(e.Model); rec != nil {
+			s.writes.Add(1)
 			s.refreshUser(rec, false)
 			s.recheckHolders(rec, false)
 		}
@@ -37,6 +38,7 @@ func (s *server) bindHooks() {
 	// that a view reads reads the view again too.
 	s.app.OnModelAfterCreateSuccess().BindFunc(func(e *core.ModelEvent) error {
 		if rec := recordOf(e.Model); rec != nil {
+			s.writes.Add(1)
 			s.recheckViews(rec)
 			s.recheckRouted(rec)
 		}
@@ -44,6 +46,7 @@ func (s *server) bindHooks() {
 	})
 	s.app.OnModelAfterDeleteSuccess().BindFunc(func(e *core.ModelEvent) error {
 		if rec := recordOf(e.Model); rec != nil {
+			s.writes.Add(1)
 			s.refreshUser(rec, true)
 			s.recheckHolders(rec, true)
 		}

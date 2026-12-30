@@ -102,6 +102,7 @@ func newBoardServer(t *testing.T, authCollection string, with ...func(*Config)) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	b.s.srv = &http.Server{Handler: mux} // page writes go through it
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b.serving.Add(1)
 		defer b.serving.Done()

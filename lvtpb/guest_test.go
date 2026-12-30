@@ -190,7 +190,7 @@ func TestGuest_IDNamesItsCollection(t *testing.T) {
 func TestGuest_SignInErrors(t *testing.T) {
 	a, s, _ := guestApp(t)
 	ws := livetemplate.NewContext(context.Background(), "take-number", nil) // no request: a WebSocket action
-	recs, err := (&Page{s: s}).SignInGuest(ws)
+	recs, err := (&Page{pageBase{s: s}}).SignInGuest(ws)
 	if !errors.Is(err, ErrGuestNeedsHTTP) {
 		t.Errorf("over the WebSocket: %v, want ErrGuestNeedsHTTP", err)
 	}
@@ -201,7 +201,7 @@ func TestGuest_SignInErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (&Page{s: off}).SignInGuest(ws); err == nil || !strings.Contains(err.Error(), "GuestCollection") {
+	if _, err := (&Page{pageBase{s: off}}).SignInGuest(ws); err == nil || !strings.Contains(err.Error(), "GuestCollection") {
 		t.Errorf("with no GuestCollection: %v, want an error naming it", err)
 	}
 }

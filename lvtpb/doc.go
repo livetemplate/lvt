@@ -114,6 +114,12 @@
 // and Page.As gives it Find, Create, Update and Delete as the signed-in
 // user, under the collection rules.
 //
+// A page can have fields of its own in its state. Its state embeds State,
+// and its controller embeds PageOf[TasksState]. The user, the language and
+// the live lists are in the state before Mount runs, so a Mount of the app
+// calls no method of lvtpb. The app does not start if a method of the
+// controller takes the state of a different page.
+//
 // PocketBase moved off GitHub, so its module path is
 // ganigeorgiev.com/pocketbase/pocketbase.
 //

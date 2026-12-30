@@ -102,10 +102,10 @@ func TestPathPage_BindDoesNotAlias(t *testing.T) {
 // {:shop} must have {shop} in its path.
 func TestPathPage_PlaceholderNeedsParam(t *testing.T) {
 	q := map[string]*QueryDef{"shop": Query("shops").Filter("slug = {:shop}")}
-	if err := checkPagePlaceholders("{shop}/index", &Page{queries: q}); err != nil {
+	if err := checkPagePlaceholders("{shop}/index", &Page{pageBase{queries: q}}); err != nil {
 		t.Errorf("a page with {shop}: %v", err)
 	}
-	if err := checkPagePlaceholders("shops", &Page{queries: q}); err == nil {
+	if err := checkPagePlaceholders("shops", &Page{pageBase{queries: q}}); err == nil {
 		t.Error("a page without {shop} passed")
 	}
 }

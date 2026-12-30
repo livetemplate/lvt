@@ -170,7 +170,7 @@ func takesEveryName(route string) bool {
 // when the page has none or there is no request. A page's WebSocket connects
 // on the page's own path, through the same route, so its values match the
 // page load's.
-func (p *Page) pathParams(r *http.Request) map[string]string {
+func (p *pageBase) pathParams(r *http.Request) map[string]string {
 	if len(p.params) == 0 || r == nil {
 		return nil
 	}
@@ -250,7 +250,7 @@ func bind(src source, values map[string]string) source {
 //
 // TODO: a not-found error that Mount can return would let Mount answer the
 // 404 from the rows it reads anyway, without this extra read.
-func (s *server) missingRequired(p *Page, r *http.Request) (bool, error) {
+func (s *server) missingRequired(p *pageBase, r *http.Request) (bool, error) {
 	if !p.hasRequired() {
 		return false, nil
 	}
@@ -266,7 +266,7 @@ func (s *server) missingRequired(p *Page, r *http.Request) (bool, error) {
 // not exist has no source and counts as finding none: the check fails
 // closed. This relies on sources() skipping a query only when its
 // collection does not exist.
-func (s *server) requiredMissing(p *Page, auth *core.Record, values map[string]string) (bool, error) {
+func (s *server) requiredMissing(p *pageBase, auth *core.Record, values map[string]string) (bool, error) {
 	want, found := 0, 0
 	for _, q := range p.queries {
 		if q.required {
@@ -293,7 +293,7 @@ func (s *server) requiredMissing(p *Page, auth *core.Record, values map[string]s
 // a client sends over the WebSocket, so a visitor who loses access while
 // the page is open cannot act on it any more. An HTTP request was checked
 // when it arrived (serve), so the guard passes it.
-func (s *server) actionGuard(p *Page) func(*livetemplate.Context) error {
+func (s *server) actionGuard(p *pageBase) func(*livetemplate.Context) error {
 	return func(ctx *livetemplate.Context) error {
 		if ctx.IsHTTP() {
 			return nil

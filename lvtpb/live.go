@@ -84,7 +84,11 @@ type wakeup struct{}
 //	func (c *TasksController) ClearDone(s lvtpb.State, ctx *livetemplate.Context) (lvtpb.State, error) {
 //	    ...
 //	}
-type Page struct {
+type Page = PageOf[State]
+
+// pageBase is what every page has, whatever its state is.
+type pageBase struct {
+	self       pager // the controller that it is in
 	s          *server
 	name       string               // the page's name, which Remount takes
 	collection string               // the collection named like the page, or ""
@@ -92,10 +96,10 @@ type Page struct {
 	params     []string             // the path parameters of the page's route
 }
 
-func (p *Page) lvtpbPage() *Page { return p }
+func (p *pageBase) lvtpbPage() *pageBase { return p }
 
 // hasRequired reports whether a query of the page is Required.
-func (p *Page) hasRequired() bool {
+func (p *pageBase) hasRequired() bool {
 	for _, q := range p.queries {
 		if q.required {
 			return true
@@ -106,7 +110,7 @@ func (p *Page) hasRequired() bool {
 
 // sources lists the live lists of the page: its collection, then its named
 // queries. A collection or query that does not exist yet is skipped.
-func (p *Page) sources() []source {
+func (p *pageBase) sources() []source {
 	var out []source
 	if p.collection != "" {
 		if col, err := p.s.app.FindCachedCollectionByNameOrId(p.collection); err == nil {
@@ -122,31 +126,34 @@ func (p *Page) sources() []source {
 	return out
 }
 
-func (p *Page) Mount(st State, ctx *livetemplate.Context) (State, error) {
+// load fills st for a Mount: the user, the language, the address and the
+// live lists.
+func (p *pageBase) load(st *State, ctx *livetemplate.Context) error {
 	if err := p.s.holdSignIn(ctx); err != nil {
-		return st, err
+		return err
 	}
 	auth := p.s.pageUser(ctx)
 	st.Auth = p.s.authRow(auth)
 	st.Guest = auth != nil && p.s.cfg.GuestCollection != "" && auth.Collection().Name == p.s.cfg.GuestCollection
-	p.s.setLanguage(&st, ctx.ConnectRequest())
+	p.s.setLanguage(st, ctx.ConnectRequest())
 	st.Live = map[string][]Row{}
 	st.Params = p.pathParams(ctx.ConnectRequest())
 	st.QueryParams = mountQuery(ctx)
 	if err := ctx.Subscribe(remountTopic(p.name)); err != nil {
-		return st, err
+		return err
 	}
 	for _, src := range p.sources() {
 		src = bind(src, st.Params)
-		if err := p.show(ctx, &st, src, auth, p.s.window(src, st)); err != nil {
-			return st, err
+		if err := p.show(ctx, st, src, auth, p.s.window(src, *st)); err != nil {
+			return err
 		}
 		if src.name == p.collection {
 			st.Collection = src.col.Name
 			st.Fields = fieldNames(src.col)
 		}
 	}
-	return p.s.mount(st, ctx.ConnectRequest()), nil
+	*st = p.s.mount(*st, ctx.ConnectRequest())
+	return nil
 }
 
 // mount runs Config.Mount on st, when the app has one.
@@ -164,7 +171,7 @@ func (s *server) mount(st State, r *http.Request) State {
 // the list's stream, or starts it again for a new n. The page reads its
 // own rows, under the rules and as the user of this moment, and then
 // shares the list with the user's other open pages that show it (liveList).
-func (p *Page) show(ctx *livetemplate.Context, st *State, src source, auth *core.Record, n int) error {
+func (p *pageBase) show(ctx *livetemplate.Context, st *State, src source, auth *core.Record, n int) error {
 	capped := n >= p.s.cfg.MaxRows
 	rows, more, err := p.s.readWindow(src, auth, n)
 	if err != nil {
@@ -188,12 +195,7 @@ func (p *Page) show(ctx *livetemplate.Context, st *State, src source, auth *core
 		c.window, c.more, c.capped = n, more, capped
 		return c, rows
 	}
-	livetemplate.Stream(ctx, "live:"+src.name, p.s.join(listKey(src, auth, n), seat, rows, showMore, start),
-		func(st State, _ wakeup) (State, error) {
-			st.initMaps()
-			st.Live[src.name], st.More[src.name] = seat.rows()
-			return st, nil
-		})
+	p.self.listen(ctx, src.name, p.s.join(listKey(src, auth, n), seat, rows, showMore, start), seat)
 	return nil
 }
 
@@ -212,16 +214,20 @@ func (st *State) initMaps() {
 
 // ShowMore shows the next page of the list named by the form's "list"
 // field, for a query with a PageSize.
-func (p *Page) ShowMore(st State, ctx *livetemplate.Context) (State, error) {
+func (p *PageOf[S]) ShowMore(st S, ctx *livetemplate.Context) (S, error) {
+	return st, p.showMore(partOf(&st), ctx)
+}
+
+func (p *pageBase) showMore(st *State, ctx *livetemplate.Context) error {
 	name := ctx.GetString("list")
 	srcs := p.sources()
 	i := slices.IndexFunc(srcs, func(s source) bool { return s.name == name })
 	if i < 0 || srcs[i].pageSize == 0 {
-		return st, fmt.Errorf("lvtpb: %q is not a list with a page size on this page", name)
+		return fmt.Errorf("lvtpb: %q is not a list with a page size on this page", name)
 	}
 	src := bind(srcs[i], p.pathParams(ctx.ConnectRequest()))
-	n := min(p.s.window(src, st)+src.pageSize, p.s.cfg.MaxRows)
-	return st, p.show(ctx, &st, src, p.s.pageUser(ctx), n)
+	n := min(p.s.window(src, *st)+src.pageSize, p.s.cfg.MaxRows)
+	return p.show(ctx, st, src, p.s.pageUser(ctx), n)
 }
 
 // checkLiveRule refuses a rule that reads the request's headers, query or
