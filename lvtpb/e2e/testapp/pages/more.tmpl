@@ -1,6 +1,7 @@
 {{define "title"}}More{{end}}
 {{define "page"}}
 <nav><a id="milk" href="/more?q=milk+%26+tea">Milk</a> <a id="first" href="/more">First rows</a></nav>
+<form method="post"><button name="clear-done">Clear done</button></form>
 <p id="q">{{.QueryParams.q}}</p>
 <ul id="paged">{{range .Live.paged}}<li data-key="{{.id}}">{{.title}}</li>{{end}}</ul>
 {{with .MoreURL.paged}}<a id="paged-more" href="{{.}}">Show more</a>{{end}}

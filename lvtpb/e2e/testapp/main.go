@@ -36,6 +36,7 @@
 //	PB_AUTH_HOOK    "true" prints each sign-in that OnRecordAuthRequest sees
 //	PB_REFUSE_HOOK  "true" refuses every password sign-in with 403 in
 //	                OnRecordAuthWithPasswordRequest, before the password check
+//	PB_MAX_ROWS     Config.MaxRows, or lvtpb's default
 //	PB_TEST_ROUTES  "true" adds POST /test/mark-done/{id}, which saves a task
 //	                with app.Save as a cron job would, GET
 //	                /test/broker-clients, the number of realtime subscribers,
@@ -51,6 +52,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -77,6 +79,9 @@ func main() {
 	controllers := map[string]any{}
 	if !pathPagesOn { // pathpages/ has no tasks page
 		controllers["tasks"] = &tasksController{}
+		if _, err := os.Stat(filepath.Join(envOr("PAGES", "pages"), "more.tmpl")); err == nil {
+			controllers["more"] = &tasksController{}
+		}
 	} else {
 		controllers["{code}/index"] = &codeController{}
 		controllers["{code}/about"] = &aboutController{}
@@ -99,7 +104,9 @@ func main() {
 			return st
 		}
 	}
+	maxRows, _ := strconv.Atoi(os.Getenv("PB_MAX_ROWS")) // 0 is lvtpb's default
 	lvtpb.Register(app, lvtpb.Config{
+		MaxRows:         maxRows,
 		Mount:           mount,
 		Pages:           os.DirFS(envOr("PAGES", "pages")),
 		Controllers:     controllers,

@@ -170,6 +170,16 @@ func TestMoreInTheAddress(t *testing.T) {
 			t.Fatalf("%v at %s\n%s", err, at, bodyHTML(t, b.ctx))
 		}
 	}
+	// otherForm posts a form that has nothing to do with the lists.
+	otherForm := func(t *testing.T, s *server, b *browser, after, then chromedp.Action) {
+		t.Helper()
+		tok, id := s.signInAPI(t, "users", alice, alicePw)
+		s.api(t, http.MethodPost, "/api/collections/tasks/records", tok, map[string]any{"title": "s99", "owner": id, "done": true})
+		run(t, b, chromedp.Reload(), e2etest.WaitForText("#paged li:first-child", "s99", 10*time.Second), after,
+			chromedp.Click(`button[name="clear-done"]`, chromedp.ByQuery),
+			e2etest.WaitForText("body", "Cleared 1 tasks", 10*time.Second), then,
+			chromedp.Reload(), e2etest.WaitForText("#paged li:first-child", "t01", 10*time.Second), then)
+	}
 	click := func(id string) chromedp.Action { return chromedp.Click(id, chromedp.ByQuery) }
 	reload := chromedp.Reload()
 
@@ -243,7 +253,9 @@ func TestMoreInTheAddress(t *testing.T) {
 			click(`button[name="show-more"]`), shows(60, 10, "?shown.paged=60"),
 			click("#latest-more"), shows(60, 20, "?shown.latest=20&shown.paged=60"),
 			reload, shows(60, 20, "?shown.latest=20&shown.paged=60"), ready,
-			chromedp.NavigateBack(), shows(60, 10, "?shown.paged=60"))
+			chromedp.NavigateBack(), shows(60, 10, "?shown.paged=60"),
+			click("#first"), shows(20, 10, ""), click("#paged-more"), shows(40, 10, "?shown.paged=40"))
+		otherForm(t, s, b, ready, shows(40, 10, "?shown.paged=40"))
 	})
 
 	t.Run("without JavaScript", func(t *testing.T) {
@@ -258,6 +270,7 @@ func TestMoreInTheAddress(t *testing.T) {
 			click(`button[name="show-more"]`), shows(60, 20, "?q=milk&shown.latest=20&shown.paged=60"),
 			reload, shows(60, 20, "?q=milk&shown.latest=20&shown.paged=60"),
 			chromedp.NavigateBack(), shows(40, 20, "?q=milk&shown.latest=20&shown.paged=40"))
+		otherForm(t, s, b, chromedp.Tasks{}, shows(40, 20, "?q=milk&shown.latest=20&shown.paged=40"))
 
 		// A number that is no number, and a list that is not on the page.
 		for query, paged := range map[string]int{
@@ -265,6 +278,19 @@ func TestMoreInTheAddress(t *testing.T) {
 			"?shown.paged=99999999999999999999999": tasks,
 		} {
 			run(t, b, chromedp.Navigate(chromeURL(s, "/more"+query)), shows(paged, 10, query))
+		}
+	})
+
+	t.Run("no more than MaxRows", func(t *testing.T) {
+		s := startServer(t, "PB_MAX_ROWS=30")
+		seed(t, s)
+		b := newBrowser(t, startChrome(t))
+		if err := signIn(b.ctx, s, alice, alicePw); err != nil {
+			t.Fatal(err)
+		}
+		for _, query := range []string{"?shown.paged=60", "?shown.paged=99999999999999999999999"} {
+			run(t, b, chromedp.Navigate(chromeURL(s, "/more"+query)), waitReady(), shows(30, 10, query),
+				e2etest.WaitFor(`!document.querySelector("#paged-more")`, 5*time.Second))
 		}
 	})
 }
