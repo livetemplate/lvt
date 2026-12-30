@@ -3,7 +3,6 @@ package lvtpb
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -12,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/apis"
@@ -134,7 +134,10 @@ func (p *pageBase) load(st *State, ctx *livetemplate.Context) error {
 	if err := p.s.holdSignIn(ctx); err != nil {
 		return err
 	}
-	auth := p.user(ctx)
+	auth, err := p.user(ctx)
+	if err != nil {
+		return err
+	}
 	st.Auth = p.s.authRow(auth)
 	st.Guest = auth != nil && p.s.cfg.GuestCollection != "" && auth.Collection().Name == p.s.cfg.GuestCollection
 	p.s.setLanguage(st, ctx.ConnectRequest())
@@ -162,7 +165,7 @@ func (p *pageBase) load(st *State, ctx *livetemplate.Context) error {
 }
 
 // user is the user of ctx.
-func (p *pageBase) user(ctx *livetemplate.Context) *core.Record {
+func (p *pageBase) user(ctx *livetemplate.Context) (*core.Record, error) {
 	if v := visitOf(ctx); v != nil {
 		return v.user(ctx)
 	}
@@ -232,13 +235,6 @@ func (p *pageBase) show(ctx *livetemplate.Context, st *State, src source, auth *
 	return nil
 }
 
-// readError logs why the rows of a list cannot be read. The error can name
-// the rule, so the visitor gets a plain message.
-func (s *server) readError(list string, err error) error {
-	s.app.Logger().Error("lvtpb: read live rows", "list", list, "error", err)
-	return errors.New("This page cannot load its rows. The server log says why.")
-}
-
 // initMaps makes the maps of st that pages fill.
 func (st *State) initMaps() {
 	if st.Live == nil {
@@ -267,7 +263,10 @@ func (p *pageBase) showMore(st *State, ctx *livetemplate.Context) error {
 	}
 	src := bind(srcs[i], p.pathParams(ctx.ConnectRequest()))
 	n := min(p.s.window(src, *st)+src.pageSize, p.s.cfg.MaxRows)
-	auth := p.user(ctx)
+	auth, err := p.user(ctx)
+	if err != nil {
+		return err
+	}
 	if p.self.ownState() {
 		// Mount reads the longer list, before the answer.
 		st.initMaps()
@@ -327,12 +326,6 @@ func (s *server) window(src source, st State) int {
 	}
 	return min(max(st.Shown[src.name], src.pageSize), s.cfg.MaxRows)
 }
-
-// ruleError is a rule, a filter or a collection that a list cannot use. Any
-// other error of a read comes from the database.
-type ruleError struct{ error }
-
-func (e ruleError) Unwrap() error { return e.error }
 
 // query is the read of src for auth in its order, without a limit, or nil when
 // only a superuser may list the collection.
@@ -562,8 +555,9 @@ func (s *server) viewSources(view *core.Collection) ([]*core.Collection, error) 
 // have another place, so they stay in order.
 //
 // A read that fails hides the rows it was for: the page must not keep
-// showing rows it could not check. The error goes to the server log. A list
-// that Mount reads can keep them, see keeps.
+// showing rows it could not check. The error goes to the server log. If the
+// database did not answer, the list reads again, and one that Mount reads can
+// keep its rows, see keeps.
 func (s *server) recheck(c *liveClient, rows []Row) []Row {
 	c.err = nil
 	ids, gone, how := c.take()
@@ -677,7 +671,13 @@ func (s *server) readAgain(c *liveClient, rows []Row) []Row {
 	c.mu.Lock()
 	c.reading = true
 	c.mu.Unlock()
-	err := s.rewatch(c)
+	var err error
+	if c.asksUser() {
+		_, err = s.reloadUser(c)
+	}
+	if err == nil {
+		err = s.rewatch(c)
+	}
 	var fresh []Row
 	var more bool
 	if err == nil {
@@ -692,23 +692,58 @@ func (s *server) readAgain(c *liveClient, rows []Row) []Row {
 	}
 	c.hold(fresh)
 	c.setMore(more)
+	if err == nil {
+		c.under, c.pause = c.watch.cols, 0
+	}
 	return fresh
 }
 
+// maxPause is the longest time between two reads of a list whose database
+// does not answer.
+const maxPause = 30 * time.Second
+
 // keeps reports whether c keeps its rows after a read that failed with err,
-// and notes the error. Only a list that Mount reads does, and only while the
-// database does not answer: its Mount gets the error, the page keeps its
-// data, and core tries again. If a rule changed since the last read, the
-// rows go.
+// and notes the error. If the database did not answer, c reads everything
+// again.
+//
+// Only a list that Mount reads keeps its rows, and only if its rules are the
+// ones of the last read: its Mount gets the error, the page keeps its data,
+// and core tries again. Else the rows go, and c tries again itself.
 func (s *server) keeps(c *liveClient, err error) bool {
 	c.err = err
-	now, _ := s.current(c.src)
-	if c.list == nil || errors.As(err, new(ruleError)) || now.col != c.watch.col {
+	if failureOf(err) != broken {
 		return false
 	}
+	keep := c.list != nil && s.sameRules(c.under)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.all, c.reading, c.inflight = true, false, nil // no wake: the next Mount reads
+	c.all = true
+	if keep {
+		c.reading, c.inflight = false, nil // no wake: the next Mount reads
+		return true
+	}
+	c.err = ruleError{err} // the page must not keep them either
+	c.pause = min(max(2*c.pause, time.Second), maxPause)
+	if c.again != nil {
+		c.again.Stop()
+	}
+	c.again = time.AfterFunc(c.pause, func() { c.resyncAll(nil) })
+	return false
+}
+
+// sameRules reports whether the rules and the fields of cols are still the
+// same. PocketBase makes a new object of each collection after a change of
+// any, so only the text counts.
+func (s *server) sameRules(cols []*core.Collection) bool {
+	text := func(c *core.Collection) []any {
+		return []any{c.ListRule, c.ViewRule, c.ManageRule, c.ViewQuery, c.Fields.String()}
+	}
+	for _, was := range cols {
+		now, err := s.app.FindCachedCollectionByNameOrId(was.Id)
+		if err != nil || now != was && !reflect.DeepEqual(text(now), text(was)) {
+			return false
+		}
+	}
 	return true
 }
 
@@ -757,7 +792,12 @@ type liveClient struct {
 	mounted                      bool         // Mount reads the list
 	list                         *liveList    // for a list that Mount reads; set by openList
 	watch                        watch        // what the hooks look for; the mu of server.live guards it
-	err                          error        // of the last read; only the goroutine that reads the list uses it
+
+	// Only the goroutine that reads the list uses these.
+	err   error              // of the last read
+	under []*core.Collection // whose rules and fields the last whole read used
+	pause time.Duration      // before the next try, after a read without an answer
+	again *time.Timer        // the next try
 
 	kick     chan wakeup // holds at most one wake-up; the ids wait in pending
 	mu       sync.Mutex
@@ -776,6 +816,7 @@ type liveClient struct {
 	tokenKey string              // the token key of the user the list reads as, "" for no user
 	secret   string              // the token secret of the user's collection when the user signed in; set by subscribe
 	userSeq  uint64              // counts the changes that the hooks made to the user
+	askUser  bool                // the database did not answer for the user
 }
 
 func newLiveClient(src source, auth *core.Record, rows []Row) *liveClient {
@@ -1049,6 +1090,13 @@ func relatedIDs(row Row, paths []string) []string {
 		}
 	}
 	return ids
+}
+
+// asksUser reports whether c must read its user before its rows.
+func (c *liveClient) asksUser() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.askUser
 }
 
 // user is the client's user now. refreshUser replaces the user's record

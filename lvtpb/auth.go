@@ -14,6 +14,7 @@ import (
 
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/security"
 	"github.com/livetemplate/livetemplate"
 )
 
@@ -30,9 +31,21 @@ func (s *server) lookupToken(_ context.Context, token string) (string, error) {
 }
 
 // tokenRecord returns the record that token signs in, as the database has
-// it now, with its user ID.
+// it now, with its user ID. The error wraps ErrAuthUnavailable if the
+// database does not answer: the token can then be a good one.
 func (s *server) tokenRecord(token string) (*core.Record, string, error) {
 	rec, err := s.app.FindAuthRecordByToken(token, core.TokenTypeAuth)
+	if err != nil && failureOf(err) == broken {
+		// A bad token gives such an error too. The read of its user tells
+		// the two apart.
+		claims, _ := security.ParseUnverifiedJWT(token)
+		id, _ := claims[core.TokenClaimId].(string)
+		col, _ := claims[core.TokenClaimCollectionId].(string)
+		if _, err := s.app.FindRecordById(col, id); err != nil && failureOf(err) == broken {
+			return nil, "", fmt.Errorf("%w: %w", livetemplate.ErrAuthUnavailable, err)
+		}
+		rec, err = s.app.FindAuthRecordByToken(token, core.TokenTypeAuth)
+	}
 	if err != nil {
 		return nil, "", err
 	}
@@ -89,31 +102,37 @@ func signInTopic(collectionID string) string {
 // same one query and adds the check of the token's signature.
 //
 // A request over HTTP was identified a moment ago and keeps no connection.
-func (s *server) pageUser(ctx *livetemplate.Context) *core.Record {
+//
+// A database that does not answer is an error, and no visitor.
+func (s *server) pageUser(ctx *livetemplate.Context) (*core.Record, error) {
 	id := ctx.UserID()
 	if id == "" {
-		return nil
+		return nil, nil
 	}
 	r := ctx.ConnectRequest()
 	if ctx.IsHTTP() || r == nil {
 		return s.authRecord(id)
 	}
 	if c, err := r.Cookie(s.cfg.CookieName); err == nil {
-		if rec, recID, err := s.tokenRecord(c.Value); err == nil && recID == id {
-			return rec
+		rec, recID, err := s.tokenRecord(c.Value)
+		if err == nil && recID == id {
+			return rec, nil
+		}
+		if errors.Is(err, livetemplate.ErrAuthUnavailable) {
+			return nil, s.readError(s.cfg.AuthCollection, err)
 		}
 	}
 	s.closeUser(id)
-	return nil
+	return nil, nil
 }
 
 // pageAccount is pageUser for the account pages: a guest has no account.
-func (s *server) pageAccount(ctx *livetemplate.Context) *core.Record {
-	rec := s.pageUser(ctx)
+func (s *server) pageAccount(ctx *livetemplate.Context) (*core.Record, error) {
+	rec, err := s.pageUser(ctx)
 	if rec != nil && rec.Collection().Name != s.cfg.AuthCollection {
-		return nil
+		return nil, nil
 	}
-	return rec
+	return rec, err
 }
 
 // holdSignIn makes the page of ctx hold the topic of the collection that
@@ -140,31 +159,21 @@ func (s *server) holdSignIn(ctx *livetemplate.Context) error {
 
 // authRecord returns the signed-in user or guest, or nil when nobody is
 // signed in. Pages and their writes act as this record.
-func (s *server) authRecord(userID string) *core.Record {
-	if s.cfg.GuestCollection == "" {
-		return s.userRecord(userID)
-	}
-	if id, ok := strings.CutPrefix(userID, s.guestPrefix()); ok {
-		rec, err := s.app.FindRecordById(s.cfg.GuestCollection, id)
-		if err != nil {
-			return nil
+func (s *server) authRecord(userID string) (*core.Record, error) {
+	col, id := s.cfg.AuthCollection, userID
+	if s.cfg.GuestCollection != "" {
+		if guest, ok := strings.CutPrefix(userID, s.guestPrefix()); ok {
+			col, id = s.cfg.GuestCollection, guest
 		}
-		return rec
 	}
-	return s.userRecord(userID)
-}
-
-// userRecord returns the signed-in user, or nil for a guest or nobody. The
-// account pages act on it: a guest has no email or password to change.
-func (s *server) userRecord(userID string) *core.Record {
-	if userID == "" {
-		return nil
+	if id == "" {
+		return nil, nil
 	}
-	rec, err := s.app.FindRecordById(s.cfg.AuthCollection, userID)
-	if err != nil {
-		return nil
+	rec, err := s.app.FindRecordById(col, id)
+	if err == nil || failureOf(err) == notThere {
+		return rec, nil
 	}
-	return rec
+	return nil, s.readError(col, err)
 }
 
 // secureCookies reports whether cookies get the Secure flag: when
@@ -271,7 +280,11 @@ func (c *authController) Mount(st State, ctx *livetemplate.Context) (State, erro
 	if err := c.s.holdSignIn(ctx); err != nil {
 		return st, err
 	}
-	st.Auth = c.s.authRow(c.s.pageAccount(ctx))
+	auth, err := c.s.pageAccount(ctx)
+	if err != nil {
+		return st, err
+	}
+	st.Auth = c.s.authRow(auth)
 	c.s.setLanguage(&st, ctx.ConnectRequest())
 	if col, err := c.s.authCollection(); err == nil {
 		st.CodeSignIn = col.OTP.Enabled

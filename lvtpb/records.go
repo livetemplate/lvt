@@ -38,13 +38,15 @@ type Records struct {
 	auth *core.Record
 	from *http.Request // the request that opened the visitor's page or WebSocket
 	ctx  context.Context
+	err  error // the database did not answer for the user: no call works
 }
 
 // As returns Records that act as the user of ctx. Their writes carry the
 // visitor's address and headers: from the post, or over the WebSocket from
 // the request that opened it.
 func (p *pageBase) As(ctx *livetemplate.Context) Records {
-	return Records{s: p.s, auth: p.user(ctx), from: ctx.ConnectRequest(), ctx: ctx}
+	auth, err := p.user(ctx)
+	return Records{s: p.s, auth: auth, from: ctx.ConnectRequest(), ctx: ctx, err: err}
 }
 
 // Find returns the rows of collection that the list rule lets the user see
@@ -57,16 +59,25 @@ func (p *pageBase) As(ctx *livetemplate.Context) Records {
 // In the Mount of a page with a state of its own (PageOf), Mount runs again
 // when these rows change. An action reads them once.
 func (r Records) Find(collection, filter string, params ...dbx.Params) ([]Row, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
 	col, err := r.s.app.FindCachedCollectionByNameOrId(collection)
 	if err != nil {
-		return nil, err
+		return nil, r.s.readError(collection, err)
 	}
 	src := source{name: col.Name, col: col, filter: filter, params: params}
+	var rows []Row
 	if v := visitOf(r.ctx); v != nil && v.p.ownState() {
-		_, rows, _, err := v.find(r.ctx, src, r.auth, allRows)
-		return copyRows(rows), err
+		_, rows, _, err = v.find(r.ctx, src, r.auth, allRows)
+		rows = copyRows(rows)
+	} else {
+		rows, err = r.s.find(src, r.auth, 0)
 	}
-	return r.s.find(src, r.auth, 0)
+	if err != nil {
+		return nil, r.s.readError(collection, err)
+	}
+	return rows, nil
 }
 
 // File is a file on disk to save into a file field. Put it, or a []File,
@@ -316,6 +327,9 @@ func formBool(v any) any {
 // When it returns, the lists that Mount of this page reads have the change.
 // So an action answers with it.
 func (s *server) writeRecord(r Records, method, collection, id string, data map[string]any) (Row, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
 	if err := s.checkWriteRule(method, collection); err != nil {
 		return nil, err
 	}

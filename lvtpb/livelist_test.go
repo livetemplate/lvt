@@ -662,11 +662,10 @@ func TestLiveList_PagesJoinAndLeaveWhileRowsChange(t *testing.T) {
 	}
 }
 
-// TestLiveList_UserThatCannotBeReadIsSignedOut: a list that cannot read
-// its user as it opens shows the rows of a visitor, whatever the error,
-// and takes no other page. Once the user can be read again, a page that
-// opens gets the user's rows.
-func TestLiveList_UserThatCannotBeReadIsSignedOut(t *testing.T) {
+// TestLiveList_UserThatCannotBeRead: a list hides its rows while the database
+// does not answer for its user, and shows them again by itself. The user
+// stays signed in.
+func TestLiveList_UserThatCannotBeRead(t *testing.T) {
 	a, s := listsApp(t, "@request.auth.id != ''")
 	a.addTask(t, a.bob, "task", "a")
 	rename := func(from, to string) {
@@ -677,16 +676,17 @@ func TestLiveList_UserThatCannotBeReadIsSignedOut(t *testing.T) {
 	}
 	for name, src := range userSources(a) {
 		alice := loadAlice(t, a)
-		rename("users", "users_away") // a read of the user now fails, and not with "no rows"
 		p := openSeat(t, s, src, alice)
+		p.waitTitles(t, "[task]")
+		rename("users", "users_away") // a read of the user now fails, and not with "no rows"
+		s.refreshUser(alice, nil)
 		p.waitTitles(t, "[]")
 		rename("users_away", "users")
+		p.waitTitles(t, "[task]")
 
 		again := openSeat(t, s, src, loadAlice(t, a))
 		again.waitTitles(t, "[task]")
-		if got := p.titles(); got != "[]" {
-			t.Errorf("%s: the page whose user could not be read shows %s", name, got)
-		}
+		wantLists(t, s, 1, name+": the pages share the list")
 		p.leave()
 		again.leave()
 		wantLists(t, s, 0, name+": both pages closed")

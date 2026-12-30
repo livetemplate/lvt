@@ -61,11 +61,8 @@ func TestGuest_TokenSignsIn(t *testing.T) {
 	if err != nil || id != "guests:"+g.Id {
 		t.Fatalf("lookupToken = %q, %v; want %q", id, err, "guests:"+g.Id)
 	}
-	if rec := s.authRecord(id); rec == nil || rec.Collection().Name != "guests" {
+	if rec, err := s.authRecord(id); err != nil || rec == nil || rec.Collection().Name != "guests" {
 		t.Fatalf("authRecord(%q) = %v, want the guest", id, rec)
-	}
-	if rec := s.userRecord(id); rec != nil {
-		t.Fatalf("userRecord(%q) = %v, want nil: account pages are not for guests", id, rec)
 	}
 
 	off, err := newServer(a, Config{}.withDefaults())
@@ -178,10 +175,10 @@ func TestGuest_IDNamesItsCollection(t *testing.T) {
 	if err := a.Save(twin); err == nil {
 		t.Fatal("PocketBase saved a user with a guest's record ID")
 	}
-	if got := s.authRecord("guests:" + g.Id); got == nil || got.Id != g.Id {
+	if got, err := s.authRecord("guests:" + g.Id); err != nil || got == nil || got.Id != g.Id {
 		t.Errorf("authRecord(guests:%s) = %v, want the guest", g.Id, got)
 	}
-	if got := s.authRecord(g.Id); got != nil {
+	if got, err := s.authRecord(g.Id); err != nil || got != nil {
 		t.Errorf("the bare record ID of a guest resolves to %v, want nil", got)
 	}
 }

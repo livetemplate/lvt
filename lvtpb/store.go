@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 )
 
 // Table reads and writes the records of one collection as T, with the user of
@@ -124,7 +125,11 @@ func (t Table[T]) Find(ctx context.Context, how ...finder) ([]T, error) {
 		h.find(&q)
 	}
 	q.params = []dbx.Params{q.values}
-	found, err := t.read(ctx, v, q)
+	auth, err := v.user(ctx)
+	if err != nil {
+		return nil, err
+	}
+	found, err := t.read(ctx, v, q, auth)
 	if err != nil {
 		return nil, s.readError(col.Name, err)
 	}
@@ -132,15 +137,15 @@ func (t Table[T]) Find(ctx context.Context, how ...finder) ([]T, error) {
 }
 
 // read reads the records of q. A list keeps them as T for its other pages.
-func (t Table[T]) read(ctx context.Context, v *visit, q findQuery) ([]T, error) {
+func (t Table[T]) read(ctx context.Context, v *visit, q findQuery, auth *core.Record) ([]T, error) {
 	if v.follows(ctx) {
-		l, rows, _, err := v.find(ctx, q.source, v.user(ctx), q.limit)
+		l, rows, _, err := v.find(ctx, q.source, auth, q.limit)
 		if err != nil {
 			return nil, err
 		}
 		return typedRows[T](l, rows)
 	}
-	recs, err := v.p.lvtpbPage().s.records(q.source, v.user(ctx), q.limit)
+	recs, err := v.p.lvtpbPage().s.records(q.source, auth, q.limit)
 	if err != nil {
 		return nil, err
 	}
@@ -323,5 +328,6 @@ func isEmpty(v any) bool {
 }
 
 func (v *visit) records(ctx context.Context) Records {
-	return Records{s: v.p.lvtpbPage().s, auth: v.user(ctx), from: v.r, ctx: ctx}
+	auth, err := v.user(ctx)
+	return Records{s: v.p.lvtpbPage().s, auth: auth, from: v.r, ctx: ctx, err: err}
 }

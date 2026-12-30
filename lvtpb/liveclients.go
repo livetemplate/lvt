@@ -1,8 +1,6 @@
 package lvtpb
 
 import (
-	"database/sql"
-	"errors"
 	"sync"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/apis"
@@ -47,13 +45,14 @@ func (sets clientSets) remove(key string, c *liveClient) {
 // watch is what the hooks look for on behalf of a list. It comes from the
 // rules, so a list makes it again when a collection changed.
 type watch struct {
-	col     *core.Collection // as it was then; PocketBase makes new ones after a change
-	user    string           // the id of the user then, or ""
-	must    []equalTerm      // what each row has, for a routed list
-	related map[string]bool  // the collections that the expand paths reach
-	rows    *reads           // what decides which rows show
-	content *reads           // what decides how the rows look
-	timed   bool             // the list also depends on the time
+	col     *core.Collection   // as it was then; PocketBase makes new ones after a change
+	user    string             // the id of the user then, or ""
+	must    []equalTerm        // what each row has, for a routed list
+	related map[string]bool    // the collections that the expand paths reach
+	cols    []*core.Collection // col and the related ones, whose rules decide what the user sees
+	rows    *reads             // what decides which rows show
+	content *reads             // what decides how the rows look
+	timed   bool               // the list also depends on the time
 }
 
 // sources returns the keys in liveClients.reads of a list.
@@ -158,7 +157,7 @@ func (s *server) refreshUser(rec *core.Record, by *write) {
 		lists = append(lists, c)
 	})
 	for _, c := range lists {
-		if s.reloadUser(c) {
+		if signedOut, _ := s.reloadUser(c); signedOut {
 			out = append(out, c)
 		}
 	}
@@ -186,34 +185,41 @@ func (s *server) signOutCollection(col *core.Collection, deleted bool) {
 
 // reloadUser reads c's user from the database and applies it as
 // refreshUser does, unless a hook brought a newer one during the read. It
-// reports whether c is signed out afterwards. A user that cannot be read
-// is signed out, whatever the error: the read decides whether the list may
-// show the user's rows, so it fails closed, and the error is logged. The
-// pages get the user back when they next mount.
+// reports whether c is signed out afterwards. A database that does not
+// answer says nothing about the user, so c keeps it, and reads it again
+// before its next rows.
 //
 // A list takes its user from the page that opens it, and that page signed
 // in some time before. A change to the user in between reached no hook of
 // c, so c reads the user itself once the hooks do reach it.
-func (s *server) reloadUser(c *liveClient) (signedOut bool) {
+func (s *server) reloadUser(c *liveClient) (signedOut bool, err error) {
 	if c.auth == nil {
-		return false
+		return false, nil
 	}
 	c.mu.Lock()
 	seq := c.userSeq
 	c.mu.Unlock()
 	rec, err := s.app.FindRecordById(c.auth.Collection().Id, c.auth.Id)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	unknown := err != nil && failureOf(err) == broken
+	if unknown {
 		s.app.Logger().Error("lvtpb: read the user of a live list", "user", c.auth.Id, "error", err)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.userSeq == seq {
+	switch {
+	case c.userSeq != seq: // the hook reads it
+	case unknown:
+		c.askUser, c.all = true, true
+		c.wake()
+		return false, err
+	default:
+		c.askUser = false
 		if err != nil {
 			rec = c.auth
 		}
 		c.setUser(rec, err != nil)
 	}
-	return c.tokenKey == ""
+	return c.tokenKey == "", nil
 }
 
 // userChanged tells c that a hook reads its user again, so a read that
@@ -297,7 +303,7 @@ func (s *server) watchOf(src source, auth *core.Record) (watch, error) {
 	if err != nil {
 		return watch{}, ruleError{err}
 	}
-	w := watch{col: src.col, must: src.equalTerms(), related: map[string]bool{},
+	w := watch{col: src.col, must: src.equalTerms(), related: map[string]bool{}, cols: append(related, src.col),
 		rows: s.rowReads(src, auth), content: s.contentReads(src, related, auth)}
 	w.timed = w.rows.timed || w.content.timed
 	if auth != nil {

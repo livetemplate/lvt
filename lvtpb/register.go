@@ -472,7 +472,7 @@ func (s *server) serve(key, page string, ctrl any) (func(*core.RequestEvent) err
 		if pg, ok := ctrl.(pager); ok {
 			missing, err := s.missingRequired(pg.lvtpbPage(), e.Request)
 			if err != nil {
-				return err
+				return e.InternalServerError("", err)
 			}
 			if missing {
 				return s.notFound(e)

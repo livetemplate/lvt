@@ -43,7 +43,7 @@ func (v *visit) find(ctx context.Context, src source, auth *core.Record, n int) 
 		l.c.resyncAll(nil)
 	}
 	err = l.refresh(s)
-	if err != nil && (first || !errors.As(err, new(ruleError))) {
+	if err != nil && (first || failureOf(err) != notAllowed) {
 		return nil, nil, false, err
 	}
 	l.mu.Lock()
@@ -131,7 +131,7 @@ func (v *visit) seat(ctx context.Context, src source, auth *core.Record, n int) 
 	l.mu.Unlock()
 	s.lists.mu.Unlock()
 	if opened == 0 {
-		if s.reloadUser(l.c) {
+		if signedOut, _ := s.reloadUser(l.c); signedOut {
 			s.lists.retire([]*liveClient{l.c})
 		}
 		l.c.resyncAll(nil)
@@ -159,7 +159,7 @@ func (v *visit) nextMount(ctx *livetemplate.Context) {
 
 // user is the user of the page now, for the ctx of a method and of Async. In
 // one Mount, it reads the user again only after a write of a record.
-func (v *visit) user(ctx context.Context) *core.Record {
+func (v *visit) user(ctx context.Context) (*core.Record, error) {
 	s := v.p.lvtpbPage().s
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -170,9 +170,13 @@ func (v *visit) user(ctx context.Context) *core.Record {
 	}
 	if ok && c == v.mount {
 		if v.known != writes+1 {
-			v.auth, v.known = s.pageUser(c), writes+1
+			auth, err := s.pageUser(c)
+			if err != nil {
+				return nil, err
+			}
+			v.auth, v.known = auth, writes+1
 		}
-		return v.auth
+		return v.auth, nil
 	}
 	return s.pageUser(c)
 }

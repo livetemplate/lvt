@@ -53,7 +53,7 @@ func acceptsHTML(r *http.Request) bool {
 func (s *server) writeNotFound(w http.ResponseWriter, r *http.Request) {
 	var st State
 	if id, err := s.auth.Identify(r); err == nil {
-		auth := s.authRecord(id)
+		auth, _ := s.authRecord(id)
 		st.Auth = s.authRow(auth)
 		st.Guest = auth != nil && s.cfg.GuestCollection != "" && auth.Collection().Name == s.cfg.GuestCollection
 	}

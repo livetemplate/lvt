@@ -151,7 +151,7 @@ func (s *server) join(key string, seat *listSeat, rows []Row, more bool, start f
 		if differs {
 			// The difference can come from the list's user, so the list
 			// reads the user again as well as the rows.
-			if s.reloadUser(l.c) {
+			if signedOut, _ := s.reloadUser(l.c); signedOut {
 				ls.retire([]*liveClient{l.c})
 			}
 			l.c.resyncAll(nil)
