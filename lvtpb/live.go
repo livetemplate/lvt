@@ -693,7 +693,8 @@ func (s *server) readAgain(c *liveClient, rows []Row) []Row {
 	c.hold(fresh)
 	c.setMore(more)
 	if err == nil {
-		c.under, c.pause = c.watch.cols, 0
+		c.under = c.watch.cols
+		c.answered()
 	}
 	return fresh
 }
@@ -704,11 +705,11 @@ const maxPause = 30 * time.Second
 
 // keeps reports whether c keeps its rows after a read that failed with err,
 // and notes the error. If the database did not answer, c reads everything
-// again.
+// again after a pause, or with the next change.
 //
 // Only a list that Mount reads keeps its rows, and only if its rules are the
-// ones of the last read: its Mount gets the error, the page keeps its data,
-// and core tries again. Else the rows go, and c tries again itself.
+// ones of the last read: its Mount gets the error, and the page keeps its
+// data. Else the rows go.
 func (s *server) keeps(c *liveClient, err error) bool {
 	c.err = err
 	if failureOf(err) != broken {
@@ -718,17 +719,33 @@ func (s *server) keeps(c *liveClient, err error) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.all = true
-	if keep {
-		c.reading, c.inflight = false, nil // no wake: the next Mount reads
-		return true
+	c.causedBy(nil)
+	if c.again == nil { // a change in the pause makes it no longer
+		c.pause = min(max(2*c.pause, time.Second), maxPause)
+		c.again = time.AfterFunc(c.pause, func() {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			c.again = nil
+			c.wake()
+		})
 	}
-	c.err = ruleError{err} // the page must not keep them either
-	c.pause = min(max(2*c.pause, time.Second), maxPause)
+	if keep {
+		c.reading, c.inflight = false, nil
+	} else {
+		c.err = ruleError{err} // the page must not keep them either
+	}
+	return keep
+}
+
+// answered ends the tries after a read without an answer.
+func (c *liveClient) answered() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.pause = 0
 	if c.again != nil {
 		c.again.Stop()
+		c.again = nil
 	}
-	c.again = time.AfterFunc(c.pause, func() { c.resyncAll(nil) })
-	return false
 }
 
 // sameRules reports whether the rules and the fields of cols are still the
@@ -796,8 +813,6 @@ type liveClient struct {
 	// Only the goroutine that reads the list uses these.
 	err   error              // of the last read
 	under []*core.Collection // whose rules and fields the last whole read used
-	pause time.Duration      // before the next try, after a read without an answer
-	again *time.Timer        // the next try
 
 	kick     chan wakeup // holds at most one wake-up; the ids wait in pending
 	mu       sync.Mutex
@@ -817,6 +832,8 @@ type liveClient struct {
 	secret   string              // the token secret of the user's collection when the user signed in; set by subscribe
 	userSeq  uint64              // counts the changes that the hooks made to the user
 	askUser  bool                // the database did not answer for the user
+	pause    time.Duration       // before the next try, after a read without an answer
+	again    *time.Timer         // the next try, while c waits for it
 }
 
 func newLiveClient(src source, auth *core.Record, rows []Row) *liveClient {

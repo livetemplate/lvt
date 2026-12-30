@@ -1,8 +1,12 @@
 package lvtpb
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -164,6 +168,53 @@ func TestBroken_LiveList(t *testing.T) {
 	}
 	down.Store(false)
 	frameWith(t, page.frames, "renamed", "the database is back")
+}
+
+// TestBroken_OtherReader: one page reads the rows of the list after a failed
+// read, before the list tries again. The other pages get them too.
+func TestBroken_OtherReader(t *testing.T) {
+	b := newStoreApp(t, "title = 'none'", map[string]any{"rows": notesPage()})
+	down := b.failingReads("notes")
+	b.note(t, "title", "one")
+	page := b.openAt(t, "rows", "")
+	frameWith(t, page.frames, "rows[]", "the first load")
+	down.Store(true)
+	b.setRule(t, "")
+	if got := lastRows(t, page, 300*time.Millisecond); got != "" {
+		t.Fatalf("without a database, the page got %q", got)
+	}
+	down.Store(false)
+	b.s.lists.mu.Lock()
+	lists := slices.Collect(maps.Values(b.s.lists.m))
+	b.s.lists.mu.Unlock()
+	for _, l := range lists {
+		if err := l.refresh(b.s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	frameWith(t, page.frames, "rows[one]", "a different page read the list")
+}
+
+// TestBroken_Async: the work of Mount keeps its error for itself, so core
+// does not try again. The list tells the page when the database is back.
+func TestBroken_Async(t *testing.T) {
+	c := &listPage{}
+	c.read = func(ctx *livetemplate.Context) ([]string, error) {
+		livetemplate.Async(ctx, func(ctx context.Context) ([]string, error) { return showNotes(notes.Find(ctx)) },
+			func(s listState, texts []string, err error) (listState, error) {
+				s.Shows = "work" + fmt.Sprint(texts, err != nil)
+				return s, nil
+			})
+		return nil, nil
+	}
+	b := newStoreApp(t, "", map[string]any{"rows": c})
+	down := b.failingReads("notes")
+	b.note(t, "title", "one")
+	down.Store(true)
+	page := b.openAt(t, "rows", "")
+	frameWith(t, page.frames, "work[] true", "without a database")
+	down.Store(false)
+	frameWith(t, page.frames, "work[one] false", "the database is back")
 }
 
 // TestReadError_Text: an error of a read has no text of the filter, and its
