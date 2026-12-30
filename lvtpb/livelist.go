@@ -33,6 +33,7 @@ type liveList struct {
 	found  []Row      // of the last read; recheck changes it in place
 	read   bool       // a Mount can have its rows
 	failed bool       // the last read did not work, and the pages know it
+	typed  sync.Map   // the rows as the types of the store, see typedRows
 
 	mu      sync.Mutex
 	rows    []Row  // as of the last read; replaced, never changed in place

@@ -129,6 +129,11 @@
 // app does not start if a method of the
 // controller takes the state of a different page.
 //
+// Table reads and writes records as a Go type, so the compiler knows each
+// field: store.Tasks.Find(ctx, store.Tasks.Done.Is(false)). It uses the user
+// of the page and the rules of the collection, as Page.As does. Find returns
+// all records that match, or as many as Limit says.
+//
 // PocketBase moved off GitHub, so its module path is
 // ganigeorgiev.com/pocketbase/pocketbase.
 //

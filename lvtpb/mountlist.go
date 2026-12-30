@@ -22,16 +22,16 @@ type mountSeat struct {
 	used int // the Mount that read the list last
 }
 
-// find returns the first n rows of src as auth sees them, and whether there
-// are more. The rows belong to the list: the caller copies them.
+// find returns the list of the first n rows of src as auth sees them, its
+// rows, and whether there are more. The caller copies the rows.
 //
 // In Mount, and in the work that Mount starts with Async, core runs Mount
 // again when these rows change.
-func (v *visit) find(ctx context.Context, src source, auth *core.Record, n int) ([]Row, bool, error) {
+func (v *visit) find(ctx context.Context, src source, auth *core.Record, n int) (*liveList, []Row, bool, error) {
 	s := v.p.lvtpbPage().s
 	l, first, err := v.seat(ctx, src, auth, n)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	livetemplate.Reads(ctx, l.set) // before the read, so no change gets lost
 	if s.live.timed(l.c) {
@@ -39,11 +39,11 @@ func (v *visit) find(ctx context.Context, src source, auth *core.Record, n int) 
 	}
 	err = l.refresh(s)
 	if err != nil && (first || !errors.As(err, new(ruleError))) {
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.rows, l.more, nil
+	return l, l.rows, l.more, nil
 }
 
 // seat returns the list that find reads. first reports whether the page sits
@@ -96,9 +96,29 @@ func (v *visit) seat(ctx context.Context, src source, auth *core.Record, n int) 
 func (v *visit) nextMount(ctx *livetemplate.Context) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	v.mount = ctx
+	v.mount, v.auth, v.known = ctx, nil, 0
 	v.leave(func(at *mountSeat) bool { return at.used < v.mounts })
 	v.mounts++
+}
+
+// user is the user of the page now, for the ctx of a method and of Async. In
+// one Mount, it reads the user again only after a write of a record.
+func (v *visit) user(ctx context.Context) *core.Record {
+	s := v.p.lvtpbPage().s
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	writes := s.writes.Load()
+	c, ok := ctx.(*livetemplate.Context)
+	if !ok {
+		c = v.mount
+	}
+	if ok && c == v.mount {
+		if v.known != writes+1 {
+			v.auth, v.known = s.pageUser(c), writes+1
+		}
+		return v.auth
+	}
+	return s.pageUser(c)
 }
 
 func (v *visit) close() {

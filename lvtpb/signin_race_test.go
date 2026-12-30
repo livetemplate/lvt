@@ -3,6 +3,7 @@ package lvtpb
 import (
 	"bufio"
 	"bytes"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -53,7 +54,7 @@ type boardServer struct {
 	conns   []*websocket.Conn
 }
 
-func newBoardServer(t *testing.T, authCollection string, with ...func(*Config)) *boardServer {
+func newBoardServer(t testing.TB, authCollection string, with ...func(*Config)) *boardServer {
 	t.Helper()
 	app, err := tests.NewTestApp()
 	if err != nil {
@@ -125,14 +126,17 @@ func newBoardServer(t *testing.T, authCollection string, with ...func(*Config)) 
 }
 
 // user adds a user and returns it with a token that signs it in.
-func (b *boardServer) user(t *testing.T) (*core.Record, string) {
+func (b *boardServer) user(t testing.TB) (*core.Record, string) {
 	t.Helper()
 	col, err := b.app.FindCollectionByNameOrId(b.auth)
 	if err != nil {
 		t.Fatal(err)
 	}
 	b.users++
-	name := "race" + string(rune('a'+b.users))
+	name := "race" + string(rune('a'+b.users%26))
+	if b.users >= 26 {
+		name += fmt.Sprint(b.users / 26)
+	}
 	user := core.NewRecord(col)
 	user.SetEmail(name + "@example.com")
 	if col.Fields.GetByName("username") != nil {
@@ -164,7 +168,7 @@ func (b *boardServer) open(t *testing.T, token string) *openPage {
 	return b.openAt(t, "board", token)
 }
 
-func (b *boardServer) openAt(t *testing.T, page, token string) *openPage {
+func (b *boardServer) openAt(t testing.TB, page, token string) *openPage {
 	t.Helper()
 	hdr := http.Header{}
 	if token != "" {

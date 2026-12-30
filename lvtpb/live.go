@@ -132,7 +132,7 @@ func (p *pageBase) load(st *State, ctx *livetemplate.Context) error {
 	if err := p.s.holdSignIn(ctx); err != nil {
 		return err
 	}
-	auth := p.s.pageUser(ctx)
+	auth := p.user(ctx)
 	st.Auth = p.s.authRow(auth)
 	st.Guest = auth != nil && p.s.cfg.GuestCollection != "" && auth.Collection().Name == p.s.cfg.GuestCollection
 	p.s.setLanguage(st, ctx.ConnectRequest())
@@ -159,6 +159,14 @@ func (p *pageBase) load(st *State, ctx *livetemplate.Context) error {
 	return nil
 }
 
+// user is the user of ctx.
+func (p *pageBase) user(ctx *livetemplate.Context) *core.Record {
+	if v := visitOf(ctx); v != nil {
+		return v.user(ctx)
+	}
+	return p.s.pageUser(ctx)
+}
+
 // mount runs Config.Mount on st, when the app has one.
 func (s *server) mount(st State, r *http.Request) State {
 	if s.cfg.Mount == nil {
@@ -183,15 +191,13 @@ func (p *pageBase) show(ctx *livetemplate.Context, st *State, src source, auth *
 	var more bool
 	var err error
 	if p.self.ownState() {
-		rows, more, err = visitOf(ctx).find(ctx, src, auth, n)
+		_, rows, more, err = visitOf(ctx).find(ctx, src, auth, n)
 		rows = copyRows(rows)
 	} else {
 		rows, more, err = p.s.readWindow(src, auth, n)
 	}
 	if err != nil {
-		// The error can name the rule; the visitor gets a plain message.
-		p.s.app.Logger().Error("lvtpb: read live rows", "list", src.name, "error", err)
-		return errors.New("This page cannot load its rows. The server log says why.")
+		return p.s.readError(src.name, err)
 	}
 	if more && capped {
 		p.s.app.Logger().Warn("lvtpb: a live list is full; newer rows do not show", "list", src.name, "maxRows", p.s.cfg.MaxRows)
@@ -218,6 +224,13 @@ func (p *pageBase) show(ctx *livetemplate.Context, st *State, src source, auth *
 		return st, nil
 	})
 	return nil
+}
+
+// readError logs why the rows of a list cannot be read. The error can name
+// the rule, so the visitor gets a plain message.
+func (s *server) readError(list string, err error) error {
+	s.app.Logger().Error("lvtpb: read live rows", "list", list, "error", err)
+	return errors.New("This page cannot load its rows. The server log says why.")
 }
 
 // initMaps makes the maps of st that pages fill.
@@ -249,7 +262,7 @@ func (p *pageBase) showMore(st *State, ctx *livetemplate.Context) error {
 	src := bind(srcs[i], p.pathParams(ctx.ConnectRequest()))
 	shows := p.s.window(src, *st)
 	n := min(shows+src.pageSize, p.s.cfg.MaxRows)
-	auth := p.s.pageUser(ctx)
+	auth := p.user(ctx)
 	if p.self.ownState() {
 		// Mount reads the longer list, before the answer.
 		l, _, err := visitOf(ctx).seat(ctx, src, auth, shows)

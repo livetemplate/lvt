@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"github.com/livetemplate/livetemplate"
 )
 
@@ -93,6 +94,8 @@ type visit struct {
 
 	mu     sync.Mutex
 	mount  *livetemplate.Context // of the last Mount
+	auth   *core.Record          // the user in it
+	known  int64                 // server.writes when it read auth, plus one, or 0
 	mounts int
 	seats  map[string]*mountSeat // at the lists that Mount reads, by listKey
 	closed bool

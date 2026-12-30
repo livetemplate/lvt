@@ -44,7 +44,7 @@ type Records struct {
 // visitor's address and headers: from the post, or over the WebSocket from
 // the request that opened it.
 func (p *pageBase) As(ctx *livetemplate.Context) Records {
-	return Records{s: p.s, auth: p.s.pageUser(ctx), from: ctx.ConnectRequest(), ctx: ctx}
+	return Records{s: p.s, auth: p.user(ctx), from: ctx.ConnectRequest(), ctx: ctx}
 }
 
 // Find returns the rows of collection that the list rule lets the user see
@@ -63,7 +63,7 @@ func (r Records) Find(collection, filter string, params ...dbx.Params) ([]Row, e
 	}
 	src := source{name: col.Name, col: col, filter: filter, params: params}
 	if v := visitOf(r.ctx); v != nil && v.p.ownState() {
-		rows, _, err := v.find(r.ctx, src, r.auth, allRows)
+		_, rows, _, err := v.find(r.ctx, src, r.auth, allRows)
 		return copyRows(rows), err
 	}
 	return r.s.find(src, r.auth, 0)
@@ -118,16 +118,23 @@ func (p *pageBase) create(ctx *livetemplate.Context) error {
 		return err
 	}
 	recs := p.As(ctx)
-	if auth := recs.auth; auth != nil {
-		for _, f := range col.Fields {
-			rel, ok := f.(*core.RelationField)
-			if ok && rel.MaxSelect <= 1 && rel.CollectionId == auth.Collection().Id && (data[rel.Name] == nil || data[rel.Name] == "") {
-				data[rel.Name] = auth.Id
-			}
-		}
-	}
+	fillUser(col, data, recs.auth)
 	_, err = recs.Create(col.Name, data)
 	return p.s.visitorError(err)
+}
+
+// fillUser puts auth into each empty single relation of col to its
+// collection.
+func fillUser(col *core.Collection, data map[string]any, auth *core.Record) {
+	if auth == nil {
+		return
+	}
+	for _, f := range col.Fields {
+		rel, ok := f.(*core.RelationField)
+		if ok && rel.MaxSelect <= 1 && rel.CollectionId == auth.Collection().Id && (data[rel.Name] == nil || data[rel.Name] == "") {
+			data[rel.Name] = auth.Id
+		}
+	}
 }
 
 // Update is the built-in action that saves the form's fields into the
