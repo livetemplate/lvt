@@ -8,12 +8,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"ganigeorgiev.com/fexpr"
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/search"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/subscriptions"
+	"github.com/spf13/cast"
 )
 
 // Queries are named live queries. A page whose template uses .Live.<name>
@@ -108,7 +110,10 @@ func (src source) topic() string {
 	if src.filter == "" {
 		return topic
 	}
-	opts, _ := json.Marshal(subscriptions.SubscriptionOptions{Query: map[string]string{search.FilterQueryParam: src.filter}})
+	opts, err := json.Marshal(subscriptions.SubscriptionOptions{Query: map[string]string{search.FilterQueryParam: src.filter}})
+	if err != nil {
+		return ""
+	}
 	return topic + "?options=" + url.QueryEscape(string(opts))
 }
 
@@ -120,6 +125,49 @@ func (src source) routed() bool {
 	return len(placeholders(src.filter)) > 0
 }
 
+// bound returns src's filter with its values in it: the text of the query
+// that runs, and so of the key of a shared list (listKey).
+func (src source) bound() (string, error) {
+	var values []string
+	for _, params := range src.params {
+		for name, value := range params {
+			text, err := filterValue(value)
+			if err != nil {
+				return "", fmt.Errorf("filter %q: the value of %q: %w", src.filter, name, err)
+			}
+			values = append(values, "{:"+name+"}", text)
+		}
+	}
+	return strings.NewReplacer(values...).Replace(src.filter), nil
+}
+
+// filterValue writes a value into a filter. PocketBase does the same with
+// strconv.Quote, which writes a non-breaking space or a part of an emoji as
+// an escape that fexpr does not read back. Such a value then finds nothing.
+func filterValue(value any) (string, error) {
+	switch value.(type) {
+	case nil:
+		return "null", nil
+	case bool, float64, float32, int, int64, int32, int16, int8, uint, uint64, uint32, uint16, uint8:
+		return cast.ToStringE(value)
+	}
+	text, err := cast.ToStringE(value)
+	if err != nil {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return "", err
+		}
+		text = string(raw)
+	}
+	if strings.ContainsRune(text, 0) || !utf8.ValidString(text) {
+		return strconv.Quote(text), nil // fexpr cannot hold it, and no record has it
+	}
+	return `"` + textQuotes.Replace(text) + `"`, nil
+}
+
+// textQuotes escapes what ends a text or starts an escape in a filter.
+var textQuotes = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+
 // equalTerm is a term of a filter, field = value, that every row of the
 // list satisfies.
 type equalTerm struct{ field, value string }
@@ -127,20 +175,14 @@ type equalTerm struct{ field, value string }
 // equalTerms returns the terms of src's filter that a record can be
 // checked against without a query, see the function of that name.
 //
-// The filter is bound and parsed as PocketBase does it (search.FilterData),
-// so each value is the one that PocketBase compares with.
+// The filter is bound as in the read, so each value is the one that
+// PocketBase compares with.
 func (src source) equalTerms() []equalTerm {
-	var bound []string
-	for _, params := range src.params {
-		for name, value := range params {
-			text := "0" // a value that is not text gives no term
-			if v, ok := value.(string); ok {
-				text = strconv.Quote(v)
-			}
-			bound = append(bound, "{:"+name+"}", text)
-		}
+	filter, err := src.bound()
+	if err != nil {
+		return nil
 	}
-	return equalTerms(src.col, strings.NewReplacer(bound...).Replace(src.filter), "")
+	return equalTerms(src.col, filter, "")
 }
 
 // equalTerms returns the terms of a filter or a rule of col that a record
@@ -258,7 +300,11 @@ func (s *server) narrow(q *dbx.SelectQuery, src source, info *core.RequestInfo, 
 	// built with them, the filter and sort below are not. Keep this order.
 	resolver.SetAllowHiddenFields(false)
 	if src.filter != "" {
-		expr, err := search.FilterData(src.filter).BuildExpr(resolver, src.params...)
+		filter, err := src.bound()
+		if err != nil {
+			return false, err
+		}
+		expr, err := search.FilterData(filter).BuildExpr(resolver)
 		if err != nil {
 			return false, fmt.Errorf("filter %q: %w", src.filter, err)
 		}

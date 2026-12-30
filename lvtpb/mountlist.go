@@ -51,7 +51,11 @@ func (v *visit) find(ctx context.Context, src source, auth *core.Record, n int) 
 // again, so a page that opens shows also a change that sent no signal.
 func (v *visit) seat(ctx context.Context, src source, auth *core.Record, n int) (l *liveList, first bool, err error) {
 	s := v.p.lvtpbPage().s
-	key := "mount" + listKey(src, auth, n)
+	key, err := listKey(src, auth, n)
+	if err != nil {
+		return nil, false, err
+	}
+	key = "mount " + key
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if at := v.seats[key]; at != nil && !at.list.c.signedOut() {

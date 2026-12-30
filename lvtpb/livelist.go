@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"reflect"
 	"slices"
@@ -95,23 +94,24 @@ type liveLists struct {
 
 // listKey names the rows that a list shows to a user: pages with the same
 // key show the same rows. It holds everything a read depends on: the
-// collection, the query with its bound values, the window, and the user.
+// collection, the query as it runs with its values, the window, and the
+// user. A query that cannot run has no key.
 //
 // The user's sign-in is part of the key, as a digest of the token key and
 // the collection's token secret. After a password change or a new token
 // secret, a page that read the user before shares no list with a page of
 // the user's next sign-in.
-func listKey(src source, auth *core.Record, window int) string {
+func listKey(src source, auth *core.Record, window int) (string, error) {
+	filter, err := src.bound()
+	if err != nil {
+		return "", ruleError{err}
+	}
 	user := ""
 	if auth != nil {
 		signIn := sha256.Sum256([]byte(auth.TokenKey() + "\n" + auth.Collection().AuthToken.Secret))
 		user = userKey(auth) + "/" + hex.EncodeToString(signIn[:8])
 	}
-	// encoding/json writes a map's keys in sorted order, so the same bound
-	// values give the same key. The values are text and numbers, which
-	// Marshal does not refuse.
-	key, _ := json.Marshal([]any{src.col.Id, src.filter, src.params, src.sort, src.expand, window, user})
-	return string(key)
+	return fmt.Sprintf("%q %q %q %q %q %d", src.col.Id, filter, src.sort, src.expand, user, window), nil
 }
 
 // join returns a Stream source that seats a page at the list key, opening

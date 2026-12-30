@@ -214,13 +214,17 @@ func (p *pageBase) show(ctx *livetemplate.Context, st *State, src source, auth *
 	if p.self.ownState() {
 		return nil
 	}
+	key, err := listKey(src, auth, n)
+	if err != nil {
+		return p.s.readError(src.name, err)
+	}
 	seat := newListSeat()
 	start := func() (*liveClient, []Row) {
 		c := newLiveClient(src, auth, rows)
 		c.window, c.more, c.capped = n, more, capped
 		return c, rows
 	}
-	livetemplate.Stream(ctx, "live:"+src.name, p.s.join(listKey(src, auth, n), seat, rows, showMore, start), func(st State, _ wakeup) (State, error) {
+	livetemplate.Stream(ctx, "live:"+src.name, p.s.join(key, seat, rows, showMore, start), func(st State, _ wakeup) (State, error) {
 		st.initMaps()
 		st.Live[src.name], st.More[src.name] = seat.rows()
 		return st, nil

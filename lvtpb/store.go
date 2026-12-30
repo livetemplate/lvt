@@ -72,12 +72,12 @@ type (
 )
 
 // where adds a condition. Its name for a value is one that no other
-// condition has.
+// condition has, and that no text of a Filter can hold.
 func (q *findQuery) where(text string, params ...dbx.Params) {
 	var names []string
 	for _, p := range params {
 		for name, value := range p {
-			unique := fmt.Sprint("p", len(q.values))
+			unique := fmt.Sprint("value ", len(q.values))
 			q.values[unique] = value
 			names = append(names, "{:"+name+"}", "{:"+unique+"}")
 		}

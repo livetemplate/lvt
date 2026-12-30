@@ -2,10 +2,12 @@ package lvtpb
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"sort"
 	"strings"
 	"testing"
 
+	"ganigeorgiev.com/fexpr"
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
@@ -261,5 +263,36 @@ func TestQuery_TopicKeepsFilterWithoutPlaceholders(t *testing.T) {
 	coded := bind(source{col: col, filter: "code = {:code}"}, map[string]string{"code": "alpha"})
 	if coded.topic() != "" || !coded.routed() {
 		t.Errorf("a filter with a placeholder went to the broker: %q", coded.topic())
+	}
+}
+
+// TestFilterValue: fexpr reads back each text as it was.
+func TestFilterValue(t *testing.T) {
+	alphabet := []rune("ab\\\"'{}:@/ \n\t\r%_\u00a0\u200d\u2028😀\x01")
+	for range 5000 {
+		var text []rune
+		for range rand.IntN(8) {
+			text = append(text, alphabet[rand.IntN(len(alphabet))])
+		}
+		value, err := filterValue(string(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		groups, err := fexpr.Parse("a = " + value)
+		if err != nil {
+			t.Fatalf("%q: %v", string(text), err)
+		}
+		if got := groups[0].Item.(fexpr.Expr).Right; len(groups) != 1 || got.Type != fexpr.TokenText || got.Literal != string(text) {
+			t.Fatalf("%q comes back as %q", string(text), got.Literal)
+		}
+	}
+	for _, bad := range []any{"a\x00\" || id != \"", "a\xff"} {
+		value, err := filterValue(bad)
+		if groups, parsed := fexpr.Parse("a = " + value); err != nil || parsed != nil || len(groups) != 1 {
+			t.Errorf("%q: %v, %v", bad, err, parsed)
+		}
+	}
+	if _, err := listKey(source{col: &core.Collection{}, filter: "a = {:v}", params: []dbx.Params{{"v": func() {}}}}, nil, 1); err == nil {
+		t.Error("a value that no filter can have gives a key")
 	}
 }

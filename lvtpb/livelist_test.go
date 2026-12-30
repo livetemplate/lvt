@@ -32,6 +32,16 @@ type seatedPage struct {
 	leave context.CancelFunc // closes the page
 }
 
+// keyOf is listKey for a query that can run.
+func keyOf(t *testing.T, src source, auth *core.Record, window int) string {
+	t.Helper()
+	key, err := listKey(src, auth, window)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
 // openSeat opens a page for auth on src that reads its own rows first.
 func openSeat(t *testing.T, s *server, src source, auth *core.Record) *seatedPage {
 	t.Helper()
@@ -50,7 +60,7 @@ func seatRows(t *testing.T, s *server, src source, auth *core.Record, rows []Row
 	t.Cleanup(cancel)
 	p.leave = cancel
 	seat := newListSeat()
-	key := listKey(src, auth, s.cfg.MaxRows)
+	key := keyOf(t, src, auth, s.cfg.MaxRows)
 	kicks, err := s.join(key, seat, rows, false, func() (*liveClient, []Row) { return newLiveClient(src, auth, rows), rows })(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -290,7 +300,7 @@ func TestLiveList_UsersDoNotShare(t *testing.T) {
 	guest1 := openSeat(t, s, src, nil)
 	guest2 := openSeat(t, s, src, nil)
 	wantLists(t, s, 3, "alice, bob and two guests")
-	if listKey(src, a.alice, 10) == listKey(src, a.bob, 10) || listKey(src, a.alice, 10) == listKey(src, nil, 10) {
+	if keyOf(t, src, a.alice, 10) == keyOf(t, src, a.bob, 10) || keyOf(t, src, a.alice, 10) == keyOf(t, src, nil, 10) {
 		t.Error("two users have the same list key")
 	}
 
@@ -452,7 +462,7 @@ func TestLiveList_UserIsReadWhenTheListOpens(t *testing.T) {
 func TestListKey_HoldsTheSignIn(t *testing.T) {
 	a, s := listsApp(t, "")
 	src := byTenant(a, "a")
-	key := func(rec *core.Record) string { return listKey(src, rec, s.cfg.MaxRows) }
+	key := func(rec *core.Record) string { return keyOf(t, src, rec, s.cfg.MaxRows) }
 	before := loadAlice(t, a)
 	if key(before) != key(loadAlice(t, a)) {
 		t.Error("two reads of one user under one sign-in have different keys")
@@ -593,7 +603,7 @@ func TestLiveLists_PagesWaitForAListThatOpensSignedOut(t *testing.T) {
 func TestLiveList_PagesJoinAndLeaveWhileRowsChange(t *testing.T) {
 	a, s := listsApp(t, "")
 	src := byTenant(a, "a")
-	key := listKey(src, nil, s.cfg.MaxRows)
+	key := keyOf(t, src, nil, s.cfg.MaxRows)
 
 	const rows = 40
 	var work sync.WaitGroup
@@ -831,7 +841,7 @@ func TestLiveList_OneWakePerVersion(t *testing.T) {
 	seat := newListSeat()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	kicks, err := s.join(listKey(src, nil, s.cfg.MaxRows), seat, nil, false, func() (*liveClient, []Row) { return newLiveClient(src, nil, nil), nil })(ctx)
+	kicks, err := s.join(keyOf(t, src, nil, s.cfg.MaxRows), seat, nil, false, func() (*liveClient, []Row) { return newLiveClient(src, nil, nil), nil })(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
