@@ -3,6 +3,7 @@
 package e2e_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -76,28 +77,51 @@ func TestDirectUploadAddress(t *testing.T) {
 			if got := bucket.String(); got != text {
 				t.Errorf("the bucket got %q, want %q", got, text)
 			}
-			var address string
-			tab.Run(t, "read the address", chromedp.Text("#address", &address, chromedp.ByQuery))
 
-			// complete says that the file is at ref, as the client does without a WebSocket.
-			complete := func(ref string) (answer string) {
-				tab.Run(t, "send the address "+ref, chromedp.Evaluate(fmt.Sprintf(`fetch("/", {
+			// send does one phase of an upload, as the client does without a WebSocket.
+			send := func(phase, message string) (answer string) {
+				tab.Run(t, "send "+message, chromedp.Evaluate(fmt.Sprintf(`fetch("/", {
 					method: "POST",
-					headers: {"Content-Type": "application/json", "Accept": "application/json", "X-Lvt-Upload": "complete"},
-					body: JSON.stringify({action: "upload_complete", upload_name: "doc",
-						entries: [{client_name: "a.txt", type: "text/plain", size: %d, ref: %q}]}),
-				}).then(r => r.text())`, len(text), ref), &answer, func(p *runtime.EvaluateParams) *runtime.EvaluateParams {
+					headers: {"Content-Type": "application/json", "Accept": "application/json", "X-Lvt-Upload": %q},
+					body: %q,
+				}).then(r => r.text())`, phase, message), &answer, func(p *runtime.EvaluateParams) *runtime.EvaluateParams {
 					return p.WithAwaitPromise(true)
 				}))
 				return answer
 			}
-			if got := complete(address); !strings.Contains(got, `"success":true`) {
+			// complete says that the file is in the bucket.
+			complete := func(entry map[string]any) string {
+				entry["client_name"], entry["type"], entry["size"] = "a.txt", "text/plain", len(text)
+				message, err := json.Marshal(map[string]any{"action": "upload_complete", "upload_name": "doc", "entries": []any{entry}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return send("complete", string(message))
+			}
+			var started struct {
+				Entries []struct {
+					Sealed   string
+					External struct{ URL string }
+				}
+			}
+			start := fmt.Sprintf(`{"action":"upload_start","upload_name":"doc","files":[{"name":"a.txt","type":"text/plain","size":%d}]}`, len(text))
+			if answer := send("start", start); json.Unmarshal([]byte(answer), &started) != nil || len(started.Entries) != 1 {
+				t.Fatalf("core did not start the upload: %s", answer)
+			}
+			sealed, address := started.Entries[0].Sealed, started.Entries[0].External.URL
+			if got := complete(map[string]any{"sealed": sealed}); !strings.Contains(got, `"success":true`) || !strings.Contains(got, address) {
 				t.Errorf("core refused its own address: %s", got)
 			}
 			const forged = "http://127.0.0.1/secret"
-			got := complete(forged)
-			if !strings.Contains(got, `"success":false`) || !strings.Contains(got, "the upload is not known") || strings.Contains(got, forged) {
-				t.Errorf("core took an address that it did not give: %s", got)
+			for _, entry := range []map[string]any{
+				{"ref": forged},
+				{"ref": forged, "sealed": forged},
+				{"ref": forged, "sealed": sealed[1:]},
+			} {
+				got := complete(entry)
+				if !strings.Contains(got, `"success":false`) || !strings.Contains(got, "the upload is not known") || strings.Contains(got, forged) {
+					t.Errorf("core took an address that it did not give: %s", got)
+				}
 			}
 			tab.Run(t, "load the page again", chromedp.Reload())
 			tab.WaitText(t, "#address", address)
