@@ -2,6 +2,7 @@ package lvtpb
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -46,7 +47,7 @@ func (s *server) authRoute(from *http.Request, path string, auth *core.Record, b
 	if err != nil {
 		return routeAnswer{}, err
 	}
-	status, out, err := s.serveRoute(from, auth, http.MethodPost, s.authPath(path), bytes.NewReader(raw), "application/json")
+	status, out, err := s.serveRoute(context.Background(), from, auth, http.MethodPost, s.authPath(path), bytes.NewReader(raw), "application/json")
 	if err != nil {
 		return routeAnswer{}, err
 	}
@@ -65,13 +66,13 @@ func (s *server) authPath(name string) string {
 // sent from (127.0.0.1 when from is nil, as over a WebSocket), signed in
 // as auth when auth is not nil. With more than one language, its
 // Accept-Language is the language of the visitor's pages, as one tag. It
-// returns the status and the body.
-func (s *server) serveRoute(from *http.Request, auth *core.Record, method, path string, body io.Reader, contentType string) (int, []byte, error) {
+// returns the status and the body. ctx goes to PocketBase's request hooks.
+func (s *server) serveRoute(ctx context.Context, from *http.Request, auth *core.Record, method, path string, body io.Reader, contentType string) (int, []byte, error) {
 	h := s.recordRoutes()
 	if h == nil {
 		return 0, nil, errors.New("lvtpb: the app is not serving yet")
 	}
-	req := httptest.NewRequest(method, path, body)
+	req := httptest.NewRequestWithContext(ctx, method, path, body)
 	setVisitor(req, from)
 	s.routeLanguage(req, from)
 	req.Header.Set("Content-Type", contentType)

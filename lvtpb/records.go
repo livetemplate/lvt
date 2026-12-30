@@ -2,6 +2,7 @@ package lvtpb
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,13 +37,14 @@ type Records struct {
 	s    *server
 	auth *core.Record
 	from *http.Request // the request that opened the visitor's page or WebSocket
+	ctx  context.Context
 }
 
 // As returns Records that act as the user of ctx. Their writes carry the
 // visitor's address and headers: from the post, or over the WebSocket from
 // the request that opened it.
 func (p *pageBase) As(ctx *livetemplate.Context) Records {
-	return Records{s: p.s, auth: p.s.pageUser(ctx), from: ctx.ConnectRequest()}
+	return Records{s: p.s, auth: p.s.pageUser(ctx), from: ctx.ConnectRequest(), ctx: ctx}
 }
 
 // Find returns the rows of collection that the list rule lets the user see
@@ -51,12 +53,20 @@ func (p *pageBase) As(ctx *livetemplate.Context) Records {
 // in filter, never by building the filter string from them:
 //
 //	recs.Find("tasks", "done = true && list = {:list}", dbx.Params{"list": id})
+//
+// In the Mount of a page with a state of its own (PageOf), Mount runs again
+// when these rows change.
 func (r Records) Find(collection, filter string, params ...dbx.Params) ([]Row, error) {
 	col, err := r.s.app.FindCachedCollectionByNameOrId(collection)
 	if err != nil {
 		return nil, err
 	}
-	return r.s.find(source{name: col.Name, col: col, filter: filter, params: params}, r.auth, 0)
+	src := source{name: col.Name, col: col, filter: filter, params: params}
+	if v := visitOf(r.ctx); v != nil && v.p.ownState() {
+		rows, _, err := v.find(r.ctx, src, r.auth, allRows)
+		return copyRows(rows), err
+	}
+	return r.s.find(src, r.auth, 0)
 }
 
 // File is a file on disk to save into a file field. Put it, or a []File,
@@ -70,18 +80,18 @@ type File struct {
 // Create adds a record through the create rule and returns it. The row is
 // nil if PocketBase's answer could not be read; the record was still saved.
 func (r Records) Create(collection string, data map[string]any) (Row, error) {
-	return r.s.writeRecord(r.from, r.auth, http.MethodPost, collection, "", data)
+	return r.s.writeRecord(r, http.MethodPost, collection, "", data)
 }
 
 // Update changes the given fields of a record through the update rule and
 // returns it. As with Create, the row is nil if the answer could not be read.
 func (r Records) Update(collection, id string, data map[string]any) (Row, error) {
-	return r.s.writeRecord(r.from, r.auth, http.MethodPatch, collection, id, data)
+	return r.s.writeRecord(r, http.MethodPatch, collection, id, data)
 }
 
 // Delete removes a record through the delete rule.
 func (r Records) Delete(collection, id string) error {
-	_, err := r.s.writeRecord(r.from, r.auth, http.MethodDelete, collection, id, nil)
+	_, err := r.s.writeRecord(r, http.MethodDelete, collection, id, nil)
 	return err
 }
 
@@ -290,12 +300,15 @@ func formBool(v any) any {
 }
 
 // writeRecord sends one write through PocketBase's own record route, in
-// process, signed in as auth. The route applies the collection rules,
-// field validation, manage access and the app's request hooks, exactly as
-// for the REST API. The write carries the address and headers of from, the
-// request that opened the visitor's page or WebSocket, or 127.0.0.1 when
-// from is nil.
-func (s *server) writeRecord(from *http.Request, auth *core.Record, method, collection, id string, data map[string]any) (Row, error) {
+// process, signed in as the user of r. The route applies the collection
+// rules, field validation, manage access and the app's request hooks,
+// exactly as for the REST API. The write carries the address and headers of
+// the request that opened the visitor's page or WebSocket, or 127.0.0.1 when
+// there is none.
+//
+// When it returns, the lists of this user that Mount reads have the change.
+// So an action answers with it.
+func (s *server) writeRecord(r Records, method, collection, id string, data map[string]any) (Row, error) {
 	if err := s.checkWriteRule(method, collection); err != nil {
 		return nil, err
 	}
@@ -313,10 +326,12 @@ func (s *server) writeRecord(from *http.Request, auth *core.Record, method, coll
 	if c, ok := body.(io.Closer); ok {
 		defer c.Close() // stops the multipart writer if the route did not read it all
 	}
-	status, raw, err := s.serveRoute(from, auth, method, path, body, contentType)
+	w := &write{ctx: r.ctx}
+	status, raw, err := s.serveRoute(context.WithValue(context.Background(), writeKey{}, w), r.from, r.auth, method, path, body, contentType)
 	if err != nil {
 		return nil, err
 	}
+	w.refresh(s, r.auth)
 	return writeResult(method, status, raw)
 }
 

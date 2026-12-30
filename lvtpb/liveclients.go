@@ -3,10 +3,14 @@ package lvtpb
 import (
 	"database/sql"
 	"errors"
+	"regexp"
+	"strings"
 	"sync"
 
+	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/apis"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"github.com/livetemplate/livetemplate"
 )
 
 // liveClients holds the clients of the open lists by the collections whose
@@ -16,7 +20,7 @@ type liveClients struct {
 	mu      sync.RWMutex
 	shows   clientSets // by the collection of the list's rows
 	expands clientSets // by a collection that the list's expand paths reach
-	reads   clientSets // for a view: by a collection that its query reads
+	reads   clientSets // by another collection that decides which rows show
 	users   clientSets // the lists of a signed-in user, by userKey
 	signins clientSets // the lists of signed-in users, by auth collection
 }
@@ -43,34 +47,62 @@ func (sets clientSets) remove(key string, c *liveClient) {
 	}
 }
 
-// register adds c, whose relatedCols, sourceCols and routed are set and
-// never change.
-func (lc *liveClients) register(c *liveClient) {
+// watch is what the hooks look for on behalf of a list. It comes from the
+// rules, so a list makes it again when a collection changed.
+type watch struct {
+	col     *core.Collection // as it was then; PocketBase makes new ones after a change
+	user    string           // the id of the user then, or ""
+	must    []equalTerm      // what each row has, for a routed list
+	related map[string]bool  // the collections that the expand paths reach
+	sources map[string]bool  // the other collections that decide which rows show
+	timed   bool             // the rows also depend on the time
+}
+
+// register adds c, whose routed is set and never changes.
+func (lc *liveClients) register(c *liveClient, w watch) {
 	lc.mu.Lock()
 	defer lc.mu.Unlock()
 	lc.shows.add(c.src.col.Id, c)
-	for id := range c.relatedCols {
-		lc.expands.add(id, c)
-	}
-	for id := range c.sourceCols {
-		lc.reads.add(id, c)
-	}
+	lc.watch(c, w)
 	if c.auth != nil {
 		lc.users.add(userKey(c.auth), c)
 		lc.signins.add(c.auth.Collection().Id, c)
 	}
 }
 
+// watch gives c another watch. The caller holds mu.
+func (lc *liveClients) watch(c *liveClient, w watch) {
+	lc.unwatch(c)
+	c.watch = w
+	for id := range w.related {
+		lc.expands.add(id, c)
+	}
+	for id := range w.sources {
+		lc.reads.add(id, c)
+	}
+}
+
+func (lc *liveClients) unwatch(c *liveClient) {
+	for id := range c.watch.related {
+		lc.expands.remove(id, c)
+	}
+	for id := range c.watch.sources {
+		lc.reads.remove(id, c)
+	}
+}
+
+// timed reports whether the rows of c also depend on the time.
+func (lc *liveClients) timed(c *liveClient) bool {
+	lc.mu.RLock()
+	defer lc.mu.RUnlock()
+	return c.watch.timed
+}
+
 func (lc *liveClients) unregister(c *liveClient) {
 	lc.mu.Lock()
 	defer lc.mu.Unlock()
 	lc.shows.remove(c.src.col.Id, c)
-	for id := range c.relatedCols {
-		lc.expands.remove(id, c)
-	}
-	for id := range c.sourceCols {
-		lc.reads.remove(id, c)
-	}
+	lc.unwatch(c)
 	if c.auth != nil {
 		lc.users.remove(userKey(c.auth), c)
 		lc.signins.remove(c.auth.Collection().Id, c)
@@ -96,17 +128,25 @@ func userKey(auth *core.Record) string {
 // the user is now, for example with a new role: the rows that the user may
 // see can be other ones. A deleted user, or one whose tokens stopped being
 // valid, leaves the lists reading as a visitor who is not signed in.
-func (s *server) refreshUser(rec *core.Record, deleted bool) {
+//
+// The user comes from the database and not from rec, which is what one
+// writer saved: a later change can be there already.
+func (s *server) refreshUser(rec *core.Record, by *write) {
 	if !rec.Collection().IsAuth() {
 		return
 	}
-	var out []*liveClient
+	var lists, out []*liveClient
 	s.live.each(&s.live.users, userKey(rec), func(c *liveClient) {
-		if c.refreshUser(rec, deleted) {
+		c.userChanged(by)
+		lists = append(lists, c)
+	})
+	for _, c := range lists {
+		if s.reloadUser(c) {
 			out = append(out, c)
 		}
-	})
+	}
 	s.lists.retire(out)
+	livetemplate.Changed(by.context(), s.userSet, map[string]string{"id": rec.Id})
 }
 
 // signOutCollection signs out the open lists of the users of the auth
@@ -159,23 +199,23 @@ func (s *server) reloadUser(c *liveClient) (signedOut bool) {
 	return c.tokenKey == ""
 }
 
-// refreshUser replaces c's user with rec and queues a read of the whole
-// list. When rec is deleted, or its tokens are not the ones that c's user
-// signed in with, it signs c out and reports that. PocketBase's broker
-// replaces the user of its own clients the same way, but in a hook of its
-// own that may run after the read, and a routed list is no client of it.
-//
-// The token key and the collection's token secret are compared as they
-// were when c took its user: the app may save one record object again and
-// again, so the record that c holds can be rec itself.
-func (c *liveClient) refreshUser(rec *core.Record, deleted bool) (signedOut bool) {
+// userChanged tells c that a hook reads its user again, so a read that
+// began before does not count. by is the write behind it.
+func (c *liveClient) userChanged(by *write) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.userSeq++
-	return c.setUser(rec, deleted)
+	c.causedBy(by)
 }
 
-// setUser is refreshUser for a caller that holds mu.
+// setUser replaces c's user with rec and queues a read of the whole list.
+// When rec is deleted, or its tokens are not the ones that c's user signed
+// in with, it signs c out and reports that. PocketBase's broker replaces
+// the user of its own clients the same way, but in a hook of its own that
+// may run after the read, and a routed list is no client of it.
+//
+// The token key and the collection's token secret are compared as they
+// were when c took its user. The caller holds mu.
 func (c *liveClient) setUser(rec *core.Record, deleted bool) (signedOut bool) {
 	if c.tokenKey == "" {
 		return false
@@ -184,8 +224,7 @@ func (c *liveClient) setUser(rec *core.Record, deleted bool) (signedOut bool) {
 		c.endUser()
 		return true
 	}
-	// A copy: what the app does to rec next is not saved yet.
-	c.Set(apis.RealtimeClientAuthKey, rec.Fresh())
+	c.Set(apis.RealtimeClientAuthKey, rec)
 	c.all = true
 	c.wake()
 	return false
@@ -200,6 +239,7 @@ func (c *liveClient) signOut() bool {
 	if c.tokenKey == "" {
 		return false
 	}
+	c.causedBy(nil)
 	c.endUser()
 	return true
 }
@@ -221,9 +261,129 @@ func (c *liveClient) signedOut() bool {
 	return c.auth != nil && c.tokenKey == ""
 }
 
-// rereadCollection reads again every open list that shows or expands col:
+// rereadCollection reads again every open list whose rows col can decide:
 // its rules may have changed, and with them the rows a user may see.
 func (s *server) rereadCollection(col *core.Collection) {
-	s.live.each(&s.live.shows, col.Id, (*liveClient).resyncAll)
-	s.live.each(&s.live.expands, col.Id, (*liveClient).resyncAll)
+	for _, sets := range []*clientSets{&s.live.shows, &s.live.expands, &s.live.reads} {
+		s.live.each(sets, col.Id, func(c *liveClient) { c.resyncAll(nil) })
+	}
+}
+
+// watchOf finds what the hooks look for on behalf of a list of src that
+// auth sees.
+func (s *server) watchOf(src source, auth *core.Record) (watch, error) {
+	src, err := s.current(src)
+	if err != nil {
+		return watch{}, ruleError{err}
+	}
+	related, err := s.expandCollections(src.col, src.expand)
+	if err != nil {
+		return watch{}, ruleError{err}
+	}
+	w := watch{col: src.col, must: src.equalTerms(), related: map[string]bool{}, sources: map[string]bool{}, timed: usesTime(src.filter)}
+	if auth != nil {
+		w.user = auth.Id
+	}
+	if rule := src.col.ListRule; rule != nil {
+		w.must = append(w.must, equalTerms(src.col, *rule, w.user)...)
+	}
+	// decides adds what rule reads to find the rows of src.
+	decides := func(src source, rule *string) error {
+		if rule == nil {
+			return nil
+		}
+		w.timed = w.timed || usesTime(*rule)
+		q := s.app.RecordQuery(src.col)
+		if _, err := s.narrow(q, src, requestInfo(auth), rule); err != nil {
+			return ruleError{err}
+		}
+		cols, err := s.joined(q, src.col)
+		for _, col := range cols {
+			w.sources[col.Id] = true
+		}
+		return err
+	}
+	if err := decides(src, src.col.ListRule); err != nil {
+		return watch{}, err
+	}
+	if src.col.IsView() {
+		cols, err := s.viewSources(src.col)
+		if err != nil {
+			return watch{}, err
+		}
+		for _, col := range cols {
+			w.sources[col.Id] = true
+		}
+	}
+	for _, col := range related {
+		w.related[col.Id] = true
+		if err := decides(source{col: col}, col.ViewRule); err != nil {
+			return watch{}, err
+		}
+	}
+	return w, nil
+}
+
+// rewatch makes the watch of c again, if a rule or its user changed since.
+func (s *server) rewatch(c *liveClient) error {
+	src, err := s.current(c.src)
+	if err != nil {
+		return ruleError{err}
+	}
+	auth, id := c.user(), ""
+	if auth != nil {
+		id = auth.Id
+	}
+	if src.col == c.watch.col && id == c.watch.user {
+		return nil
+	}
+	w, err := s.watchOf(src, auth)
+	if err != nil {
+		return err
+	}
+	s.live.mu.Lock()
+	defer s.live.mu.Unlock()
+	if _, open := s.live.shows[c.src.col.Id][c]; open {
+		s.live.watch(c, w)
+	}
+	return nil
+}
+
+// readTables finds each table that a query of PocketBase reads under a name
+// of its own: a relation, a @collection, or the user.
+var readTables = regexp.MustCompile("(?:FROM|JOIN) `([^`]+)` `([^`]+)`")
+
+// quotedColumn is a column as PocketBase also writes it, [[table.column]].
+var quotedColumn = regexp.MustCompile(`\[\[([^\].]+)\.([^\].]+)\]\]`)
+
+// joined returns the collections that q reads beside the rows of col: a
+// change in one of them can change which rows show. The user has a hook of
+// its own (refreshUser).
+func (s *server) joined(q *dbx.SelectQuery, col *core.Collection) ([]*core.Collection, error) {
+	var out []*core.Collection
+	sql := quotedColumn.ReplaceAllString(q.Build().SQL(), "`$1`.`$2`")
+	for _, m := range readTables.FindAllStringSubmatch(sql, -1) {
+		table, alias := m[1], "`"+m[2]+"`."
+		if alias == "`__mm_"+col.Name+"`." || alias == "`__auth_"+table+"`." || alias == "`__mm___auth_"+table+"`." {
+			continue
+		}
+		// A relation of which only the id counts, as in members.id: the
+		// record that has the relation decides, and not the related one.
+		if strings.Contains(sql, m[0]+" ON "+alias+"`id` = ") && strings.Count(sql, alias) == strings.Count(sql, alias+"`id`") {
+			continue
+		}
+		read, err := s.app.FindCachedCollectionByNameOrId(table)
+		if err != nil {
+			continue // no collection, such as a json_each
+		}
+		out = append(out, read)
+		if read.IsView() {
+			cols, err := s.viewSources(read)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, cols...)
+		}
+	}
+	return out, nil
 }

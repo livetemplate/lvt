@@ -205,28 +205,28 @@ func TestLiveClient_RelatedSignals(t *testing.T) {
 		{"id": "a", "owner": "u1", "expand": map[string]any{"owner": map[string]any{"id": "u1", "team": []any{"t1"}}}},
 		{"id": "b", "owner": "u2"},
 	})
-	c.signalRelated("u1")
+	c.signalRelated("u1", nil)
 	if ids, _, _ := c.take(); fmt.Sprint(ids) != "[a]" {
 		t.Errorf("owner change queued %v, want [a]", ids)
 	}
 	c.hold([]Row{{"id": "a", "owner": "u1", "expand": map[string]any{"owner": map[string]any{"id": "u1", "team": []any{"t1"}}}}, {"id": "b", "owner": "u2"}})
-	c.signalRelated("t1")
+	c.signalRelated("t1", nil)
 	if ids, _, _ := c.take(); fmt.Sprint(ids) != "[a]" {
 		t.Errorf("nested team change queued %v, want [a]", ids)
 	}
 	// "a" is being read now; a change to any related record queues it again.
-	c.signalRelated("u9")
+	c.signalRelated("u9", nil)
 	if ids, _, _ := c.take(); fmt.Sprint(ids) != "[a]" {
 		t.Errorf("change during a read of a queued %v, want [a]", ids)
 	}
 	c.hold([]Row{{"id": "b", "owner": "u2"}})
-	c.signalRelated("u9")
+	c.signalRelated("u9", nil)
 	if ids, _, full := c.take(); len(ids) != 0 || full {
 		t.Errorf("a change no row points at queued %v (full %v)", ids, full)
 	}
-	c.resyncAll()
+	c.resyncAll(nil)
 	c.take()
-	c.signalRelated("u9")
+	c.signalRelated("u9", nil)
 	if _, _, full := c.take(); !full {
 		t.Error("a related change during a full read did not queue a full read")
 	}

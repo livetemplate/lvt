@@ -7,8 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **lvtpb: a page can have fields of its own in its state.** Embed `lvtpb.State` in the state and `lvtpb.PageOf[TasksState]` in the controller. The user and the live lists are there before `Mount` runs. `Mount` runs again when rows change that it read with `Records.Find`. Pages with `lvtpb.Page` work as before.
+
 ### Fixed
 
+- **lvtpb: a live list follows a second collection that its rule reads.** An example is `team.members.id ?= @request.auth.id`. A person who left the team kept the rows on an open page until the next change of a row. Now the list reads itself again when the team changes. The same is true for a filter, a sort order and the view rule of an expanded record.
+- **lvtpb: a row that joins a live list later stands in its place.** After a change of its owner, an old row came last until the next load.
+- **lvtpb: a live list stays right after more than 1,000 changes in one transaction.**
 - **Typing in the autocomplete sends no action for each key.** The component sent `keydown_<ID>` for every key. The next LiveTemplate shows "This action does not exist." if the app has no such method. Now the component sends it only for Enter, and only if Enter can choose something. That is so with `WithAllowCustom`, or while a suggestion is highlighted. An app that calls `SelectHighlighted` in this method does not change. If you ejected the template, make this change in your copy.
 - **A click on a suggestion of the autocomplete chooses it.** The press of the mouse took the focus from the field, so the list closed before the click arrived. Now the list stays open during the click, and closes after it. A click on the field or typing opens it again. If you ejected the template, make this change in your copy.
 - **The tags input has no `keydown_tag_<ID>` any more.** Its template named two keys, but the client accepts only one. So the browser never sent this action. You can remove the method from your app.

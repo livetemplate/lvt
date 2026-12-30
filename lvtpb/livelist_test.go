@@ -1068,7 +1068,7 @@ func TestSource_EqualTerms(t *testing.T) {
 		t.Errorf("a value that is not text gives the terms %v, want none", got)
 	}
 
-	c := &liveClient{must: []equalTerm{{"tenant", "a"}, {"owner", "u1"}}}
+	c := &liveClient{watch: watch{must: []equalTerm{{"tenant", "a"}, {"owner", "u1"}}}}
 	rec := core.NewRecord(col)
 	rec.Set("tenant", "a")
 	rec.Set("owner", "u1")

@@ -1,6 +1,7 @@
 package lvtpb
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -80,7 +81,7 @@ func (s *server) startOAuth2(e *core.RequestEvent) error {
 		s.flash(r, "error", "Signing in with that site is turned off.")
 		return r.send()
 	}
-	status, raw, err := s.serveRoute(e.Request, nil, http.MethodGet, s.authPath("auth-methods"), nil, "")
+	status, raw, err := s.serveRoute(context.Background(), e.Request, nil, http.MethodGet, s.authPath("auth-methods"), nil, "")
 	if err != nil {
 		return err
 	}

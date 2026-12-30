@@ -152,7 +152,7 @@ func serveLive(t *testing.T, a *auditApp, src source, viewer *core.Record) (*ser
 	return s, openLive(t, s, src, viewer)
 }
 
-func save(t *testing.T, a *auditApp, rec *core.Record, field string, v any) {
+func save(t *testing.T, a core.App, rec *core.Record, field string, v any) {
 	t.Helper()
 	rec.Set(field, v)
 	if err := a.Save(rec); err != nil {
@@ -296,11 +296,11 @@ func TestApplyRecheck(t *testing.T) {
 // a change hid during the read would stay on the page.
 func TestLiveClient_ReadingCountsAsHeld(t *testing.T) {
 	c := newLiveClient(source{}, nil, nil)
-	c.signal("a", false)
+	c.signal("a", false, nil)
 	if ids, _, _ := c.take(); len(ids) != 1 || !c.holds("a") {
 		t.Errorf("an id being read is not held: %v", ids)
 	}
-	c.resyncAll()
+	c.resyncAll(nil)
 	if _, _, full := c.take(); !full || !c.holds("new") {
 		t.Error("during a full read, a change to a new row is not rechecked")
 	}
@@ -385,7 +385,7 @@ func TestLiveClient_ConcurrentSignals(t *testing.T) {
 	for i := 0; i < 100; i++ {
 		wg.Add(2)
 		go func(i int) { defer wg.Done(); c.Send(msg(fmt.Sprint("b", i))) }(i)
-		go func(i int) { defer wg.Done(); c.signal(fmt.Sprint("h", i), false) }(i)
+		go func(i int) { defer wg.Done(); c.signal(fmt.Sprint("h", i), false, nil) }(i)
 	}
 	wg.Wait()
 	select {

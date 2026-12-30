@@ -61,7 +61,7 @@ func TestServeRoute_Language(t *testing.T) {
 			s := &server{cfg: Config{Languages: c.langs}, srv: &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				got = r.Header.Get("Accept-Language")
 			})}}
-			if _, _, err := s.serveRoute(c.from, nil, http.MethodPost, "/api/collections/users/request-otp", nil, "application/json"); err != nil {
+			if _, _, err := s.serveRoute(t.Context(), c.from, nil, http.MethodPost, "/api/collections/users/request-otp", nil, "application/json"); err != nil {
 				t.Fatal(err)
 			}
 			if got != c.want {

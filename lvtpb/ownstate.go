@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"sync"
 	"sync/atomic"
 
 	"github.com/livetemplate/livetemplate"
@@ -38,9 +39,6 @@ type pager interface {
 	ownState() bool
 	newState() livetemplate.State
 	checkState(ctrl any) error
-	// listen starts the stream that keeps the rows of the list name in the
-	// state of the page.
-	listen(ctx *livetemplate.Context, name string, source func(context.Context) (<-chan wakeup, error), seat *listSeat)
 }
 
 // stater is a pointer to a state with an lvtpb.State.
@@ -56,15 +54,6 @@ func (p *PageOf[S]) newState() livetemplate.State { return livetemplate.AsState(
 func (p *PageOf[S]) ownState() bool {
 	_, plain := any(new(S)).(*State)
 	return !plain
-}
-
-func (p *PageOf[S]) listen(ctx *livetemplate.Context, name string, source func(context.Context) (<-chan wakeup, error), seat *listSeat) {
-	livetemplate.Stream(ctx, "live:"+name, source, func(st S, _ wakeup) (S, error) {
-		part := partOf(&st)
-		part.initMaps()
-		part.Live[name], part.More[name] = seat.rows()
-		return st, nil
-	})
 }
 
 // Mount fills the State of the page. A page with a state of its own had
@@ -84,7 +73,11 @@ func (st *State) BeforeMount(ctx *livetemplate.Context) error {
 		return errProbe
 	}
 	v := visitOf(ctx)
-	if v == nil || !v.p.ownState() {
+	if v == nil {
+		return nil
+	}
+	v.nextMount(ctx)
+	if !v.p.ownState() {
 		return nil // Page.Mount does it
 	}
 	v.writes.Store(v.p.lvtpbPage().s.writes.Load())
@@ -97,6 +90,12 @@ type visit struct {
 	p      pager
 	r      *http.Request
 	writes atomic.Int64 // server.writes when BeforeMount read
+
+	mu     sync.Mutex
+	mount  *livetemplate.Context // of the last Mount
+	mounts int
+	seats  map[string]*mountSeat // at the lists that Mount reads, by listKey
+	closed bool
 }
 
 type visitKey struct{}

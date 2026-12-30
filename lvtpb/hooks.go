@@ -1,7 +1,10 @@
 package lvtpb
 
 import (
+	"math"
+
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/hook"
 	"github.com/livetemplate/livetemplate"
 )
 
@@ -26,32 +29,46 @@ func (s *server) bindHooks() {
 	// A page that loses a row gets nothing from the broker, so the update
 	// and delete hooks queue a recheck for every page that holds the row.
 	// They make no queries; the page reads the row itself.
-	s.app.OnModelAfterUpdateSuccess().BindFunc(func(e *core.ModelEvent) error {
-		if rec := recordOf(e.Model); rec != nil {
-			s.writes.Add(1)
-			s.refreshUser(rec, false)
-			s.recheckHolders(rec, false)
+	first := func(changed func(*core.Record, *write)) *hook.Handler[*core.ModelEvent] {
+		return &hook.Handler[*core.ModelEvent]{
+			// Before the hooks of the app: a slow one must not keep a row on
+			// the page of a user who lost it.
+			Priority: math.MinInt,
+			Func: func(e *core.ModelEvent) error {
+				if rec := recordOf(e.Model); rec != nil {
+					s.writes.Add(1)
+					changed(rec, s.writeOf(rec))
+				}
+				return e.Next()
+			},
 		}
-		return e.Next()
-	})
+	}
+	s.app.OnModelAfterUpdateSuccess().Bind(first(func(rec *core.Record, by *write) {
+		s.refreshUser(rec, by)
+		s.recheckHolders(rec, false, by)
+	}))
 	// The broker sends nothing for a view, so a new record in a collection
 	// that a view reads reads the view again too.
-	s.app.OnModelAfterCreateSuccess().BindFunc(func(e *core.ModelEvent) error {
-		if rec := recordOf(e.Model); rec != nil {
-			s.writes.Add(1)
-			s.recheckViews(rec)
-			s.recheckRouted(rec)
+	s.app.OnModelAfterCreateSuccess().Bind(first(func(rec *core.Record, by *write) {
+		s.recheckViews(rec, by)
+		s.recheckRouted(rec, by)
+	}))
+	s.app.OnModelAfterDeleteSuccess().Bind(first(func(rec *core.Record, by *write) {
+		s.refreshUser(rec, by)
+		s.recheckHolders(rec, true, by)
+	}))
+	// PocketBase does not hand the write of a page on to the hooks above, so
+	// its record leads them to it.
+	link := func(e *core.RecordRequestEvent) error {
+		if w, ok := e.Request.Context().Value(writeKey{}).(*write); ok {
+			s.writing.Store(e.Record, w)
+			defer s.writing.Delete(e.Record)
 		}
 		return e.Next()
-	})
-	s.app.OnModelAfterDeleteSuccess().BindFunc(func(e *core.ModelEvent) error {
-		if rec := recordOf(e.Model); rec != nil {
-			s.writes.Add(1)
-			s.refreshUser(rec, true)
-			s.recheckHolders(rec, true)
-		}
-		return e.Next()
-	})
+	}
+	s.app.OnRecordCreateRequest().BindFunc(link)
+	s.app.OnRecordUpdateRequest().BindFunc(link)
+	s.app.OnRecordDeleteRequest().BindFunc(link)
 	// A collection's rules decide which rows a user may see, so a changed
 	// collection reads its open lists again. A new token secret ends every
 	// sign-in of an auth collection, and so does deleting the collection:
@@ -77,32 +94,41 @@ func (s *server) bindHooks() {
 // that point at rec for every list that expands it. A deleted record is
 // dropped without a read; a row whose related record was deleted is read
 // again.
-func (s *server) recheckHolders(rec *core.Record, deleted bool) {
-	s.recheckViews(rec)
+func (s *server) recheckHolders(rec *core.Record, deleted bool, by *write) {
+	s.recheckViews(rec, by)
 	colID := rec.Collection().Id
 	s.live.each(&s.live.shows, colID, func(c *liveClient) {
 		if (!deleted && c.routed && c.mayShow(rec)) || c.holds(rec.Id) {
-			c.signal(rec.Id, deleted)
+			c.signal(rec.Id, deleted, by)
 		}
 	})
 	s.live.each(&s.live.expands, colID, func(c *liveClient) {
-		c.signalRelated(rec.Id)
+		c.signalRelated(rec.Id, by)
 	})
 }
 
 // recheckRouted queues a recheck of the new record rec for every routed
 // list that it can be a row of. The broker tells the other lists.
-func (s *server) recheckRouted(rec *core.Record) {
+func (s *server) recheckRouted(rec *core.Record, by *write) {
 	s.live.each(&s.live.shows, rec.Collection().Id, func(c *liveClient) {
 		if c.routed && c.mayShow(rec) {
-			c.signal(rec.Id, false)
+			c.signal(rec.Id, false, by)
 		}
 	})
 }
 
-// recheckViews reads again every open view that reads rec's collection.
-func (s *server) recheckViews(rec *core.Record) {
-	s.live.each(&s.live.reads, rec.Collection().Id, (*liveClient).resyncAll)
+// recheckViews reads again every open list whose rows depend on another
+// collection, which is rec's: a view, or a list with a rule such as
+// team.members ?= @request.auth.id.
+func (s *server) recheckViews(rec *core.Record, by *write) {
+	s.live.each(&s.live.reads, rec.Collection().Id, func(c *liveClient) { c.resyncAll(by) })
+}
+
+// writeOf returns the write of a page that saves rec, or nil.
+func (s *server) writeOf(rec *core.Record) *write {
+	w, _ := s.writing.Load(rec)
+	by, _ := w.(*write)
+	return by
 }
 
 // recordOf returns the record behind m, or nil.

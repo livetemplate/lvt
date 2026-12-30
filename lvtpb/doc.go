@@ -71,6 +71,12 @@
 // shows only to users that its collection's view rule lets see it. When a
 // related record changes, the rows that point at it update.
 //
+// A list rule can read a second collection, as in
+// team.members.id ?= @request.auth.id. A change in that collection reads the
+// list again, so a person who leaves a team loses its rows. A rule or a
+// filter that uses the time, as @now does, sends no change by itself: the
+// page is right after the next change of the list, or after a reload.
+//
 // A named query with PageSize shows a page of rows at first. A form that
 // posts its name in a "list" field to the show-more action shows the next
 // page: <input type="hidden" name="list" value="open"> and
@@ -117,7 +123,10 @@
 // A page can have fields of its own in its state. Its state embeds State,
 // and its controller embeds PageOf[TasksState]. The user, the language and
 // the live lists are in the state before Mount runs, so a Mount of the app
-// calls no method of lvtpb. The app does not start if a method of the
+// calls no method of lvtpb. In such a page, Mount runs again when a live
+// list or the rows of Records.Find change, and an action answers with the
+// change that it wrote. So set each field that Mount owns at each run. The
+// app does not start if a method of the
 // controller takes the state of a different page.
 //
 // PocketBase moved off GitHub, so its module path is

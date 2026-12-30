@@ -615,7 +615,7 @@ func (c *authController) SignUp(st State, ctx *livetemplate.Context) (State, err
 		return st, err
 	}
 	email := strings.TrimSpace(ctx.GetString("email"))
-	_, err = c.s.writeRecord(ctx.Request(), nil, http.MethodPost, col.Name, "", map[string]any{
+	_, err = c.s.writeRecord(Records{from: ctx.Request(), ctx: ctx}, http.MethodPost, col.Name, "", map[string]any{
 		"email":           email,
 		"password":        password,
 		"passwordConfirm": password,

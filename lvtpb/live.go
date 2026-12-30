@@ -142,6 +142,9 @@ func (p *pageBase) load(st *State, ctx *livetemplate.Context) error {
 	if err := ctx.Subscribe(remountTopic(p.name)); err != nil {
 		return err
 	}
+	if auth != nil && p.self.ownState() {
+		livetemplate.Reads(ctx, p.s.userSet, "id", auth.Id)
+	}
 	for _, src := range p.sources() {
 		src = bind(src, st.Params)
 		if err := p.show(ctx, st, src, auth, p.s.window(src, *st)); err != nil {
@@ -171,9 +174,20 @@ func (s *server) mount(st State, r *http.Request) State {
 // the list's stream, or starts it again for a new n. The page reads its
 // own rows, under the rules and as the user of this moment, and then
 // shares the list with the user's other open pages that show it (liveList).
+//
+// A page with a state of its own has no stream: Mount reads the list, and
+// runs again when it changes (visit.find).
 func (p *pageBase) show(ctx *livetemplate.Context, st *State, src source, auth *core.Record, n int) error {
 	capped := n >= p.s.cfg.MaxRows
-	rows, more, err := p.s.readWindow(src, auth, n)
+	var rows []Row
+	var more bool
+	var err error
+	if p.self.ownState() {
+		rows, more, err = visitOf(ctx).find(ctx, src, auth, n)
+		rows = copyRows(rows)
+	} else {
+		rows, more, err = p.s.readWindow(src, auth, n)
+	}
 	if err != nil {
 		// The error can name the rule; the visitor gets a plain message.
 		p.s.app.Logger().Error("lvtpb: read live rows", "list", src.name, "error", err)
@@ -189,13 +203,20 @@ func (p *pageBase) show(ctx *livetemplate.Context, st *State, src source, auth *
 	if src.pageSize > 0 {
 		st.Shown[src.name] = n
 	}
+	if p.self.ownState() {
+		return nil
+	}
 	seat := newListSeat()
 	start := func() (*liveClient, []Row) {
 		c := newLiveClient(src, auth, rows)
 		c.window, c.more, c.capped = n, more, capped
 		return c, rows
 	}
-	p.self.listen(ctx, src.name, p.s.join(listKey(src, auth, n), seat, rows, showMore, start), seat)
+	livetemplate.Stream(ctx, "live:"+src.name, p.s.join(listKey(src, auth, n), seat, rows, showMore, start), func(st State, _ wakeup) (State, error) {
+		st.initMaps()
+		st.Live[src.name], st.More[src.name] = seat.rows()
+		return st, nil
+	})
 	return nil
 }
 
@@ -226,8 +247,21 @@ func (p *pageBase) showMore(st *State, ctx *livetemplate.Context) error {
 		return fmt.Errorf("lvtpb: %q is not a list with a page size on this page", name)
 	}
 	src := bind(srcs[i], p.pathParams(ctx.ConnectRequest()))
-	n := min(p.s.window(src, *st)+src.pageSize, p.s.cfg.MaxRows)
-	return p.show(ctx, st, src, p.s.pageUser(ctx), n)
+	shows := p.s.window(src, *st)
+	n := min(shows+src.pageSize, p.s.cfg.MaxRows)
+	auth := p.s.pageUser(ctx)
+	if p.self.ownState() {
+		// Mount reads the longer list, before the answer.
+		l, _, err := visitOf(ctx).seat(ctx, src, auth, shows)
+		if err != nil {
+			return err
+		}
+		st.initMaps()
+		st.Shown[src.name] = n
+		livetemplate.Changed(ctx, l.set)
+		return nil
+	}
+	return p.show(ctx, st, src, auth, n)
 }
 
 // checkLiveRule refuses a rule that reads the request's headers, query or
@@ -280,28 +314,46 @@ func (s *server) window(src source, st State) int {
 	return min(max(st.Shown[src.name], src.pageSize), s.cfg.MaxRows)
 }
 
+// ruleError is a rule, a filter or a collection that a list cannot use. Any
+// other error of a read comes from the database.
+type ruleError struct{ error }
+
+func (e ruleError) Unwrap() error { return e.error }
+
+// query is the read of src for auth, without a limit, or nil when only a
+// superuser may list the collection.
+func (s *server) query(src source, auth *core.Record) (*dbx.SelectQuery, error) {
+	if err := checkLiveRule(src.col, "list", src.col.ListRule); err != nil {
+		return nil, ruleError{err}
+	}
+	// checkQueries checked the paths at startup; this catches a view rule
+	// changed in the dashboard since.
+	if _, err := s.expandCollections(src.col, src.expand); err != nil {
+		return nil, ruleError{err}
+	}
+	q := s.app.RecordQuery(src.col)
+	allowed, err := s.narrow(q, src, requestInfo(auth), src.col.ListRule)
+	if err != nil {
+		return nil, ruleError{err}
+	}
+	if !allowed {
+		return nil, nil
+	}
+	return q, nil
+}
+
 // find is read with a row limit (0 means no limit), and only the given
 // ids when there are any.
 func (s *server) find(src source, auth *core.Record, limit int, ids ...string) ([]Row, error) {
 	src, err := s.current(src)
 	if err != nil {
-		return nil, err
+		return nil, ruleError{err}
 	}
-	if err := checkLiveRule(src.col, "list", src.col.ListRule); err != nil {
-		return nil, err
-	}
-	// checkQueries checked the paths at startup; this catches a view rule
-	// changed in the dashboard since.
-	if _, err := s.expandCollections(src.col, src.expand); err != nil {
-		return nil, err
-	}
-	info := requestInfo(auth)
-	q := s.app.RecordQuery(src.col)
-	allowed, err := s.narrow(q, src, info, src.col.ListRule)
+	q, err := s.query(src, auth)
 	if err != nil {
 		return nil, err
 	}
-	if !allowed {
+	if q == nil {
 		return []Row{}, nil
 	}
 	if len(ids) > 0 {
@@ -381,36 +433,21 @@ func (s *server) subscribe(c *liveClient) func(context.Context) (<-chan wakeup, 
 			c.tokenKey = c.auth.TokenKey()
 			c.secret = c.auth.Collection().AuthToken.Secret
 		}
-		// The hooks read routed, must, relatedCols and sourceCols without a
-		// lock, so they are set before the client is registered and never
-		// change.
-		if topic := c.src.topic(); topic != "" {
+		// The hooks read routed without a lock, so it is set before the
+		// client is registered and never changes. The broker sends its
+		// messages from goroutines of its own, so a list that Mount reads is
+		// routed too: a Mount after a write must find the change waiting.
+		if topic := c.src.topic(); topic != "" && !c.mounted {
 			c.Subscribe(topic)
 		} else {
-			c.routed, c.must = true, c.src.equalTerms()
+			c.routed = true
 		}
-		related, err := s.expandCollections(c.src.col, c.src.expand)
+		watch, err := s.watchOf(c.src, c.auth)
 		if err != nil {
 			return nil, err
 		}
-		c.relatedCols = map[string]bool{}
-		for _, col := range related {
-			c.relatedCols[col.Id] = true
-		}
-		// PocketBase sends no event for a view, so a change to a record in
-		// a collection that the view reads reads the view again.
-		if c.src.col.IsView() {
-			c.sourceCols = map[string]bool{}
-			sources, err := s.viewSources(c.src.col)
-			if err != nil {
-				return nil, err
-			}
-			for _, col := range sources {
-				c.sourceCols[col.Id] = true
-			}
-			if len(sources) == 0 {
-				s.app.Logger().Warn("lvtpb: found no collection that a view reads; its page will not update", "view", c.src.col.Name)
-			}
+		if c.src.col.IsView() && len(watch.sources) == 0 {
+			s.app.Logger().Warn("lvtpb: found no collection that a view reads; its page will not update", "view", c.src.col.Name)
 		}
 		// A routed list stays out of the broker: the broker would look at
 		// it on every write to any collection and never send it a thing.
@@ -418,12 +455,12 @@ func (s *server) subscribe(c *liveClient) func(context.Context) (<-chan wakeup, 
 		if !c.routed {
 			broker.Register(c)
 		}
-		s.live.register(c)
+		s.live.register(c, watch)
 		// Changes between Mount's read and now reached no page: read the
 		// user and the whole list once more, now that changes do reach
 		// this one.
 		s.reloadUser(c)
-		c.resyncAll()
+		c.resyncAll(nil)
 		context.AfterFunc(ctx, func() {
 			if !c.routed {
 				broker.Unregister(c.Id())
@@ -474,29 +511,62 @@ func (s *server) viewSources(view *core.Collection) ([]*core.Collection, error) 
 // stay in order.
 //
 // A read that fails hides the rows it was for: the page must not keep
-// showing rows it could not check. The error goes to the server log.
+// showing rows it could not check. The error goes to the server log. A list
+// that Mount reads can keep them, see keeps.
 func (s *server) recheck(c *liveClient, rows []Row) []Row {
+	c.err = nil
 	ids, gone, full := c.take()
 	if full {
-		return s.readAgain(c)
+		return s.readAgain(c, rows)
 	}
 	if len(ids)+len(gone) == 0 {
 		return rows
 	}
+	sorted, onlyNew := c.src.sort != "", len(c.unseen) == len(ids)+len(gone)
+	if sorted && !onlyNew {
+		return s.readAgain(c, rows)
+	}
+	isNew := func(row Row) bool { return c.unseen[rowID(row)] }
+	// A record that a change brings into the list can be older than the rows
+	// that the list has. The last row, read with it, shows its place.
+	last := ""
+	if !sorted && len(rows) > 0 && len(c.unseen) > 0 {
+		last = rowID(rows[len(rows)-1])
+	}
 	var found []Row
 	if len(ids) > 0 {
 		var err error
-		if found, err = s.find(c.src, c.user(), 0, ids...); err != nil {
+		if found, err = s.find(c.src, c.user(), 0, withID(ids, last)...); err != nil {
 			s.app.Logger().Error("lvtpb: recheck live rows", "list", c.src.name, "error", err)
-			found = nil
+			if s.keeps(c, err) {
+				return rows
+			}
+			found, last = nil, ""
 		}
 	}
+	switch joins := slices.ContainsFunc(found, isNew); {
+	case !joins && onlyNew:
+		c.release()
+		return rows
+	case joins && sorted:
+		return s.readAgain(c, rows)
+	case joins && last != "":
+		end := slices.IndexFunc(found, func(row Row) bool { return rowID(row) == last })
+		if end < 0 || slices.ContainsFunc(found[:end], isNew) {
+			return s.readAgain(c, rows)
+		}
+	}
+	// New rows join in the order of the read.
+	var checked []string
+	for _, row := range found {
+		checked = append(checked, rowID(row))
+	}
 	before := len(rows)
-	rows, dropped := applyRecheck(rows, slices.Concat(ids, gone), found, c.windowSize(s.cfg.MaxRows))
+	rows, dropped := applyRecheck(rows, slices.Concat(checked, ids, gone), found, c.windowSize(s.cfg.MaxRows))
 	if c.rowsBeyond() && len(rows) < before {
 		// A row left a list that has rows beyond its window: the next one
 		// moves in.
-		return s.readAgain(c)
+		return s.readAgain(c, rows)
 	}
 	if dropped {
 		c.setMore(true)
@@ -505,21 +575,59 @@ func (s *server) recheck(c *liveClient, rows []Row) []Row {
 	return rows
 }
 
+func rowID(row Row) string {
+	id, _ := row["id"].(string)
+	return id
+}
+
+// withID returns ids with id too.
+func withID(ids []string, id string) []string {
+	if id == "" || slices.Contains(ids, id) {
+		return ids
+	}
+	return append(slices.Clone(ids), id)
+}
+
 // readAgain reads c's whole window again. It marks the read first, so a
 // change during it to a row that is moving in is queued (holds), and hold
-// clears the mark.
-func (s *server) readAgain(c *liveClient) []Row {
+// clears the mark. rows are the rows that c has.
+func (s *server) readAgain(c *liveClient, rows []Row) []Row {
 	c.mu.Lock()
 	c.reading = true
 	c.mu.Unlock()
-	fresh, more, err := s.readWindow(c.src, c.user(), c.windowSize(s.cfg.MaxRows))
+	err := s.rewatch(c)
+	var fresh []Row
+	var more bool
+	if err == nil {
+		fresh, more, err = s.readWindow(c.src, c.user(), c.windowSize(s.cfg.MaxRows))
+	}
 	if err != nil {
 		s.app.Logger().Error("lvtpb: read live rows", "list", c.src.name, "error", err)
+		if s.keeps(c, err) {
+			return rows
+		}
 		fresh, more = []Row{}, false
 	}
 	c.hold(fresh)
 	c.setMore(more)
 	return fresh
+}
+
+// keeps reports whether c keeps its rows after a read that failed with err,
+// and notes the error. Only a list that Mount reads does, and only while the
+// database does not answer: its Mount gets the error, the page keeps its
+// data, and core tries again. If a rule changed since the last read, the
+// rows go.
+func (s *server) keeps(c *liveClient, err error) bool {
+	c.err = err
+	now, _ := s.current(c.src)
+	if c.list == nil || errors.As(err, new(ruleError)) || now.col != c.watch.col {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.all, c.reading, c.inflight = true, false, nil // no wake: the next Mount reads
+	return true
 }
 
 // applyRecheck applies a recheck of ids to rows: found holds the ids that
@@ -562,19 +670,22 @@ func applyRecheck(rows []Row, ids []string, found []Row, maxRows int) (_ []Row, 
 type liveClient struct {
 	*subscriptions.DefaultClient // made by subscribe
 	src                          source
-	auth                         *core.Record    // the user at Mount; user() is the user now
-	relatedCols                  map[string]bool // collections the expand paths reach; set by subscribe
-	routed                       bool            // the hooks, not the broker, tell of new and changed records; set by subscribe
-	must                         []equalTerm     // for a routed list: what the filter requires of a row; set by subscribe
-	sourceCols                   map[string]bool // for a view: the collections its query reads; set by subscribe
+	auth                         *core.Record // the user at Mount; user() is the user now
+	routed                       bool         // the hooks, not the broker, tell of new and changed records; set by subscribe
+	mounted                      bool         // Mount reads the list
+	list                         *liveList    // for a list that Mount reads; set by openList
+	watch                        watch        // what the hooks look for; the mu of server.live guards it
+	err                          error        // of the last read; only the goroutine that reads the list uses it
 
 	kick     chan wakeup // holds at most one wake-up; the ids wait in pending
 	mu       sync.Mutex
 	pending  map[string]bool     // id -> deleted, so a deleted row needs no read
 	all      bool                // read the whole list, not just pending
+	causes   []*write            // behind what waits; nil is a write of no page
 	held     map[string]bool     // ids of the rows the page shows, or is reading
 	related  map[string][]string // related record id -> ids of the rows that point at it
 	inflight []string            // ids of the rows being read now
+	unseen   map[string]bool     // ids that the last take gave, and that were not held
 	reading  bool                // a read of the whole list is running
 	window   int                 // the most rows the page shows; 0 means Config.MaxRows
 	capped   bool                // the window is Config.MaxRows: show-more can show no more
@@ -611,7 +722,7 @@ func (c *liveClient) Send(m subscriptions.Message) {
 // mayShow reports whether rec can be a row of a routed list. It is false
 // only when rec differs from a value the list's filter requires.
 func (c *liveClient) mayShow(rec *core.Record) bool {
-	for _, term := range c.must {
+	for _, term := range c.watch.must {
 		if rec.GetString(term.field) != term.value {
 			return false
 		}
@@ -620,10 +731,36 @@ func (c *liveClient) mayShow(rec *core.Record) bool {
 }
 
 // signal queues a recheck of id; deleted says the record is gone for good.
-func (c *liveClient) signal(id string, deleted bool) {
+// by is the write of a page behind it, or nil.
+func (c *liveClient) signal(id string, deleted bool, by *write) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.causedBy(by)
 	c.queue(id, deleted)
+}
+
+// causedBy notes the write behind the change that the caller queues. The
+// caller holds mu.
+func (c *liveClient) causedBy(by *write) {
+	if c.list == nil {
+		return
+	}
+	if !slices.Contains(c.causes, by) {
+		c.causes = append(c.causes, by)
+	}
+	by.touch(c)
+}
+
+// takeCauses returns the writes behind what waits, and whether anything
+// waits. The caller reads it next.
+func (c *liveClient) takeCauses() (why []*write, waits bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.all && len(c.pending) == 0 {
+		return nil, false
+	}
+	why, c.causes = c.causes, nil
+	return why, true
 }
 
 // queue adds id to pending and wakes the page. The caller holds mu.
@@ -637,23 +774,26 @@ func (c *liveClient) queue(id string, deleted bool) {
 // loses its expand. The rows being read now may point at id with values
 // the map does not have yet, so they are read again; during a read of the
 // whole list, the whole list is.
-func (c *liveClient) signalRelated(id string) {
+func (c *liveClient) signalRelated(id string, by *write) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.reading {
+		c.causedBy(by)
 		c.all = true
 		c.wake()
 		return
 	}
 	for _, row := range slices.Concat(c.related[id], c.inflight) {
+		c.causedBy(by)
 		c.queue(row, false)
 	}
 }
 
 // resyncAll queues a read of the whole list.
-func (c *liveClient) resyncAll() {
+func (c *liveClient) resyncAll(by *write) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.causedBy(by)
 	c.all = true
 	c.wake()
 }
@@ -667,16 +807,25 @@ func (c *liveClient) wake() {
 	}
 }
 
+// maxRecheck is how many rows a list rechecks by id. With more, it reads
+// itself again, because SQLite limits the values of one query.
+const maxRecheck = 1000
+
 // take returns the ids waiting for a read, the ids deleted for good, and
-// whether to read the whole list (always, for a sorted list), and clears
-// them. What the page is about to read counts as held from here on, so a
+// whether to read the whole list, and clears them. A sorted list is read as
+// a whole. But a routed one also hears of records that it does not show, so
+// recheck looks at those first. What the page is about to read counts as held from here on, so a
 // change during the read queues another recheck and the read cannot keep a
 // row that the change hid.
 func (c *liveClient) take() (ids, gone []string, full bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	full = c.all || (c.src.sort != "" && len(c.pending) > 0)
+	full = c.all || len(c.pending) > maxRecheck || len(c.pending) > 0 && (c.watch.timed || c.src.sort != "" && !c.routed)
+	c.unseen = map[string]bool{}
 	for id, deleted := range c.pending {
+		if !c.held[id] {
+			c.unseen[id] = true
+		}
 		if deleted {
 			gone = append(gone, id)
 		} else {
@@ -724,6 +873,16 @@ func (c *liveClient) holds(id string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.reading || c.held[id]
+}
+
+// release ends a read of ids that the list does not show.
+func (c *liveClient) release() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for id := range c.unseen {
+		delete(c.held, id)
+	}
+	c.inflight = nil
 }
 
 // hold records the rows the page shows after a read, and the related

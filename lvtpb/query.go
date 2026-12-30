@@ -125,29 +125,37 @@ func (src source) routed() bool {
 type equalTerm struct{ field, value string }
 
 // equalTerms returns the terms of src's filter that a record can be
-// checked against without a query: field = 'text' at the top of a filter
-// that joins its terms with && only, for a field that holds one plain text
-// value. A record that differs from one of them is not a row of the list;
-// a record that agrees with all of them may be, and the list reads it to
-// find out. A filter of another shape gives no terms.
+// checked against without a query, see the function of that name.
 //
 // The filter is bound and parsed as PocketBase does it (search.FilterData),
 // so each value is the one that PocketBase compares with.
 func (src source) equalTerms() []equalTerm {
-	if src.filter == "" {
-		return nil
-	}
 	var bound []string
 	for _, params := range src.params {
 		for name, value := range params {
-			text, ok := value.(string)
-			if !ok {
-				return nil
+			text := "0" // a value that is not text gives no term
+			if v, ok := value.(string); ok {
+				text = strconv.Quote(v)
 			}
-			bound = append(bound, "{:"+name+"}", strconv.Quote(text))
+			bound = append(bound, "{:"+name+"}", text)
 		}
 	}
-	groups, err := fexpr.Parse(strings.NewReplacer(bound...).Replace(src.filter))
+	return equalTerms(src.col, strings.NewReplacer(bound...).Replace(src.filter), "")
+}
+
+// equalTerms returns the terms of a filter or a rule of col that a record
+// can be checked against without a query: field = 'text' at the top of a
+// filter that joins its terms with && only, for a field that holds one plain
+// text value. A record that differs from one of them is not a row of the
+// list; a record that agrees with all of them may be, and the list reads it
+// to find out. A filter of another shape gives no terms.
+//
+// user is the value of @request.auth.id in a rule, or "" when there is none.
+func equalTerms(col *core.Collection, filter, user string) []equalTerm {
+	if filter == "" {
+		return nil
+	}
+	groups, err := fexpr.Parse(filter)
 	if err != nil {
 		return nil
 	}
@@ -161,14 +169,31 @@ func (src source) equalTerms() []equalTerm {
 			continue
 		}
 		field, value := e.Left, e.Right
-		if field.Type != fexpr.TokenIdentifier {
+		if field.Type != fexpr.TokenIdentifier || field.Literal == "@request.auth.id" {
 			field, value = value, field
 		}
-		if field.Type == fexpr.TokenIdentifier && value.Type == fexpr.TokenText && holdsPlainText(src.col.Fields.GetByName(field.Literal)) {
+		if user != "" && value.Type == fexpr.TokenIdentifier && value.Literal == "@request.auth.id" {
+			value = fexpr.Token{Type: fexpr.TokenText, Literal: user}
+		}
+		if field.Type == fexpr.TokenIdentifier && value.Type == fexpr.TokenText && holdsPlainText(col.Fields.GetByName(field.Literal)) {
 			terms = append(terms, equalTerm{field: field.Literal, value: value.Literal})
 		}
 	}
 	return terms
+}
+
+// macros finds each @name in a filter or a rule that is not in a text.
+var macros = regexp.MustCompile(`'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|@(\w+)`)
+
+// usesTime reports whether a filter or a rule has a value that changes with
+// the time, such as @now.
+func usesTime(filter string) bool {
+	for _, m := range macros.FindAllStringSubmatch(filter, -1) {
+		if m[1] != "" && m[1] != "request" && m[1] != "collection" {
+			return true
+		}
+	}
+	return false
 }
 
 // holdsPlainText reports whether f stores one text value that SQLite

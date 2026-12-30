@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 
@@ -21,14 +22,17 @@ type ownState struct {
 	State
 	Open  string
 	Later string
-	Runs  int
+	Word  string
 }
 
-type ownPage struct{ PageOf[ownState] }
+type ownPage struct {
+	PageOf[ownState]
+	word atomic.Value
+}
 
 func (c *ownPage) Mount(s ownState, ctx *livetemplate.Context) (ownState, error) {
 	livetemplate.Reads(ctx, "own-state")
-	s.Runs++
+	s.Word, _ = c.word.Load().(string)
 	livetemplate.Async(ctx, func(ctx context.Context) (string, error) {
 		return fmt.Sprintf("page=%v", visitOf(ctx) != nil), nil
 	}, func(s ownState, later string, err error) (ownState, error) {
@@ -43,7 +47,7 @@ func (c *ownPage) Show(s ownState, ctx *livetemplate.Context) (ownState, error) 
 	return s, nil
 }
 
-const ownText = `{{define "title"}}Own{{end}}{{define "page"}}<p>{{if .Auth}}as-{{.Auth.username}}{{else}}visitor{{end}}</p><p>open-{{.Open}}</p><p>later-{{.Later}}</p><p>runs-{{.Runs}}</p><ul>{{range .Live.race_tasks}}<li data-key="{{.id}}">{{.title}}</li>{{end}}</ul>{{end}}`
+const ownText = `{{define "title"}}Own{{end}}{{define "page"}}<p>{{if .Auth}}as-{{.Auth.username}}{{else}}visitor{{end}}</p><p>open-{{.Open}}</p><p>later-{{.Later}}</p><p>word-{{.Word}}</p><ul>{{range .Live.race_tasks}}<li data-key="{{.id}}">{{.title}}</li>{{end}}</ul>{{end}}`
 
 func ownConfig(ctrl any) func(*Config) {
 	return func(cfg *Config) {
@@ -101,7 +105,8 @@ func (b *boardServer) openRules(t *testing.T) *core.Collection {
 // TestPageOwnState: a page whose state has fields of the app gets its user,
 // its lists and lvtpb's actions, and its Mount calls no method of lvtpb.
 func TestPageOwnState(t *testing.T) {
-	b := newBoardServer(t, "users", ownConfig(&ownPage{}))
+	own := &ownPage{}
+	b := newBoardServer(t, "users", ownConfig(own))
 	b.openRules(t)
 	user, token := b.user(t)
 	name := "as-" + user.GetString("username")
@@ -124,10 +129,12 @@ func TestPageOwnState(t *testing.T) {
 	frameWith(t, page.frames, "milk", "the built-in create")
 
 	// A refresh and a link run Mount again: the user and the rows stay.
+	own.word.Store("refreshed")
 	livetemplate.Changed(t.Context(), "own-state")
-	frameWith(t, page.frames, `"2"`, "a refresh")
+	frameWith(t, page.frames, "refreshed", "a refresh")
+	own.word.Store("followed")
 	page.act(t, `{"action":"__navigate__","data":{}}`)
-	frameWith(t, page.frames, `"3"`, "a link")
+	frameWith(t, page.frames, "followed", "a link")
 	rec, err := b.app.FindFirstRecordByData("race_tasks", "title", "milk")
 	if err != nil {
 		t.Fatal(err)
@@ -236,7 +243,7 @@ func TestMountWritesFirst(t *testing.T) {
 	for name, ctrl := range map[string]any{"own state": &writesFirst{}, "plain": &writesFirstPlain{}} {
 		t.Run(name, func(t *testing.T) {
 			b := newBoardServer(t, "users", ownConfig(ctrl), func(cfg *Config) {
-				cfg.Pages = fstest.MapFS{"race_tasks.tmpl": {Data: []byte(strings.ReplaceAll(text, "{{.Runs}}", ""))}}
+				cfg.Pages = fstest.MapFS{"race_tasks.tmpl": {Data: []byte(strings.ReplaceAll(text, "{{.Word}}", ""))}}
 			})
 			b.openRules(t)
 			_, token := b.user(t)

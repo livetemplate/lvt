@@ -234,6 +234,10 @@ type server struct {
 	live liveClients
 	// writes counts the committed changes of records.
 	writes atomic.Int64
+	// writing holds the write of a page by the record that it saves.
+	writing sync.Map
+	// userSet is the set of Reads for the users of this app.
+	userSet string
 	// lists holds the live lists that are open, each shared by its pages.
 	lists liveLists
 	// secrets holds, by the id of an auth collection, the token secret
@@ -334,7 +338,7 @@ func newServer(app core.App, cfg Config) (*server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &server{app: app, cfg: cfg, pages: pages, messages: messages, origins: env.AllowedOrigins, handlers: map[string]livetemplate.LiveHandler{}}
+	s := &server{app: app, cfg: cfg, pages: pages, messages: messages, origins: env.AllowedOrigins, userSet: fmt.Sprint("lvtpb/", listSets.Add(1)), handlers: map[string]livetemplate.LiveHandler{}}
 	s.auth = livetemplate.NewCookieAuthenticator(cfg.CookieName, s.lookupToken)
 	if s.notFoundPage, err = s.parse("not-found", livetemplate.WithStaticPage()); err != nil {
 		return nil, err
@@ -472,6 +476,7 @@ func (s *server) serve(key, page string, ctrl any) (func(*core.RequestEvent) err
 				return s.notFound(e)
 			}
 			v := &visit{p: pg, r: e.Request}
+			defer v.close()
 			e.Request = e.Request.WithContext(context.WithValue(e.Request.Context(), visitKey{}, v))
 		}
 		s.answer(h, e)

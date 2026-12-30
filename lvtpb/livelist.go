@@ -5,12 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"slices"
 	"sync"
 	"sync/atomic"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"github.com/livetemplate/livetemplate"
 )
 
 // liveList is one live list as one user sees it. The user's open pages
@@ -20,9 +22,17 @@ import (
 //
 // The list has one liveClient. Its goroutine rechecks the rows on each
 // wake-up and tells the pages only when the rows are different afterwards.
+// It wakes the Stream of each page. For a list that Mount reads (visit.find),
+// it calls Changed instead, and core runs Mount of those pages.
 type liveList struct {
 	c    *liveClient
 	stop context.CancelFunc // ends the list; the last page to leave calls it
+	set  string             // the set of Reads and Changed, or "" for a list whose pages have a Stream
+
+	work   sync.Mutex // held during a read, and before mu
+	found  []Row      // of the last read; recheck changes it in place
+	read   bool       // a Mount can have its rows
+	failed bool       // the last read did not work, and the pages know it
 
 	mu      sync.Mutex
 	rows    []Row  // as of the last read; replaced, never changed in place
@@ -64,7 +74,7 @@ func (seat *listSeat) wake() {
 //
 // Lock order: mu, then a list's mu. Code that holds a list's mu does not
 // take mu, and neither lock is held while a page is woken or a record is
-// read.
+// read. A list's work is held during its read, and mu is not taken then.
 type liveLists struct {
 	mu sync.Mutex
 	m  map[string]*liveList
@@ -139,23 +149,32 @@ func (s *server) join(key string, seat *listSeat, rows []Row, more bool, start f
 			if s.reloadUser(l.c) {
 				ls.retire([]*liveClient{l.c})
 			}
-			l.c.resyncAll()
+			l.c.resyncAll(nil)
 		}
-		context.AfterFunc(ctx, func() {
-			ls.mu.Lock()
-			defer ls.mu.Unlock()
-			l.mu.Lock()
-			delete(l.seats, seat)
-			empty := len(l.seats) == 0
-			l.mu.Unlock()
-			if empty {
-				if ls.m[key] == l {
-					delete(ls.m, key)
-				}
-				l.stop()
-			}
-		})
+		context.AfterFunc(ctx, func() { ls.leave(key, l, seat) })
 		return seat.kick, nil
+	}
+}
+
+// leave gives up a seat at the list l of key. The last page to leave closes
+// the list.
+func (ls *liveLists) leave(key string, l *liveList, seat *listSeat) {
+	ls.mu.Lock()
+	l.mu.Lock()
+	delete(l.seats, seat)
+	empty := len(l.seats) == 0
+	l.mu.Unlock()
+	if empty {
+		if ls.m[key] == l {
+			delete(ls.m, key)
+		}
+		l.stop()
+	}
+	ls.mu.Unlock()
+	if empty && l.set != "" {
+		// A post over HTTP runs Mount for the open page of its session, and
+		// its lists close with it. That page must open its own again.
+		livetemplate.Changed(context.Background(), l.set)
 	}
 }
 
@@ -233,40 +252,77 @@ func (ls *liveLists) retire(cs []*liveClient) {
 // under the list's mu.
 func (s *server) openList(c *liveClient, rows []Row) (*liveList, uint64, error) {
 	ctx, stop := context.WithCancel(context.Background())
+	first := s.lists.versions.Add(1)
+	l := &liveList{c: c, stop: stop, rows: copyRows(rows), more: c.hasMore(), version: first, seats: map[*listSeat]struct{}{}}
+	l.found = slices.Clone(l.rows)
+	if c.mounted {
+		l.set, c.list = fmt.Sprint("lvtpb/", listSets.Add(1)), l
+	}
 	kicks, err := s.subscribe(c)(ctx)
 	if err != nil {
 		stop()
 		return nil, 0, err
 	}
-	first := s.lists.versions.Add(1)
-	l := &liveList{c: c, stop: stop, rows: copyRows(rows), more: c.hasMore(), version: first, seats: map[*listSeat]struct{}{}}
 	go l.run(ctx, s, kicks)
 	return l, first, nil
 }
 
+// listSets numbers the lists of every app of the process, because core has
+// one index of sets for all of them.
+var listSets atomic.Uint64
+
 // run rechecks the rows on each wake-up of the list's client, until the
 // last page leaves.
 func (l *liveList) run(ctx context.Context, s *server, kicks <-chan wakeup) {
-	rows := slices.Clone(l.rows) // recheck changes this slice in place
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-kicks:
-			rows = s.recheck(l.c, rows)
-			l.publish(rows, &s.lists.versions)
+			_ = l.refresh(s)
 		}
 	}
+}
+
+// refresh reads the changes that the list has waiting, and tells the pages.
+// After it, the list has each change that was waiting when it began, also
+// if another goroutine reads them.
+//
+// core gets the page behind each change: an action then has its own change
+// in its answer, and a Mount that at each run changes what it reads stops.
+func (l *liveList) refresh(s *server) error {
+	l.work.Lock()
+	defer l.work.Unlock()
+	why, waits := l.c.takeCauses()
+	if !waits {
+		return nil
+	}
+	l.found = s.recheck(l.c, l.found)
+	changed := l.publish(l.found, &s.lists.versions)
+	if l.set == "" {
+		return nil
+	}
+	err := l.c.err
+	news := l.read && (changed || err != nil && !l.failed)
+	l.read, l.failed = true, err != nil
+	if news {
+		for _, w := range why {
+			livetemplate.Changed(w.context(), l.set)
+		}
+	}
+	return err
 }
 
 // publish makes rows the list's rows and wakes the pages that do not have
 // them: every page when the rows are new, else only a page that joined
 // with other rows. A page is woken once for a version, however long it
 // takes to render it: a second wake-up would render the same rows again.
-func (l *liveList) publish(rows []Row, versions *atomic.Uint64) {
+// It reports whether the rows are new.
+func (l *liveList) publish(rows []Row, versions *atomic.Uint64) bool {
 	more := l.c.hasMore()
 	l.mu.Lock()
-	if more != l.more || !sameRows(l.rows, rows) {
+	changed := more != l.more || !sameRows(l.rows, rows)
+	if changed {
 		l.rows, l.more = slices.Clone(rows), more
 		l.version = versions.Add(1)
 	}
@@ -281,6 +337,7 @@ func (l *liveList) publish(rows []Row, versions *atomic.Uint64) {
 	for _, seat := range behind {
 		seat.wake()
 	}
+	return changed
 }
 
 // sameRows reports whether a and b are the same rows in the same order. No
