@@ -89,8 +89,9 @@ type source struct {
 	params   []dbx.Params // placeholder values for filter
 	sort     string
 	expand   []string
-	pageSize int  // 0: one window of Config.MaxRows rows
-	required bool // the page is a 404 when this list is empty
+	pageSize int      // 0: one window of Config.MaxRows rows
+	required bool     // the page is a 404 when this list is empty
+	tx       core.App // the transaction that reads it, or nil
 }
 
 // topic is the broker subscription of src, or "" when the list takes its
@@ -269,7 +270,7 @@ func pageQueries(text []byte, all Queries, own string) map[string]*QueryDef {
 // the query joins it once. Two resolvers would each join it under the same
 // alias, and SQLite refuses the column as ambiguous.
 func (s *server) narrow(q *dbx.SelectQuery, src source, info *core.RequestInfo, rule *string) (allowed bool, err error) {
-	resolver := core.NewRecordFieldResolver(s.app, src.col, info, true)
+	resolver := core.NewRecordFieldResolver(s.appOf(src), src.col, info, true)
 	if !info.HasSuperuserAuth() {
 		if rule == nil {
 			return false, nil
@@ -347,6 +348,14 @@ func (s *server) expandCollections(col *core.Collection, paths []string) ([]*cor
 		}
 	}
 	return out, nil
+}
+
+// appOf is the app that reads src.
+func (s *server) appOf(src source) core.App {
+	if src.tx != nil {
+		return src.tx
+	}
+	return s.app
 }
 
 // current returns src with the collection as it is now, so a rule changed

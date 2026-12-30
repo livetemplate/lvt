@@ -358,6 +358,7 @@ func (s *server) appPages() ([]string, error) {
 
 func (s *server) bindRoutes(se *core.ServeEvent) error {
 	se.Router.BindFunc(hideSecrets)
+	se.Router.Bind(useTransaction())
 	names, err := s.appPages()
 	if err != nil {
 		se.App.Logger().Error("lvtpb: list pages", "error", err)

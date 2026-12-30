@@ -201,6 +201,11 @@ func (v *visit) leave(old func(*mountSeat) bool) {
 // write is one write of a page. PocketBase's hooks get it with the request.
 type write struct {
 	ctx context.Context // of the page
+	tx  core.App        // its transaction, or nil
+
+	// saved is the record of a write in a transaction, as JSON. PocketBase
+	// answers such a request only at the end of the transaction.
+	saved []byte
 
 	mu      sync.Mutex
 	touched []*liveClient // the lists that wait because of it

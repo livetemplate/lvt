@@ -1,6 +1,7 @@
 package lvtpb
 
 import (
+	"encoding/json"
 	"math"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
@@ -63,7 +64,20 @@ func (s *server) bindHooks() {
 	link := func(e *core.RecordRequestEvent) error {
 		if w, ok := e.Request.Context().Value(writeKey{}).(*write); ok {
 			s.writing.Store(e.Record, w)
-			defer s.writing.Delete(e.Record)
+			err := e.Next()
+			if err != nil || w.tx == nil {
+				s.writing.Delete(e.Record)
+				return err
+			}
+			if w.saved, err = json.Marshal(e.Record); err != nil {
+				return err
+			}
+			// The hooks above run at the end of the transaction, before this.
+			w.tx.TxInfo().OnComplete(func(error) error {
+				s.writing.Delete(e.Record)
+				return nil
+			})
+			return nil
 		}
 		return e.Next()
 	}

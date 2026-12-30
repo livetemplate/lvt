@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **lvtpb: a page can have fields of its own in its state.** Embed `lvtpb.State` in the state and `lvtpb.PageOf[TasksState]` in the controller. The user and the live lists are there before `Mount` runs. `Mount` runs again when rows change that it read with `Records.Find`. Pages with `lvtpb.Page` work as before.
 - **lvtpb: read and write records as a Go type.** `lvtpb.Table` has `Find`, `Create`, `Update` and `Delete`, with the user of the page and the rules of the collection. `Mount` runs again when the records change that `Find` gave. In an action, `Find` reads the database once.
 
+- **lvtpb: a page can write in a transaction.** Call `ctx := lvtpb.InTransaction(ctx, tx)` in `app.RunInTransaction`, and use this `ctx` with `lvtpb.Table`. For the records of `Page.As`, call `recs.InTransaction(tx)`. The pages get the changes at the end of the transaction.
+
 ### Changed
 
 - **lvtpb: a change costs less on a page with many live lists.** At most 15 lists read the database at the same time. A sorted list with more than 50 rows reads only the changed rows, if they keep their places.
@@ -21,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **lvtpb: a live list follows a second collection that its rule reads.** An example is `team.members.id ?= @request.auth.id`. A person who left the team kept the rows on an open page until the next change of a row. Now the list follows the team. The same is true for a filter, a sort order and the view rule of an expanded record.
 - **lvtpb: a live list follows all that its rules read.** In three cases, a person who lost a right kept what it had shown on an open page. The manage rule no longer names the person. The rule reads a collection with a name such as `users_role`. Or the rule has `strftime` without a time value.
 - **lvtpb: a database that does not answer signs nobody out.** The page closed and came back signed out, and it stayed so. Now the page keeps its rows and tries again. A new page gets an error until the database answers. A list in `.Live` hides its rows, and shows them again by itself.
+- **lvtpb: a write in `app.RunInTransaction` does not stop the app any more.** `Create`, `Update` and `Delete` waited for the end of the transaction that called them, and all other writes waited too. Now they give an error at once, which names `InTransaction`.
 - **lvtpb: `Records.Find` gives an error text that you can show.** Before, it could hold your filter. `errors.Unwrap` gives the cause, and the server log has it too.
 - **lvtpb: a row that joins a live list later stands in its place.** After a change of its owner, an old row came last until the next load.
 - **lvtpb: a live list stays right after more than 1,000 changes in one transaction.**

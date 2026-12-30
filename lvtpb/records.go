@@ -38,7 +38,8 @@ type Records struct {
 	auth *core.Record
 	from *http.Request // the request that opened the visitor's page or WebSocket
 	ctx  context.Context
-	err  error // the database did not answer for the user: no call works
+	tx   core.App // the transaction that the calls run in, or nil
+	err  error    // the database did not answer for the user: no call works
 }
 
 // As returns Records that act as the user of ctx. Their writes carry the
@@ -66,9 +67,9 @@ func (r Records) Find(collection, filter string, params ...dbx.Params) ([]Row, e
 	if err != nil {
 		return nil, r.s.readError(collection, err)
 	}
-	src := source{name: col.Name, col: col, filter: filter, params: params}
+	src := source{name: col.Name, col: col, filter: filter, params: params, tx: r.tx}
 	var rows []Row
-	if v := visitOf(r.ctx); v != nil && v.p.ownState() {
+	if v := visitOf(r.ctx); v != nil && v.p.ownState() && r.tx == nil {
 		_, rows, _, err = v.find(r.ctx, src, r.auth, allRows)
 		rows = copyRows(rows)
 	} else {
@@ -324,11 +325,14 @@ func formBool(v any) any {
 // the request that opened the visitor's page or WebSocket, or 127.0.0.1 when
 // there is none.
 //
-// When it returns, the lists that Mount of this page reads have the change.
-// So an action answers with it.
+// When it returns, or at the end of its transaction, the lists that Mount of
+// this page reads have the change. So an action answers with it.
 func (s *server) writeRecord(r Records, method, collection, id string, data map[string]any) (Row, error) {
 	if r.err != nil {
 		return nil, r.err
+	}
+	if r.tx == nil && inTransaction() {
+		return nil, errInTransaction
 	}
 	if err := s.checkWriteRule(method, collection); err != nil {
 		return nil, err
@@ -347,12 +351,24 @@ func (s *server) writeRecord(r Records, method, collection, id string, data map[
 	if c, ok := body.(io.Closer); ok {
 		defer c.Close() // stops the multipart writer if the route did not read it all
 	}
-	w := &write{ctx: r.ctx}
+	w := &write{ctx: r.ctx, tx: r.tx}
 	status, raw, err := s.serveRoute(context.WithValue(context.Background(), writeKey{}, w), r.from, r.auth, method, path, body, contentType)
 	if err != nil {
 		return nil, err
 	}
-	w.refresh(s)
+	if r.tx == nil {
+		w.refresh(s)
+	} else {
+		if method != http.MethodDelete && w.saved != nil {
+			raw = w.saved
+		}
+		r.tx.TxInfo().OnComplete(func(err error) error {
+			if err == nil {
+				w.refresh(s)
+			}
+			return nil
+		})
+	}
 	return writeResult(method, status, raw)
 }
 

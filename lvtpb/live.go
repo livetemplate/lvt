@@ -338,7 +338,7 @@ func (s *server) query(src source, auth *core.Record) (*dbx.SelectQuery, error) 
 	if _, err := s.expandCollections(src.col, src.expand); err != nil {
 		return nil, ruleError{err}
 	}
-	q := s.app.RecordQuery(src.col)
+	q := s.appOf(src).RecordQuery(src.col)
 	allowed, err := s.narrow(q, src, requestInfo(auth), src.col.ListRule)
 	if err != nil {
 		return nil, ruleError{err}
@@ -407,7 +407,7 @@ func (s *server) records(src source, auth *core.Record, limit int, ids ...string
 	if err := q.All(&recs); err != nil {
 		return nil, err
 	}
-	return recs, s.enrich(recs, auth, src.expand)
+	return recs, s.enrich(s.appOf(src), recs, auth, src.expand)
 }
 
 // enrich makes recs as PocketBase's API sends them to auth, through the
@@ -415,8 +415,8 @@ func (s *server) records(src source, auth *core.Record, limit int, ids ...string
 // of an auth record, and each expand path under the view rule of the
 // related collection. A live page has no request, so the event is built
 // here, with the realtime context that the first read also uses.
-func (s *server) enrich(recs []*core.Record, auth *core.Record, expand []string) error {
-	e := &core.RequestEvent{App: s.app, Auth: auth}
+func (s *server) enrich(app core.App, recs []*core.Record, auth *core.Record, expand []string) error {
+	e := &core.RequestEvent{App: app, Auth: auth}
 	e.Request = &http.Request{Method: http.MethodGet, URL: &url.URL{}, Header: http.Header{}}
 	e.Set(core.RequestEventKeyInfoContext, core.RequestInfoContextRealtime)
 	return apis.EnrichRecords(e, recs, expand...)
@@ -441,7 +441,7 @@ func (s *server) authRow(auth *core.Record) Row {
 		return nil
 	}
 	own := auth.Fresh()
-	err := s.enrich([]*core.Record{own}, auth, nil)
+	err := s.enrich(s.app, []*core.Record{own}, auth, nil)
 	var row Row
 	if err == nil {
 		row, err = toRow(own)
