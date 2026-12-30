@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
@@ -203,5 +204,61 @@ func TestGuest_SignInErrors(t *testing.T) {
 	}
 	if _, err := (&Page{pageBase{s: off}}).SignInGuest(ws); err == nil || !strings.Contains(err.Error(), "GuestCollection") {
 		t.Errorf("with no GuestCollection: %v, want an error naming it", err)
+	}
+}
+
+type plainGuestPage struct {
+	Page
+	read func(*livetemplate.Context) ([]string, error)
+}
+
+func (c *plainGuestPage) Mount(s State, ctx *livetemplate.Context) (State, error) {
+	texts, err := c.read(ctx)
+	s.Params = map[string]string{"shows": strings.Join(texts, " ")}
+	return s, err
+}
+
+// TestGuest_RecordsAfterSignIn: the Records of a new guest read and write in
+// the same request, on a page with and without a state of its own.
+func TestGuest_RecordsAfterSignIn(t *testing.T) {
+	plain, own := &plainGuestPage{}, &listPage{}
+	read := func(signIn func(*livetemplate.Context) (Records, error)) func(*livetemplate.Context) ([]string, error) {
+		return func(ctx *livetemplate.Context) ([]string, error) {
+			guest, err := signIn(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := guest.Create("race_tasks", map[string]any{"title": "from-the-guest"}); err != nil {
+				return nil, err
+			}
+			rows, err := guest.Find("race_tasks", "")
+			return titlesOf(rows), err
+		}
+	}
+	plain.read = read(func(ctx *livetemplate.Context) (Records, error) { return plain.SignInGuest(ctx) })
+	own.read = read(func(ctx *livetemplate.Context) (Records, error) { return own.SignInGuest(ctx) })
+	b := newBoardServer(t, "members", listConfig(map[string]any{"own": own, "plain": plain}), func(cfg *Config) {
+		cfg.GuestCollection = "users"
+		cfg.Pages.(fstest.MapFS)["plain.tmpl"].Data = []byte(`{{define "title"}}Plain{{end}}{{define "page"}}<p>rows[{{.Params.shows}}]</p>{{end}}`)
+	})
+	for name, change := range map[string]func(*core.Collection){
+		"users": func(col *core.Collection) {
+			col.Fields.GetByName(core.FieldNameEmail).(*core.EmailField).Required = false
+		},
+		"race_tasks": func(col *core.Collection) { col.CreateRule = types.Pointer("@request.auth.id != ''") },
+	} {
+		col, err := b.app.FindCollectionByNameOrId(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		change(col)
+		if err := b.app.Save(col); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, page := range []string{"plain", "own"} {
+		if got := b.get(t, page, ""); !strings.Contains(got, "from-the-guest") || !strings.Contains(got, "members-only") {
+			t.Errorf("the page %s of a new guest: %s", page, got)
+		}
 	}
 }

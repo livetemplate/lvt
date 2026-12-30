@@ -70,7 +70,7 @@ func (p *pageBase) SignInGuest(ctx *livetemplate.Context) (Records, error) {
 	if err := ctx.SetCookie(s.authCookie(token, int(col.AuthToken.Duration))); err != nil {
 		return Records{}, err
 	}
-	return Records{s: s, auth: guest, from: ctx.ConnectRequest()}, nil
+	return Records{s: s, auth: guest, from: ctx.ConnectRequest(), ctx: ctx}, nil
 }
 
 // ClaimLink adds a mark to the address, with the time, on each of its two
