@@ -210,6 +210,33 @@ func TestTyped(t *testing.T) {
 	frameWith(t, page.frames, "dash@renamed", "a change of the related record")
 }
 
+// TestTypedCopies: a page can change the records that Find gave it. No other
+// Find sees that, also not for a record that Find reads with them.
+func TestTypedCopies(t *testing.T) {
+	c := &listPage{}
+	c.read = func(ctx *livetemplate.Context) ([]string, error) {
+		found, err := notes.Find(ctx, notes.WithOwner)
+		for i := range found {
+			found[i].Title += "-changed"
+			if found[i].Expand.Owner != nil {
+				found[i].Expand.Owner.Username = "changed"
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+		return showNotes(notes.Find(ctx, notes.WithOwner))
+	}
+	b := newStoreApp(t, ownRows, map[string]any{"rows": c})
+	user, token := b.user(t)
+	b.note(t, "title", "one", "owner", user.Id)
+	want := "rows[one@" + user.GetString("username") + "]"
+	first := b.openAt(t, "rows", token)
+	frameWith(t, first.frames, want, "the first page")
+	second := b.openAt(t, "rows", token)
+	frameWith(t, second.frames, want, "the second page")
+}
+
 // TestTypedOwnAnswer: the answer to an action has the row that the action
 // wrote, also over HTTP, and in each page the change comes one time.
 func TestTypedOwnAnswer(t *testing.T) {

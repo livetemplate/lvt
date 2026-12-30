@@ -412,6 +412,34 @@ func TestLive_OlderRowTakesItsPlace(t *testing.T) {
 	inOrder("first second-b third fourth")
 }
 
+// TestLive_LongSortedList: in a sorted list with many rows, a row with a new
+// text keeps its place, and one with a new sort value moves.
+func TestLive_LongSortedList(t *testing.T) {
+	c := &listPage{}
+	c.read = func(ctx *livetemplate.Context) ([]string, error) {
+		found, err := notes.Find(ctx, notes.Count.Up())
+		var out []string
+		for i, n := range found {
+			if n.Title != "row" {
+				out = append(out, fmt.Sprint(i, "=", n.Title))
+			}
+		}
+		return out, err
+	}
+	b := newStoreApp(t, ownRows, map[string]any{"rows": c})
+	user, token := b.user(t)
+	var recs []*core.Record
+	for i := range smallList + 10 {
+		recs = append(recs, b.note(t, "title", "row", "count", i+1, "owner", user.Id))
+	}
+	page := b.openAt(t, "rows", token)
+	frameWith(t, page.frames, "rows[]", "the first load")
+	save(t, b.app, recs[7], "title", "seven")
+	frameWith(t, page.frames, "rows[7=seven]", "a new text")
+	save(t, b.app, recs[7], "count", 1000)
+	frameWith(t, page.frames, fmt.Sprintf("rows[%d=seven]", smallList+9), "a new sort value")
+}
+
 // TestLive_ManyChangesAtOnce: a transaction with more rows than one query
 // can name leaves the list right.
 func TestLive_ManyChangesAtOnce(t *testing.T) {

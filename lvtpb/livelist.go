@@ -84,6 +84,10 @@ type liveLists struct {
 	// database, so it runs without mu: the other pages of the key wait for
 	// the channel, and the pages of other keys do not wait at all.
 	opening map[string]chan struct{}
+	// reading has a place for each list that reads after a change. There are
+	// as many as PocketBase keeps connections to the database: a new
+	// connection costs more than the read of a changed row.
+	reading chan struct{}
 	// versions numbers the rows of every list from one counter, so no
 	// version is 0, which is a seat that has none of the list's rows.
 	versions atomic.Uint64
@@ -280,7 +284,9 @@ func (l *liveList) run(ctx context.Context, s *server, kicks <-chan wakeup) {
 		case <-ctx.Done():
 			return
 		case <-kicks:
+			s.lists.reading <- struct{}{}
 			_ = l.refresh(s)
+			<-s.lists.reading
 		}
 	}
 }

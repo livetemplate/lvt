@@ -339,6 +339,7 @@ func newServer(app core.App, cfg Config) (*server, error) {
 		return nil, err
 	}
 	s := &server{app: app, cfg: cfg, pages: pages, messages: messages, origins: env.AllowedOrigins, userSet: fmt.Sprint("lvtpb/", listSets.Add(1)), handlers: map[string]livetemplate.LiveHandler{}}
+	s.lists.reading = make(chan struct{}, core.DefaultDataMaxIdleConns)
 	s.auth = livetemplate.NewCookieAuthenticator(cfg.CookieName, s.lookupToken)
 	if s.notFoundPage, err = s.parse("not-found", livetemplate.WithStaticPage()); err != nil {
 		return nil, err

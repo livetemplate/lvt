@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"ganigeorgiev.com/pocketbase/pocketbase/apis"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/list"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/search"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/subscriptions"
 	"github.com/livetemplate/livetemplate"
 )
@@ -520,8 +522,8 @@ func (s *server) viewSources(view *core.Collection) ([]*core.Collection, error) 
 // recheck reads the rows that c has waiting, as they are now: under the
 // current list rule and filter, for the user the broker holds now. A row
 // that comes back replaces or joins rows; a row that does not, or was
-// deleted, is removed. A sorted list reads all its rows again, so they
-// stay in order.
+// deleted, is removed. A sorted list reads all its rows again if one can
+// have another place, so they stay in order.
 //
 // A read that fails hides the rows it was for: the page must not keep
 // showing rows it could not check. The error goes to the server log. A list
@@ -536,9 +538,6 @@ func (s *server) recheck(c *liveClient, rows []Row) []Row {
 		return rows
 	}
 	sorted, onlyNew := c.src.sort != "", len(c.unseen) == len(ids)+len(gone)
-	if sorted && !onlyNew {
-		return s.readAgain(c, rows)
-	}
 	isNew := func(row Row) bool { return c.unseen[rowID(row)] }
 	// A record that a change brings into the list can be older than the rows
 	// that the list has. The last row, read with it, shows its place.
@@ -561,7 +560,7 @@ func (s *server) recheck(c *liveClient, rows []Row) []Row {
 	case !joins && onlyNew:
 		c.release()
 		return rows
-	case joins && sorted:
+	case sorted && (joins || !samePlaces(c.src.sort, rows, found)):
 		return s.readAgain(c, rows)
 	case joins && last != "":
 		end := slices.IndexFunc(found, func(row Row) bool { return rowID(row) == last })
@@ -586,6 +585,23 @@ func (s *server) recheck(c *liveClient, rows []Row) []Row {
 	}
 	c.hold(rows)
 	return rows
+}
+
+// samePlaces reports whether the rows that found has anew keep their places
+// in rows: the values that they are sorted by are the same.
+func samePlaces(sort string, rows, found []Row) bool {
+	for _, now := range found {
+		at := slices.IndexFunc(rows, func(row Row) bool { return rowID(row) == rowID(now) })
+		for _, by := range search.ParseSortFromString(sort) {
+			// A value that the row does not have is a hidden field, or one of a
+			// different collection.
+			was, ok := rows[at][by.Name]
+			if !ok || !reflect.DeepEqual(was, now[by.Name]) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func rowID(row Row) string {
@@ -824,16 +840,20 @@ func (c *liveClient) wake() {
 // itself again, because SQLite limits the values of one query.
 const maxRecheck = 1000
 
+// smallList is how many rows a sorted list reads again without a look at the
+// changed ones first, because this costs about the same.
+const smallList = 50
+
 // take returns the ids waiting for a read, the ids deleted for good, and
-// whether to read the whole list, and clears them. A sorted list is read as
-// a whole. But a routed one also hears of records that it does not show, so
-// recheck looks at those first. What the page is about to read counts as held from here on, so a
-// change during the read queues another recheck and the read cannot keep a
-// row that the change hid.
+// whether to read the whole list, and clears them. A small sorted list is
+// read as a whole. But a routed one also hears of records that it does not
+// show, so recheck looks at those first. What the page is about to read
+// counts as held from here on, so a change during the read queues another
+// recheck and the read cannot keep a row that the change hid.
 func (c *liveClient) take() (ids, gone []string, full bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	full = c.all || len(c.pending) > maxRecheck || len(c.pending) > 0 && (c.watch.timed || c.src.sort != "" && !c.routed)
+	small := c.src.sort != "" && len(c.held) <= smallList
 	c.unseen = map[string]bool{}
 	for id, deleted := range c.pending {
 		if !c.held[id] {
@@ -846,6 +866,8 @@ func (c *liveClient) take() (ids, gone []string, full bool) {
 			c.held[id] = true
 		}
 	}
+	full = c.all || len(c.pending) > maxRecheck || len(c.pending) > 0 && c.watch.timed ||
+		small && (len(c.unseen) < len(c.pending) || len(c.pending) > 0 && !c.routed)
 	clear(c.pending)
 	c.all = false
 	c.reading = full
