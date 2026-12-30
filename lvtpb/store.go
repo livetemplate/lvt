@@ -238,8 +238,11 @@ func hasReference(v reflect.Value) bool {
 }
 
 // Create adds a record through the create rule, and returns it as it is then.
-// It leaves out each empty field, so the collection gives its own value. An
-// empty relation to the users gets the signed-in user.
+// It leaves out each empty field, so the collection gives its own value.
+//
+// If the create rule says that a relation is the signed-in user, as in
+// owner = @request.auth.id, and the record has none there, it gets this user.
+// Create changes no other field.
 func (t Table[T]) Create(ctx context.Context, record T) (T, error) {
 	v := visitOf(ctx)
 	if v == nil {
@@ -257,9 +260,29 @@ func (t Table[T]) Create(ctx context.Context, record T) (T, error) {
 	}
 	recs := v.records(ctx)
 	if col, err := recs.s.app.FindCachedCollectionByNameOrId(t.Collection); err == nil {
-		fillUser(col, data, recs.auth)
+		for _, name := range ownerFields(col, recs.auth) {
+			if _, set := data[name]; !set {
+				data[name] = recs.auth.Id
+			}
+		}
 	}
 	return t.saved(recs, record)(recs.Create(t.Collection, data))
+}
+
+// ownerFields returns the relations that hold auth in each record that the
+// create rule of col lets auth add.
+func ownerFields(col *core.Collection, auth *core.Record) []string {
+	if auth == nil || col.CreateRule == nil {
+		return nil
+	}
+	var names []string
+	for _, term := range equalTerms(col, strings.ReplaceAll(*col.CreateRule, "@request.body.", ""), auth.Id) {
+		rel, ok := col.Fields.GetByName(term.field).(*core.RelationField)
+		if ok && rel.CollectionId == auth.Collection().Id && term.value == auth.Id {
+			names = append(names, term.field)
+		}
+	}
+	return names
 }
 
 // Update changes the fields that set names, through the update rule, and

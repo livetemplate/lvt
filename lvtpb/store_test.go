@@ -439,3 +439,57 @@ func TestOldCopy(t *testing.T) {
 	frameWith(t, inA.frames, "rows[back]", "list a after the old copy")
 	frameWith(t, inB.frames, "rows[]", "list b after the old copy")
 }
+
+// TestCreate_Owner: Create gives a relation to the user only where the create
+// rule asks for it. The other relations stay empty.
+func TestCreate_Owner(t *testing.T) {
+	type task struct {
+		ID       string `json:"id,omitempty"`
+		Owner    string `json:"owner"`
+		Assignee string `json:"assignee"`
+	}
+	for rule, filled := range map[string]bool{
+		"":                         false,
+		"@request.auth.id != ''":   false,
+		"owner = @request.auth.id": true,
+		"@request.auth.id = owner": true,
+		"@request.auth.id != '' && @request.body.owner = @request.auth.id": true,
+		"owner = @request.auth.id || @request.auth.id != ''":               false,
+		"owner != @request.auth.id":                                        false,
+	} {
+		t.Run(rule, func(t *testing.T) {
+			c := &listPage{}
+			c.read = func(*livetemplate.Context) ([]string, error) { return nil, nil }
+			b := newStoreApp(t, "", map[string]any{"rows": c})
+			users, err := b.app.FindCollectionByNameOrId("users")
+			if err != nil {
+				t.Fatal(err)
+			}
+			col := core.NewBaseCollection("board")
+			for _, name := range []string{"owner", "assignee"} {
+				col.Fields.Add(&core.RelationField{Name: name, CollectionId: users.Id, MaxSelect: 1})
+			}
+			col.CreateRule = &rule
+			if err := b.app.Save(col); err != nil {
+				t.Fatal(err)
+			}
+			user, token := b.user(t)
+			page := b.openAt(t, "rows", token)
+			frameWith(t, page.frames, "rows[]", "the first load")
+			var made task
+			if err := b.inAction(t, c, page, func(ctx *livetemplate.Context) (err error) {
+				made, err = Table[task]{"board"}.Create(ctx, task{})
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			want := ""
+			if filled {
+				want = user.Id
+			}
+			if made.Owner != want || made.Assignee != "" {
+				t.Errorf("owner is %q and assignee %q, want %q and none", made.Owner, made.Assignee, want)
+			}
+		})
+	}
+}
