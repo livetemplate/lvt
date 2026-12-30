@@ -22,13 +22,18 @@ type mountSeat struct {
 	used int // the Mount that read the list last
 }
 
-// find returns the list of the first n rows of src as auth sees them, its
-// rows, and whether there are more. The caller copies the rows.
+// find returns the first n rows of src as auth sees them, and whether there
+// are more. The caller copies the rows.
 //
-// In Mount, and in the work that Mount starts with Async, core runs Mount
-// again when these rows change.
-func (v *visit) find(ctx context.Context, src source, auth *core.Record, n int) (*liveList, []Row, bool, error) {
+// If core runs Mount again for what ctx reads, the page sits at the live list
+// l of these rows, and Mount runs again when they change. Else find reads the
+// database once and keeps nothing, and l is nil.
+func (v *visit) find(ctx context.Context, src source, auth *core.Record, n int) (l *liveList, rows []Row, more bool, err error) {
 	s := v.p.lvtpbPage().s
+	if !v.follows(ctx) {
+		rows, more, err = s.readWindow(src, auth, n)
+		return nil, rows, more, err
+	}
 	l, first, err := v.seat(ctx, src, auth, n)
 	if err != nil {
 		return nil, nil, false, err
@@ -44,6 +49,53 @@ func (v *visit) find(ctx context.Context, src source, auth *core.Record, n int) 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l, l.rows, l.more, nil
+}
+
+// follows reports whether core runs Mount again for a change in what ctx
+// reads: in Mount and in the work that Mount starts with Async, but not in
+// the Mount of a page load, which ends with the answer.
+//
+// A ctx that an action wrapped, as with context.WithTimeout, looks like the
+// one of that work.
+func (v *visit) follows(ctx context.Context) bool {
+	reader := readerOf(ctx)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if reader == nil || v.mount == nil || v.mount.IsInitialMount() {
+		return false
+	}
+	_, method := ctx.(*livetemplate.Context)
+	return !method || reader == readerOf(v.mount)
+}
+
+// readerOf returns what livetemplate.Reads finds in ctx, or nil if it does
+// nothing there. All copies of the ctx of one method have the same value.
+func readerOf(ctx context.Context) any {
+	asked := &askedContext{Context: ctx}
+	livetemplate.Reads(asked, "")
+	return asked.found
+}
+
+// askedContext notes the value that somebody looks for, and gives none.
+type askedContext struct {
+	context.Context
+	found any
+}
+
+func (c *askedContext) Value(key any) any {
+	c.found = c.Context.Value(key)
+	return nil
+}
+
+// loadAgain makes Mount run again, which reads the list name of the page.
+func (v *visit) loadAgain(ctx context.Context, name string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for _, at := range v.seats {
+		if at.list.c.src.name == name {
+			livetemplate.Changed(ctx, at.list.set)
+		}
+	}
 }
 
 // seat returns the list that find reads. first reports whether the page sits
@@ -171,15 +223,25 @@ func (w *write) touch(c *liveClient) {
 	}
 }
 
-// refresh reads the change in the lists of the user who wrote it, so that
+// refresh reads the change in the lists of the page that wrote it, so that
 // core knows it before the action ends. The other lists read by themselves.
-func (w *write) refresh(s *server, auth *core.Record) {
+func (w *write) refresh(s *server) {
+	v := visitOf(w.context())
+	if v == nil {
+		return
+	}
 	w.mu.Lock()
 	touched := w.touched
 	w.mu.Unlock()
-	for _, c := range touched {
-		if c.auth == nil && auth == nil || c.auth != nil && auth != nil && userKey(c.auth) == userKey(auth) {
-			_ = c.list.refresh(s) // the page's next Mount gets the error
+	var own []*liveList
+	v.mu.Lock()
+	for _, at := range v.seats {
+		if slices.Contains(touched, at.list.c) {
+			own = append(own, at.list)
 		}
+	}
+	v.mu.Unlock()
+	for _, l := range own {
+		_ = l.refresh(s) // the page's next Mount gets the error
 	}
 }

@@ -104,7 +104,7 @@ type visit struct {
 type visitKey struct{}
 
 // visitOf returns the visit that ctx belongs to, or nil outside a page.
-// The contexts of Mount, the actions, Async and Stream all have it.
+// The contexts of Mount, the actions and Async all have it.
 func visitOf(ctx context.Context) *visit {
 	v, _ := ctx.Value(visitKey{}).(*visit)
 	return v

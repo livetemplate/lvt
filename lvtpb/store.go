@@ -108,7 +108,7 @@ var errNoPage = errors.New("lvtpb: the store needs the ctx of a page of lvtpb: t
 // returns all of them.
 //
 // In Mount, and in the work that Mount starts with Async, Mount runs again
-// when these records change.
+// when these records change. In an action, Find reads the database once.
 func (t Table[T]) Find(ctx context.Context, how ...finder) ([]T, error) {
 	v := visitOf(ctx)
 	if v == nil {
@@ -124,15 +124,37 @@ func (t Table[T]) Find(ctx context.Context, how ...finder) ([]T, error) {
 		h.find(&q)
 	}
 	q.params = []dbx.Params{q.values}
-	l, rows, _, err := v.find(ctx, q.source, v.user(ctx), q.limit)
-	if err != nil {
-		return nil, s.readError(col.Name, err)
-	}
-	found, err := typedRows[T](l, rows)
+	found, err := t.read(ctx, v, q)
 	if err != nil {
 		return nil, s.readError(col.Name, err)
 	}
 	return found, nil
+}
+
+// read reads the records of q. A list keeps them as T for its other pages.
+func (t Table[T]) read(ctx context.Context, v *visit, q findQuery) ([]T, error) {
+	if v.follows(ctx) {
+		l, rows, _, err := v.find(ctx, q.source, v.user(ctx), q.limit)
+		if err != nil {
+			return nil, err
+		}
+		return typedRows[T](l, rows)
+	}
+	recs, err := v.p.lvtpbPage().s.records(q.source, v.user(ctx), q.limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]T, len(recs))
+	for i, rec := range recs {
+		raw, err := json.Marshal(rec)
+		if err == nil {
+			err = json.Unmarshal(raw, &out[i])
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // typed holds the rows of a list as T, by id. So a change of one row does not

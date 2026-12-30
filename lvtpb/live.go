@@ -266,18 +266,13 @@ func (p *pageBase) showMore(st *State, ctx *livetemplate.Context) error {
 		return fmt.Errorf("lvtpb: %q is not a list with a page size on this page", name)
 	}
 	src := bind(srcs[i], p.pathParams(ctx.ConnectRequest()))
-	shows := p.s.window(src, *st)
-	n := min(shows+src.pageSize, p.s.cfg.MaxRows)
+	n := min(p.s.window(src, *st)+src.pageSize, p.s.cfg.MaxRows)
 	auth := p.user(ctx)
 	if p.self.ownState() {
 		// Mount reads the longer list, before the answer.
-		l, _, err := visitOf(ctx).seat(ctx, src, auth, shows)
-		if err != nil {
-			return err
-		}
 		st.initMaps()
 		st.Shown[src.name] = n
-		livetemplate.Changed(ctx, l.set)
+		visitOf(ctx).loadAgain(ctx, src.name)
 		return nil
 	}
 	return p.show(ctx, st, src, auth, n)
@@ -389,6 +384,15 @@ func (s *server) hasRows(src source, auth *core.Record, rows []Row, more bool, l
 // find is read with a row limit (0 means no limit), and only the given
 // ids when there are any.
 func (s *server) find(src source, auth *core.Record, limit int, ids ...string) ([]Row, error) {
+	recs, err := s.records(src, auth, limit, ids...)
+	if err != nil {
+		return nil, err
+	}
+	return toRows(recs)
+}
+
+// records is find before the records are plain data.
+func (s *server) records(src source, auth *core.Record, limit int, ids ...string) ([]*core.Record, error) {
 	src, err := s.current(src)
 	if err != nil {
 		return nil, ruleError{err}
@@ -398,7 +402,7 @@ func (s *server) find(src source, auth *core.Record, limit int, ids ...string) (
 		return nil, err
 	}
 	if q == nil {
-		return []Row{}, nil
+		return nil, nil
 	}
 	if len(ids) > 0 {
 		q.AndWhere(dbx.In(src.col.Name+".id", list.ToInterfaceSlice(ids)...))
@@ -410,21 +414,23 @@ func (s *server) find(src source, auth *core.Record, limit int, ids ...string) (
 	if err := q.All(&recs); err != nil {
 		return nil, err
 	}
-	return s.enrich(recs, auth, src.expand)
+	return recs, s.enrich(recs, auth, src.expand)
 }
 
-// enrich returns recs as PocketBase's API sends them to auth, through the
+// enrich makes recs as PocketBase's API sends them to auth, through the
 // API's own apis.EnrichRecords: the enrich hooks, hidden fields, the email
 // of an auth record, and each expand path under the view rule of the
 // related collection. A live page has no request, so the event is built
 // here, with the realtime context that the first read also uses.
-func (s *server) enrich(recs []*core.Record, auth *core.Record, expand []string) ([]Row, error) {
+func (s *server) enrich(recs []*core.Record, auth *core.Record, expand []string) error {
 	e := &core.RequestEvent{App: s.app, Auth: auth}
 	e.Request = &http.Request{Method: http.MethodGet, URL: &url.URL{}, Header: http.Header{}}
 	e.Set(core.RequestEventKeyInfoContext, core.RequestInfoContextRealtime)
-	if err := apis.EnrichRecords(e, recs, expand...); err != nil {
-		return nil, err
-	}
+	return apis.EnrichRecords(e, recs, expand...)
+}
+
+// toRows is toRow for each record.
+func toRows(recs []*core.Record) ([]Row, error) {
 	rows := make([]Row, 0, len(recs))
 	for _, rec := range recs {
 		row, err := toRow(rec)
@@ -441,12 +447,17 @@ func (s *server) authRow(auth *core.Record) Row {
 	if auth == nil {
 		return nil
 	}
-	rows, err := s.enrich([]*core.Record{auth.Fresh()}, auth, nil)
+	own := auth.Fresh()
+	err := s.enrich([]*core.Record{own}, auth, nil)
+	var row Row
+	if err == nil {
+		row, err = toRow(own)
+	}
 	if err != nil {
 		s.app.Logger().Error("lvtpb: export auth record", "error", err)
 		return nil
 	}
-	return rows[0]
+	return row
 }
 
 // toRow turns a record into plain JSON data, which is what page state must be.

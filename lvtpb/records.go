@@ -55,7 +55,7 @@ func (p *pageBase) As(ctx *livetemplate.Context) Records {
 //	recs.Find("tasks", "done = true && list = {:list}", dbx.Params{"list": id})
 //
 // In the Mount of a page with a state of its own (PageOf), Mount runs again
-// when these rows change.
+// when these rows change. An action reads them once.
 func (r Records) Find(collection, filter string, params ...dbx.Params) ([]Row, error) {
 	col, err := r.s.app.FindCachedCollectionByNameOrId(collection)
 	if err != nil {
@@ -313,7 +313,7 @@ func formBool(v any) any {
 // the request that opened the visitor's page or WebSocket, or 127.0.0.1 when
 // there is none.
 //
-// When it returns, the lists of this user that Mount reads have the change.
+// When it returns, the lists that Mount of this page reads have the change.
 // So an action answers with it.
 func (s *server) writeRecord(r Records, method, collection, id string, data map[string]any) (Row, error) {
 	if err := s.checkWriteRule(method, collection); err != nil {
@@ -338,7 +338,7 @@ func (s *server) writeRecord(r Records, method, collection, id string, data map[
 	if err != nil {
 		return nil, err
 	}
-	w.refresh(s, r.auth)
+	w.refresh(s)
 	return writeResult(method, status, raw)
 }
 

@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **lvtpb: a page can have fields of its own in its state.** Embed `lvtpb.State` in the state and `lvtpb.PageOf[TasksState]` in the controller. The user and the live lists are there before `Mount` runs. `Mount` runs again when rows change that it read with `Records.Find`. Pages with `lvtpb.Page` work as before.
-- **lvtpb: read and write records as a Go type.** `lvtpb.Table` has `Find`, `Create`, `Update` and `Delete`, with the user of the page and the rules of the collection. `Mount` runs again when the records change that `Find` gave.
+- **lvtpb: read and write records as a Go type.** `lvtpb.Table` has `Find`, `Create`, `Update` and `Delete`, with the user of the page and the rules of the collection. `Mount` runs again when the records change that `Find` gave. In an action, `Find` reads the database once.
 
 ### Changed
 
