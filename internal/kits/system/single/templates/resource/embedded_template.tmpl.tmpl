@@ -15,7 +15,7 @@
 
 {{define "[[.PackageName]]:addForm"}}
 <div style="margin-bottom: 1.5rem; padding: 1rem; border: 1px solid #e5e7eb; border-radius: 0.5rem; background: #f9fafb;">
-  <form name="[[.ResourceNameLower | singularize]]_add">
+  <form name="[[.ResourceNameLower | singularize]]_add" data-key="[[.ResourceNameLower | singularize]]_add-{{.ParentID}}">
     <div style="display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap;">
 [[- range .NonReferenceFields]]
       <div style="flex: 1; min-width: 120px;">

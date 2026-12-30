@@ -84,7 +84,9 @@
   {{if ne .EditingID ""}}
   <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
     <h2[[if ne (subtitleClass .CSSFramework) ""]] class="[[subtitleClass .CSSFramework]]"[[end]] style="margin: 0;">Edit [[.ResourceName]]</h2>
-    <button type="button" lvt-el:toggleAttr:on:click="hidden" data-lvt-target="#edit-modal" style="background: none; border: none; font-size: 1.5rem; cursor: pointer; padding: 0; width: 30px; height: 30px; display: flex; align-items: center; justify-content: center;" aria-label="Close">&times;</button>
+[[- if ne .EditMode "page"]]
+    <button type="button" name="cancel_edit" style="background: none; border: none; font-size: 1.5rem; cursor: pointer; padding: 0; width: 30px; height: 30px; display: flex; align-items: center; justify-content: center;" aria-label="Close">&times;</button>
+[[- end]]
   </div>
 
   {{if .lvt.HasError "_general"}}
@@ -93,7 +95,7 @@
   </div>
   {{end}}
 
-  <form name="update">
+  <form name="update" data-key="update-{{.EditingID}}">
     <input type="hidden" name="id" value="{{.EditingID}}">
 [[- range .Fields]]
     <div[[if ne (fieldClass $.CSSFramework) ""]] class="[[fieldClass $.CSSFramework]]"[[end]]>

@@ -13,6 +13,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A click on a suggestion of the autocomplete chooses it.** The press of the mouse took the focus from the field, so the list closed before the click arrived. Now the list stays open during the click, and closes after it. A click on the field or typing opens it again. If you ejected the template, make this change in your copy.
 - **The tags input has no `keydown_tag_<ID>` any more.** Its template named two keys, but the client accepts only one. So the browser never sent this action. You can remove the method from your app.
 - **An app without password reset does not offer it.** After `lvt gen auth --no-password-reset`, the login page still had "Forgot password?". The form behind it did nothing. This concerns only new apps. In an existing app, remove the button from `app/auth/auth.tmpl`.
+- **Text for one record does not go into a different one.** The edit form of a generated resource did not say which record it shows. If a user typed for one record and then opened a second one with the same value in this field, the text stayed. The next save then stored it in the second record. Now each form and each row that shows a record has a `data-key`. This is also so for the form for a new child on the page of a parent, and for the rows of the components `datatable` and `dropdown` (multi).
+
+  Your generated files do not change by themselves. In each `app/<resource>/<resource>.tmpl`, add the attribute:
+
+  ```html
+  <form name="update" data-key="update-{{.EditingID}}">
+  ```
+
+  For a resource with `--parent`, change `<form name="comment_add">` to `<form name="comment_add" data-key="comment_add-{{.ParentID}}">`, with the name of your resource.
+- **The X of the edit window closes it on the server too.** It only hid the window in the browser, so the next Edit opened a window that nobody could see. The X now sends `cancel_edit`, as "Cancel" does. In an existing app with the kit `multi`, replace `lvt-el:toggleAttr:on:click="hidden" data-lvt-target="#edit-modal"` with `name="cancel_edit"`. The edit page (`--edit-mode page`) has no X any more, because it did nothing there.
+
 ## [v0.18.1] - 2026-12-26
 
 ### Changes

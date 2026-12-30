@@ -117,6 +117,7 @@ What a template can use:
 - `.Live.<collection>`: the rows of that collection that the list rule lets the signed-in user see, oldest first. It updates live. Each row is a map of PocketBase's JSON, so write `.id` and `.title`, not `.Id`.
 - `.Auth`: the signed-in user as a row (`.Auth.email`, `.Auth.id`), or nil when nobody is signed in.
 - `<button name="create">`, `name="update"`, `name="delete"`: the built-in actions on a page named after a collection. Update and delete need a hidden `id` input in the form. The form posts to its own page, so it also works with JavaScript off.
+- `data-key="{{.id}}"` on each row: it says which record the row shows. Without it, the text that a user typed for one record can go into a different one. A form for one record outside a list needs it too, for example `<form method="post" data-key="edit-{{.id}}">`. If the page also has a list with this record, use a different value for each, such as `edit-` before the id.
 - `{{.lvt.ErrorTag "field"}}`: the error for that field when PocketBase refuses a value. `{{.lvt.ErrorTag "_general"}}` shows any other refusal, such as a write rule that says no.
 - A checkbox needs a hidden input with the same name and the value `false` in front of it, so an unticked box saves `false`. A ticked box sends both values, and it saves `true`.
 - A file field needs `enctype="multipart/form-data"` on the form and `<input type="file" name="field">`. Link a saved file as `/files/<collection>/{{.id}}/{{.field}}`.

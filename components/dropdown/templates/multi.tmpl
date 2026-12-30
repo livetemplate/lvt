@@ -42,6 +42,7 @@
     {{end}}
     {{range $c.Options}}
     <label
+      data-key="{{$c.ID}}-{{.Value}}"
       class="{{$c.Styles.Option}} {{if .Disabled}}{{$c.Styles.OptionDisabled}}{{end}}"
       role="option"
       {{if .Disabled}}aria-disabled="true"{{end}}

@@ -81,7 +81,7 @@
   {{if ne .EditingID ""}}
   <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
     <h2 class="text-xl font-semibold text-gray-700 mb-4" style="margin: 0;">Edit Post</h2>
-    <button type="button" lvt-el:toggleAttr:on:click="hidden" data-lvt-target="#edit-modal" style="background: none; border: none; font-size: 1.5rem; cursor: pointer; padding: 0; width: 30px; height: 30px; display: flex; align-items: center; justify-content: center;" aria-label="Close">&times;</button>
+    <button type="button" name="cancel_edit" style="background: none; border: none; font-size: 1.5rem; cursor: pointer; padding: 0; width: 30px; height: 30px; display: flex; align-items: center; justify-content: center;" aria-label="Close">&times;</button>
   </div>
 
   {{if .lvt.HasError "_general"}}
@@ -90,7 +90,7 @@
   </div>
   {{end}}
 
-  <form name="update">
+  <form name="update" data-key="update-{{.EditingID}}">
     <input type="hidden" name="id" value="{{.EditingID}}">
     <div class="mb-4">
       <label class="block text-sm font-medium text-gray-700 mb-2">Title</label>

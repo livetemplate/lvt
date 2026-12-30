@@ -137,7 +137,7 @@
           </div>
           {{end}}
 
-          <form name="update">
+          <form name="update" data-key="update-{{.EditingID}}">
             <input type="hidden" name="id" value="{{.EditingID}}">
 [[- range .Fields]]
             <div[[if ne (fieldClass $.CSSFramework) ""]] class="[[fieldClass $.CSSFramework]]"[[end]]>

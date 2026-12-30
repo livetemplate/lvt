@@ -1,6 +1,10 @@
 package datatable
 
 import (
+	"bytes"
+	"html/template"
+	"regexp"
+	"slices"
 	"testing"
 
 	_ "github.com/livetemplate/lvt/components/styles/tailwind"
@@ -635,5 +639,38 @@ func TestTemplates(t *testing.T) {
 	ts := Templates()
 	if ts == nil {
 		t.Fatal("Expected Templates() to return a TemplateSet")
+	}
+}
+
+// TestRowKey checks the key of a row. Rows without an ID get an empty one, because one
+// key for all of them names none.
+func TestRowKey(t *testing.T) {
+	set := Templates()
+	tmpl, err := template.New("page").Funcs(set.Funcs).ParseFS(set.FS, set.Pattern)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		rows []Row
+		want []string
+	}{
+		{"with an ID", []Row{{ID: "a"}, {ID: "b"}}, []string{"people-a", "people-b"}},
+		{"without an ID", []Row{{}, {}}, []string{"", ""}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var html bytes.Buffer
+			dt := New("people", WithColumns([]Column{{ID: "name", Label: "Name"}}), WithRows(c.rows))
+			if err := tmpl.ExecuteTemplate(&html, "lvt:datatable:default:v1", dt); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, m := range regexp.MustCompile(`<tr data-key="([^"]*)"`).FindAllStringSubmatch(html.String(), -1) {
+				got = append(got, m[1])
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("keys %q, want %q", got, c.want)
+			}
+		})
 	}
 }

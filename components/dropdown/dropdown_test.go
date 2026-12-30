@@ -563,6 +563,9 @@ func TestTemplateRendering(t *testing.T) {
 		if !strings.Contains(html, "1 selected") {
 			t.Error("expected selected count")
 		}
+		if !strings.Contains(html, `data-key="multi-test-b"`) {
+			t.Error("the row of an option has no data-key")
+		}
 	})
 }
 
