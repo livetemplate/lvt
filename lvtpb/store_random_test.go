@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -78,13 +79,32 @@ var mixQueries = map[string]url.Values{
 	"top":   {"sort": {"done,-title"}, "perPage": {"3"}},
 	"by":    {"sort": {"title,id"}},
 	"some":  {"sort": {"@rowid"}, "filter": {"done = false && title ~ '5'"}},
+	"rel":   {"sort": {"-owner.username,id"}, "expand": {"owner"}},
+	"lim":   {"sort": {"@rowid"}, "perPage": {"4"}},
+	"team":  {"sort": {"@rowid"}, "filter": {"team.name ~ '1'"}},
+	"own":   {"sort": {"title"}, "filter": {"owner.verified = true || team.name = 't0'"}},
+	"recs":  {"sort": {"@rowid"}, "filter": {"done = true"}},
+	"view":  {"sort": {"id"}},
 }
+
+// notesView is a view of the notes with rules of its own.
+var notesView = Table[note]{"notes_view"}
 
 func mixLists(ctx context.Context) (string, error) {
 	all, err1 := notes.Find(ctx, notes.WithOwner)
 	top, err2 := notes.Find(ctx, notes.Done.Up(), notes.Title.Down(), Limit(3))
 	by, err4 := notes.Find(ctx, notes.Title.Up(), notes.ID.Up())
 	some, err3 := notes.Find(ctx, notes.Done.Is(false), Filter("title ~ {:t}", dbx.Params{"t": "5"}))
+	rel, err5 := notes.Find(ctx, Field[string]("owner.username").Down(), notes.ID.Up(), notes.WithOwner)
+	lim, err6 := notes.Find(ctx, Limit(4))
+	team, err7 := notes.Find(ctx, Filter("team.name ~ {:t}", dbx.Params{"t": "1"}))
+	own, err8 := notes.Find(ctx, Filter("owner.verified = true || team.name = {:t}", dbx.Params{"t": "t0"}), notes.Title.Up())
+	view, err9 := notesView.Find(ctx, notes.ID.Up())
+	raw, err10 := visitOf(ctx).records(ctx).Find("notes", "done = true")
+	var recs []string
+	for _, row := range raw {
+		recs = append(recs, fmt.Sprintf("%v:%v:%v:", row["id"], row["title"], row["done"]))
+	}
 	texts := func(found []note) string {
 		var out []string
 		for _, n := range found {
@@ -96,7 +116,9 @@ func mixLists(ctx context.Context) (string, error) {
 		}
 		return strings.Join(out, ",")
 	}
-	return "all=" + texts(all) + ";top=" + texts(top) + ";some=" + texts(some) + ";by=" + texts(by), errors.Join(err1, err2, err3, err4)
+	lists := []string{"all=" + texts(all), "top=" + texts(top), "some=" + texts(some), "by=" + texts(by), "rel=" + texts(rel),
+		"lim=" + texts(lim), "team=" + texts(team), "own=" + texts(own), "view=" + texts(view), "recs=" + strings.Join(recs, ",")}
+	return strings.Join(lists, ";"), errors.Join(err1, err2, err3, err4, err5, err6, err7, err8, err9, err10)
 }
 
 func (c *mixPage) Do(s mixState, ctx *livetemplate.Context) (mixState, error) {
@@ -119,6 +141,13 @@ func mixWrite(ctx *livetemplate.Context) error {
 	}
 	return nil
 }
+
+// everything is the name that a moment has for the superuser.
+const everything = "everything"
+
+// leastLost is how often a page must lose rows in a run, because its user has
+// no right to them any more. With fewer, the run says little.
+const leastLost = 5
 
 // moment is what each user may read between two writes. A write is on its
 // way from starts to ends, so then both moments hold.
@@ -164,17 +193,22 @@ type mixRun struct {
 	tag     string
 	log     []string // the writes, for a failure
 	old     []*core.Record
+	down    atomic.Bool // the reads of the pages fail
+	lost    int         // see leastLost
 
 	mu    sync.Mutex
 	shown []shown
 }
 
 // TestStoreRandom: two apps with users, teams and changing rules, and writes
-// by pages, jobs, the API and the dashboard. When all is quiet, each open
-// page shows what PocketBase's API gives its user. During the run, no page
-// shows a row that its user could not read at any moment since the reads of
-// the page began. LVTPB_SEED=<n> runs one seed again, and LVTPB_STEPS=<n>
-// sets the number of writes.
+// by pages, jobs, the API and the dashboard. Some reads of the pages fail.
+// When all is quiet, each open page shows what PocketBase's API gives its
+// user. During the run, no page shows a row that its user could not read at
+// any moment since the reads of the page began. A row goes away from an open
+// page when its user loses the right to it.
+//
+// LVTPB_SEED=<n> runs one seed again, and LVTPB_STEPS=<n> sets the number of
+// writes.
 func TestStoreRandom(t *testing.T) {
 	seed := uint64(time.Now().UnixNano())
 	if text := os.Getenv("LVTPB_SEED"); text != "" {
@@ -192,7 +226,7 @@ func TestStoreRandom(t *testing.T) {
 	t.Cleanup(func() { // each app waits for the end of all lists of the process
 		for _, r := range runs {
 			for _, p := range r.open {
-				_ = p.c.Close()
+				p.close()
 			}
 		}
 	})
@@ -200,7 +234,13 @@ func TestStoreRandom(t *testing.T) {
 	for _, r := range runs {
 		wg.Go(func() {
 			for range steps {
-				r.step()
+				r.step(false)
+			}
+			for i := 0; r.lost < leastLost && i < 200; i++ {
+				r.step(true)
+			}
+			if r.lost < leastLost {
+				r.Errorf("app %s: only %d times a page lost rows because of a right", r.tag, r.lost)
 			}
 			r.quiet()
 			r.check()
@@ -226,6 +266,7 @@ func newMixRun(t *testing.T, rnd *rand.Rand, tag string) *mixRun {
 		t.Fatal(err)
 	}
 	users.ViewRule = types.Pointer("@request.auth.id != '' && verified = true")
+	users.ListRule = types.Pointer("")
 	if err := b.app.Save(users); err != nil {
 		t.Fatal(err)
 	}
@@ -262,8 +303,13 @@ func newMixRun(t *testing.T, rnd *rand.Rand, tag string) *mixRun {
 	if err != nil {
 		t.Fatal(err)
 	}
+	teams.ListRule, teams.ViewRule = types.Pointer(""), types.Pointer("")
+	if err := b.app.Save(teams); err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
 		team := core.NewRecord(teams)
+		team.Set("name", fmt.Sprint("t", len(r.teams)))
 		team.Set("members", r.someUsers())
 		if err := b.app.Save(team); err != nil {
 			t.Fatal(err)
@@ -275,6 +321,20 @@ func newMixRun(t *testing.T, rnd *rand.Rand, tag string) *mixRun {
 		r.jobCreates(b.app)
 	}
 	r.b.setRule(t, mixRules[1])
+	view := core.NewViewCollection("notes_view")
+	view.ViewQuery = "SELECT id, title, done, owner, team FROM notes WHERE title NOT LIKE '%7%'"
+	view.ListRule = types.Pointer(mixRules[1])
+	if err := b.app.Save(view); err != nil {
+		t.Fatal(err)
+	}
+	b.app.OnRecordEnrich().BindFunc(func(e *core.RecordEnrichEvent) error {
+		// Only a read of lvtpb has a body here. PocketBase's broker drops its
+		// message for good after an error, so a .Live list never hears of it.
+		if r.down.Load() && e.RequestInfo != nil && e.RequestInfo.Context == core.RequestInfoContextRealtime && e.RequestInfo.Body != nil {
+			return errors.New("the database does not answer")
+		}
+		return e.Next()
+	})
 	r.note(time.Now().UnixNano())
 	for _, user := range r.users {
 		for _, name := range []string{"mix", "async", "plain"} {
@@ -376,7 +436,11 @@ func (r *mixRun) list(name string, user mixUser) []string {
 	for k, v := range mixQueries[name] {
 		query[k] = v
 	}
-	status, raw := r.api(http.MethodGet, "api/collections/notes/records?"+query.Encode(), user.token, nil)
+	from := "notes"
+	if name == "view" {
+		from = "notes_view"
+	}
+	status, raw := r.api(http.MethodGet, "api/collections/"+from+"/records?"+query.Encode(), user.token, nil)
 	var page struct {
 		Items []struct {
 			ID, Title string
@@ -403,14 +467,64 @@ func (r *mixRun) note(starts int64) {
 			m.rows[u.name][row] = true
 		}
 	}
+	m.rows[everything] = map[string]bool{}
+	for _, row := range r.list("live", mixUser{name: everything, token: r.super}) {
+		m.rows[everything][row] = true
+	}
 	r.moments = append(r.moments, m)
 }
 
-// step makes one random change and lets the pages work for a random time.
-func (r *mixRun) step() {
+// losesRights waits until no open page shows a row that the last write took
+// from its user, and that is still there as it was.
+func (r *mixRun) losesRights() {
+	was, now := r.moments[len(r.moments)-2], r.moments[len(r.moments)-1]
+	deadline := time.Now().Add(10 * time.Second)
+	for _, p := range r.open {
+		var gone []string
+		for row := range was.rows[p.user.name] {
+			if !now.rows[p.user.name][row] && now.rows[everything][row] {
+				gone = append(gone, row)
+			}
+		}
+		if len(gone) == 0 {
+			continue
+		}
+		r.lost++
+		for p.shows(gone) {
+			if time.Now().After(deadline) {
+				r.Errorf("app %s: the open page %s of %s keeps rows without the right to them: %v. %s", r.tag, p.name, p.user.name, gone, r.log[len(r.log)-1])
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+}
+
+// shows reports whether the page has one of rows in a list with the rule of
+// the notes.
+func (p *mixOpen) shows(rows []string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for name, list := range p.latest {
+		if name != "view" && slices.ContainsFunc(rows, func(row string) bool { return strings.Contains(list, row) }) {
+			return true
+		}
+	}
+	return false
+}
+
+// step makes one random change, of a right only if right is set, and lets the
+// pages work for a random time.
+func (r *mixRun) step(right bool) {
 	starts := time.Now().UnixNano()
 	rec := r.some()
-	what := r.rnd.IntN(20)
+	what := r.rnd.IntN(25)
+	if right {
+		what = 15 + r.rnd.IntN(4)
+	}
+	if what < 19 && r.rnd.IntN(4) == 0 {
+		r.down.Store(true)
+	}
 	switch {
 	case rec == nil:
 		r.jobCreates(r.b.app)
@@ -462,6 +576,11 @@ func (r *mixRun) step() {
 		team.Set("members", r.someUsers())
 		r.must(r.b.app.Save(team))
 	case what < 17:
+		if r.rnd.IntN(2) == 0 { // the change of the user then counts more often
+			r.b.setRule(r, mixRules[2])
+			r.note(starts)
+			starts = time.Now().UnixNano()
+		}
 		user, err := r.b.app.FindRecordById("users", r.ids()[r.rnd.IntN(len(r.users)-1)])
 		r.must(err)
 		user.SetVerified(!user.Verified())
@@ -474,8 +593,38 @@ func (r *mixRun) step() {
 		r.must(r.b.app.Delete(team))
 		next := core.NewRecord(team.Collection())
 		next.Set("members", r.someUsers())
+		next.Set("name", fmt.Sprint("t", r.rnd.IntN(3)))
 		r.must(r.b.app.Save(next))
 		r.teams = append(r.teams[1:], next.Id)
+	case what < 20:
+		col, err := r.b.app.FindCollectionByNameOrId("users")
+		r.must(err)
+		rule := []string{"", "@request.auth.id != '' && verified = true", "id = @request.auth.id",
+			"note_teams_via_members.members.id ?= @request.auth.id", "@collection.note_teams.members.id ?= @request.auth.id"}[r.rnd.IntN(5)]
+		col.ViewRule, col.ListRule = &rule, &rule
+		r.must(r.b.app.Save(col))
+	case what < 21:
+		col, err := r.b.app.FindCollectionByNameOrId("note_teams")
+		r.must(err)
+		rule := []string{"", "@request.auth.id != ''", "members.id ?= @request.auth.id", "name = 't0'"}[r.rnd.IntN(4)]
+		col.ViewRule, col.ListRule = &rule, &rule
+		r.must(r.b.app.Save(col))
+	case what < 22:
+		team, err := r.b.app.FindRecordById("note_teams", r.teams[r.rnd.IntN(len(r.teams))])
+		r.must(err)
+		team.Set("name", fmt.Sprint("t", r.rnd.IntN(3)))
+		r.must(r.b.app.Save(team))
+	case what < 23:
+		user, err := r.b.app.FindRecordById("users", r.ids()[r.rnd.IntN(len(r.users)-1)])
+		r.must(err)
+		user.Set("username", fmt.Sprint("mix", r.rnd.IntN(1e9)))
+		r.must(r.b.app.Save(user))
+	case what < 24:
+		col, err := r.b.app.FindCollectionByNameOrId("notes_view")
+		r.must(err)
+		rule := mixRules[r.rnd.IntN(len(mixRules)-2)]
+		col.ListRule, col.ViewRule = &rule, &rule
+		r.must(r.b.app.Save(col))
 	default:
 		i := r.rnd.IntN(len(r.open))
 		p := r.open[i]
@@ -487,6 +636,10 @@ func (r *mixRun) step() {
 	r.log = append(r.log, fmt.Sprintf("%d of %s", what, rec.Id))
 	r.note(starts)
 	time.Sleep(time.Duration(r.rnd.IntN(30)) * time.Millisecond)
+	r.down.Store(false)
+	if right || r.rnd.IntN(2) == 0 {
+		r.losesRights()
+	}
 }
 
 func (r *mixRun) anyUser() mixUser { return r.users[r.rnd.IntN(len(r.users))] }
@@ -509,7 +662,10 @@ func (r *mixRun) loads() {
 // pageWrites writes from an open page, and waits for its answer.
 func (r *mixRun) pageWrites(rec *core.Record) {
 	p := r.open[r.rnd.IntN(len(r.open))]
-	if p.name == "plain" {
+	p.mu.Lock()
+	ready := p.latest != nil
+	p.mu.Unlock()
+	if p.name == "plain" || !ready {
 		return
 	}
 	select {
@@ -518,7 +674,7 @@ func (r *mixRun) pageWrites(rec *core.Record) {
 	}
 	data, _ := json.Marshal(map[string]any{"action": "do", "data": map[string]any{
 		"what": []string{"create", "update", "delete"}[r.rnd.IntN(3)], "id": rec.Id, "title": r.title()}})
-	r.must(p.c.WriteMessage(websocket.TextMessage, data))
+	r.must(p.conn().WriteMessage(websocket.TextMessage, data))
 	select {
 	case <-p.answer:
 	case <-time.After(10 * time.Second):
@@ -552,38 +708,63 @@ func listsIn(text string) map[string]string {
 	return lists
 }
 
+// opens opens a page, and reads what it gets. A page whose first Mount fails
+// closes, and the browser opens it again.
 func (r *mixRun) opens(user mixUser, name string) {
-	header := http.Header{}
-	if user.token != "" {
-		header.Set("Cookie", "pb_auth="+user.token)
-	}
-	c, _, err := websocket.DefaultDialer.Dial(r.b.url+name, header)
-	if err != nil {
-		r.Errorf("app %s: %v", r.tag, err)
+	p := &mixOpen{user: user, name: name, answer: make(chan struct{}, 1)}
+	r.open = append(r.open, p)
+	if !r.dials(p) {
 		return
 	}
-	p := &mixOpen{user: user, name: name, c: c, answer: make(chan struct{}, 1)}
-	r.open = append(r.open, p)
 	go func() {
 		for {
-			_, frame, err := c.ReadMessage()
-			if err != nil {
-				p.mu.Lock()
-				if !p.closed && !r.Failed() {
-					p.latest = map[string]string{"closed": err.Error()}
-				}
-				p.mu.Unlock()
+			_, frame, err := p.conn().ReadMessage()
+			if err == nil {
+				r.got(p, string(frame))
+				continue
+			}
+			p.mu.Lock()
+			again := !p.closed && p.latest == nil
+			if !p.closed && !again && !r.Failed() {
+				p.latest = map[string]string{"closed": err.Error()}
+			}
+			p.mu.Unlock()
+			if !again || !r.dials(p) {
 				return
 			}
-			r.got(p, string(frame))
 		}
 	}()
 }
 
+func (r *mixRun) dials(p *mixOpen) bool {
+	header := http.Header{}
+	if p.user.token != "" {
+		header.Set("Cookie", "pb_auth="+p.user.token)
+	}
+	c, _, err := websocket.DefaultDialer.Dial(r.b.url+p.name, header)
+	if err != nil {
+		r.Errorf("app %s: %v", r.tag, err)
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.c = c
+	if p.closed {
+		_ = c.Close()
+	}
+	return true
+}
+
+func (p *mixOpen) conn() *websocket.Conn {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.c
+}
+
 func (p *mixOpen) close() {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	p.closed = true
-	p.mu.Unlock()
 	_ = p.c.Close()
 }
 
@@ -595,7 +776,10 @@ func (r *mixRun) got(p *mixOpen, frame string) {
 		p.mu.Unlock()
 		began, _ := strconv.ParseInt(mixText.FindStringSubmatch(frame)[1], 10, 64)
 		var rows []string
-		for _, list := range lists {
+		for name, list := range lists {
+			if name == "view" { // it has a rule of its own
+				continue
+			}
 			for row := range strings.SplitSeq(list, ",") {
 				if row != "" {
 					rows = append(rows, row[:strings.LastIndex(row, ":")+1])
@@ -681,5 +865,5 @@ func (r *mixRun) check() {
 			}
 		}
 	}
-	r.Logf("app %s: %d writes, %d texts of pages checked", r.tag, len(r.moments), frames)
+	r.Logf("app %s: %d writes, %d texts of pages checked, %d times a page lost rows because of a right", r.tag, len(r.moments), frames, r.lost)
 }

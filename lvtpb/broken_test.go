@@ -1,7 +1,9 @@
 package lvtpb
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -164,6 +166,28 @@ func TestBroken_LiveList(t *testing.T) {
 	}
 	down.Store(false)
 	frameWith(t, page.frames, "renamed", "the database is back")
+}
+
+// TestBroken_Async: core runs Mount again after its error, but not after an
+// error of its work. The list tells the page when the database is back.
+func TestBroken_Async(t *testing.T) {
+	c := &listPage{}
+	c.read = func(ctx *livetemplate.Context) ([]string, error) {
+		livetemplate.Async(ctx, func(ctx context.Context) ([]string, error) { return showNotes(notes.Find(ctx)) },
+			func(s listState, texts []string, err error) (listState, error) {
+				s.Shows = "work" + fmt.Sprint(texts, err != nil)
+				return s, nil
+			})
+		return nil, nil
+	}
+	b := newStoreApp(t, "", map[string]any{"rows": c})
+	down := b.failingReads("notes")
+	b.note(t, "title", "one")
+	down.Store(true)
+	page := b.openAt(t, "rows", "")
+	frameWith(t, page.frames, "work[] true", "without a database")
+	down.Store(false)
+	frameWith(t, page.frames, "work[one] false", "the database is back")
 }
 
 // TestReadError_Text: an error of a read has no text of the filter, and its

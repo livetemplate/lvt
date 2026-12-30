@@ -31,7 +31,7 @@ type liveList struct {
 	work   sync.Mutex // held during a read, and before mu
 	found  []Row      // of the last read; recheck changes it in place
 	read   bool       // a Mount can have its rows
-	failed bool       // the last read did not work, and the pages know it
+	failed bool       // the last read did not work; the pages hear of each change of this
 	typed  sync.Map   // the rows as the types of the store, see typedRows
 
 	mu      sync.Mutex
@@ -310,7 +310,7 @@ func (l *liveList) refresh(s *server) error {
 		return nil
 	}
 	err := l.c.err
-	news := l.read && (changed || err != nil && !l.failed)
+	news := l.read && (changed || (err != nil) != l.failed)
 	l.read, l.failed = true, err != nil
 	if news {
 		for _, w := range why {
