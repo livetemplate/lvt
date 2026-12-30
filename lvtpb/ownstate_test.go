@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/apis"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
@@ -277,4 +278,61 @@ func TestCollectionPageFirstRequests(t *testing.T) {
 	}
 	frameWith(t, one.frames, "first-row", "one page")
 	frameWith(t, two.frames, "first-row", "the other page")
+}
+
+type pagedPage struct{ PageOf[ownState] }
+
+func (c *pagedPage) Mount(s ownState, ctx *livetemplate.Context) (ownState, error) {
+	s.Word = fmt.Sprintf("rows%v more=%v", titlesOf(s.Live["paged"]), s.More["paged"])
+	return s, nil
+}
+
+// TestPageOwnState_Actions: lvtpb's actions on a page with a state of its
+// own. Mount shows their change in the answer, and the number of rows that
+// the user asked for stays.
+func TestPageOwnState_Actions(t *testing.T) {
+	b := newBoardServer(t, "users", ownConfig(&pagedPage{}), func(cfg *Config) {
+		cfg.Pages = fstest.MapFS{"race_tasks.tmpl": {Data: []byte(`{{define "title"}}Own{{end}}{{define "page"}}<p>{{.Word}}</p>{{end}}{{/* .Live.paged .Live.race_tasks */}}`)}}
+		cfg.Live = Queries{"paged": Query("race_tasks").Filter("title != 'members-only'").Sort("title").PageSize(2)}
+	})
+	b.openRules(t)
+	first := b.task(t, "a")
+	for _, title := range []string{"b", "c", "d", "e"} {
+		b.task(t, title)
+	}
+	_, token := b.user(t)
+	page := b.openAt(t, "race_tasks", token)
+	frameWith(t, page.frames, "rows[a b] more=true", "the first load")
+	for _, step := range []struct{ action, data, want string }{
+		{"show-more", `"list":"paged"`, "rows[a b c d] more=true"},
+		{"update", `"id":"` + first.Id + `","title":"aa"`, "rows[aa b c d] more=true"},
+		{"delete", `"id":"` + first.Id + `"`, "rows[b c d e] more=false"},
+		{"create", `"title":"bb"`, "rows[b bb c d] more=true"},
+		{"show-more", `"list":"paged"`, "rows[b bb c d e] more=false"},
+	} {
+		page.act(t, `{"action":"`+step.action+`","data":{`+step.data+`}}`)
+		answerWith(t, page.frames, step.action, step.want)
+	}
+	b.task(t, "cc")
+	frameWith(t, page.frames, "rows[b bb c cc d e] more=false", "a write of a job")
+}
+
+// answerWith fails if the answer to action does not have text.
+func answerWith(t *testing.T, frames <-chan []byte, action, text string) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case frame := <-frames:
+			if !strings.Contains(string(frame), `"action":"`+action+`"`) {
+				continue
+			}
+			if !strings.Contains(string(frame), text) {
+				t.Fatalf("the answer to %s has no %q: %s", action, text, frame)
+			}
+			return
+		case <-deadline:
+			t.Fatalf("no answer to %s", action)
+		}
+	}
 }
