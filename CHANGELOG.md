@@ -18,7 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **lvtpb: a live list follows a second collection that its rule reads.** An example is `team.members.id ?= @request.auth.id`. A person who left the team kept the rows on an open page until the next change of a row. Now the list reads itself again when the team changes. The same is true for a filter, a sort order and the view rule of an expanded record.
+- **lvtpb: a live list follows a second collection that its rule reads.** An example is `team.members.id ?= @request.auth.id`. A person who left the team kept the rows on an open page until the next change of a row. Now the list follows the team. The same is true for a filter, a sort order and the view rule of an expanded record.
+- **lvtpb: a live list follows all that its rules read.** A person who lost a right kept what it had shown on an open page in three cases: the manage rule no longer names the person, the rule reads a collection with a name such as `users_role`, or the rule has `strftime` without a time value.
 - **lvtpb: a row that joins a live list later stands in its place.** After a change of its owner, an old row came last until the next load.
 - **lvtpb: a live list stays right after more than 1,000 changes in one transaction.**
 - **lvtpb: a live list shows a record that a job loaded before its rule changed.** The job saved the record after the change. The open pages did not show it until the next load.

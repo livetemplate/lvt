@@ -236,6 +236,7 @@ type server struct {
 	writes atomic.Int64
 	// writing holds the write of a page by the record that it saves.
 	writing sync.Map
+	updates updates
 	// userSet is the set of Reads for the users of this app.
 	userSet string
 	// lists holds the live lists that are open, each shared by its pages.

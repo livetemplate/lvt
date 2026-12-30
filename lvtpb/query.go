@@ -224,20 +224,6 @@ func equalTerms(col *core.Collection, filter, user string) []equalTerm {
 	return terms
 }
 
-// macros finds each @name in a filter or a rule that is not in a text.
-var macros = regexp.MustCompile(`'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|@(\w+)`)
-
-// usesTime reports whether a filter or a rule has a value that changes with
-// the time, such as @now.
-func usesTime(filter string) bool {
-	for _, m := range macros.FindAllStringSubmatch(filter, -1) {
-		if m[1] != "" && m[1] != "request" && m[1] != "collection" {
-			return true
-		}
-	}
-	return false
-}
-
 // holdsPlainText reports whether f stores one text value that SQLite
 // compares byte for byte, as Go compares strings.
 func holdsPlainText(f core.Field) bool {

@@ -43,18 +43,19 @@ func (s *server) bindHooks() {
 			},
 		}
 	}
+	s.bindUpdates()
 	s.app.OnModelAfterUpdateSuccess().Bind(first(func(rec *core.Record, by *write) {
 		s.refreshUser(rec, by)
+		s.recheckReaders(rec, s.updates.take(rec), by)
 		s.recheckHolders(rec, false, by)
 	}))
-	// The broker sends nothing for a view, so a new record in a collection
-	// that a view reads reads the view again too.
 	s.app.OnModelAfterCreateSuccess().Bind(first(func(rec *core.Record, by *write) {
-		s.recheckViews(rec, by)
+		s.recheckReaders(rec, nil, by)
 		s.recheckRouted(rec, by)
 	}))
 	s.app.OnModelAfterDeleteSuccess().Bind(first(func(rec *core.Record, by *write) {
 		s.refreshUser(rec, by)
+		s.recheckReaders(rec, nil, by)
 		s.recheckHolders(rec, true, by)
 	}))
 	// PocketBase does not hand the write of a page on to the hooks above, so
@@ -95,7 +96,6 @@ func (s *server) bindHooks() {
 // dropped without a read; a row whose related record was deleted is read
 // again.
 func (s *server) recheckHolders(rec *core.Record, deleted bool, by *write) {
-	s.recheckViews(rec, by)
 	colID, brokerSees := rec.Collection().Id, s.brokerSees(rec)
 	s.live.each(&s.live.shows, colID, func(c *liveClient) {
 		if !deleted && (c.routed || !brokerSees) && c.mayShow(rec) || c.holds(rec.Id) {
@@ -130,11 +130,24 @@ func (s *server) recheckRouted(rec *core.Record, by *write) {
 	})
 }
 
-// recheckViews reads again every open list whose rows depend on another
-// collection, which is rec's: a view, or a list with a rule such as
-// team.members ?= @request.auth.id.
-func (s *server) recheckViews(rec *core.Record, by *write) {
-	s.live.each(&s.live.reads, rec.Collection().Id, func(c *liveClient) { c.resyncAll(by) })
+// recheckReaders tells every open list whose rules read rec: a view, or a
+// list with a rule such as team.members.id ?= @request.auth.id. saved says
+// what the update of rec changed, and is nil for a new or a deleted record.
+//
+// A rule that decides which rows show mostly gives the same rows as before,
+// so the list looks only at their ids first.
+func (s *server) recheckReaders(rec *core.Record, saved *savedFields, by *write) {
+	id := rec.Collection().Id
+	for _, key := range []string{id, anyCollection} {
+		s.live.each(&s.live.reads, key, func(c *liveClient) {
+			switch {
+			case c.watch.content.concerns(id, saved):
+				c.resyncAll(by)
+			case c.watch.rows.concerns(id, saved):
+				c.compareRows(by)
+			}
+		})
+	}
 }
 
 // writeOf returns the write of a page that saves rec, or nil.

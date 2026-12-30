@@ -92,7 +92,7 @@ func settleLists(t *testing.T, s *server) {
 		defer s.lists.mu.Unlock()
 		for _, l := range s.lists.m {
 			l.c.mu.Lock()
-			busy := l.c.all || l.c.reading || len(l.c.pending) > 0 || len(l.c.inflight) > 0
+			busy := l.c.all || l.c.compare || l.c.reading || len(l.c.pending) > 0 || len(l.c.inflight) > 0
 			l.c.mu.Unlock()
 			if busy {
 				return false

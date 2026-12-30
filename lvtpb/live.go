@@ -339,8 +339,8 @@ type ruleError struct{ error }
 
 func (e ruleError) Unwrap() error { return e.error }
 
-// query is the read of src for auth, without a limit, or nil when only a
-// superuser may list the collection.
+// query is the read of src for auth in its order, without a limit, or nil when
+// only a superuser may list the collection.
 func (s *server) query(src source, auth *core.Record) (*dbx.SelectQuery, error) {
 	if err := checkLiveRule(src.col, "list", src.col.ListRule); err != nil {
 		return nil, ruleError{err}
@@ -358,7 +358,32 @@ func (s *server) query(src source, auth *core.Record) (*dbx.SelectQuery, error) 
 	if !allowed {
 		return nil, nil
 	}
+	if src.sort == "" && !src.col.IsView() {
+		// Insertion order, which is also where applyRecheck appends a new row.
+		q.OrderBy("[[" + src.col.Name + ".rowid]] ASC")
+	}
 	return q, nil
+}
+
+// hasRows reports whether a read of src for auth gives the records of rows,
+// in this order, and more if there are more. It reads only their ids.
+func (s *server) hasRows(src source, auth *core.Record, rows []Row, more bool, limit int) (bool, error) {
+	src, err := s.current(src)
+	if err != nil {
+		return false, ruleError{err}
+	}
+	q, err := s.query(src, auth)
+	if err != nil || q == nil {
+		return len(rows) == 0, err
+	}
+	var ids []string
+	if err := q.Select("[[" + src.col.Name + ".id]]").Limit(int64(limit) + 1).Column(&ids); err != nil {
+		return false, err
+	}
+	if (len(ids) > limit) != more {
+		return false, nil
+	}
+	return slices.EqualFunc(ids[:min(len(ids), limit)], rows, func(id string, row Row) bool { return rowID(row) == id }), nil
 }
 
 // find is read with a row limit (0 means no limit), and only the given
@@ -377,10 +402,6 @@ func (s *server) find(src source, auth *core.Record, limit int, ids ...string) (
 	}
 	if len(ids) > 0 {
 		q.AndWhere(dbx.In(src.col.Name+".id", list.ToInterfaceSlice(ids)...))
-	}
-	if src.sort == "" && !src.col.IsView() {
-		// Insertion order, which is also where applyRecheck appends a new row.
-		q.OrderBy("[[" + src.col.Name + ".rowid]] ASC")
 	}
 	if limit > 0 {
 		q.Limit(int64(limit))
@@ -465,7 +486,7 @@ func (s *server) subscribe(c *liveClient) func(context.Context) (<-chan wakeup, 
 		if err != nil {
 			return nil, err
 		}
-		if c.src.col.IsView() && len(watch.sources) == 0 {
+		if c.src.col.IsView() && len(watch.content.fields) == 0 {
 			s.app.Logger().Warn("lvtpb: found no collection that a view reads; its page will not update", "view", c.src.col.Name)
 		}
 		// A routed list stays out of the broker: the broker would look at
@@ -534,13 +555,29 @@ func (s *server) viewSources(view *core.Collection) ([]*core.Collection, error) 
 // that Mount reads can keep them, see keeps.
 func (s *server) recheck(c *liveClient, rows []Row) []Row {
 	c.err = nil
-	ids, gone, full := c.take()
-	if full {
+	ids, gone, how := c.take()
+	if how == readList {
 		return s.readAgain(c, rows)
 	}
-	if len(ids)+len(gone) == 0 {
+	if len(ids)+len(gone) > 0 {
+		var whole bool
+		if rows, whole = s.recheckIDs(c, rows, ids, gone); whole {
+			return rows
+		}
+	}
+	if how != readIDs || c.err != nil {
 		return rows
 	}
+	same, err := s.hasRows(c.src, c.user(), rows, c.rowsBeyond(), c.windowSize(s.cfg.MaxRows))
+	if err == nil && same {
+		return rows
+	}
+	return s.readAgain(c, rows)
+}
+
+// recheckIDs is recheck for the rows with ids and the deleted ones with
+// gone. whole reports that it read the whole list.
+func (s *server) recheckIDs(c *liveClient, rows []Row, ids, gone []string) (_ []Row, whole bool) {
 	sorted, onlyNew := c.src.sort != "", len(c.unseen) == len(ids)+len(gone)
 	isNew := func(row Row) bool { return c.unseen[rowID(row)] }
 	// A record that a change brings into the list can be older than the rows
@@ -555,7 +592,7 @@ func (s *server) recheck(c *liveClient, rows []Row) []Row {
 		if found, err = s.find(c.src, c.user(), 0, withID(ids, last)...); err != nil {
 			s.app.Logger().Error("lvtpb: recheck live rows", "list", c.src.name, "error", err)
 			if s.keeps(c, err) {
-				return rows
+				return rows, false
 			}
 			found, last = nil, ""
 		}
@@ -563,13 +600,13 @@ func (s *server) recheck(c *liveClient, rows []Row) []Row {
 	switch joins := slices.ContainsFunc(found, isNew); {
 	case !joins && onlyNew:
 		c.release()
-		return rows
+		return rows, false
 	case sorted && (joins || !samePlaces(c.src.sort, rows, found)):
-		return s.readAgain(c, rows)
+		return s.readAgain(c, rows), true
 	case joins && last != "":
 		end := slices.IndexFunc(found, func(row Row) bool { return rowID(row) == last })
 		if end < 0 || slices.ContainsFunc(found[:end], isNew) {
-			return s.readAgain(c, rows)
+			return s.readAgain(c, rows), true
 		}
 	}
 	// New rows join in the order of the read.
@@ -582,13 +619,13 @@ func (s *server) recheck(c *liveClient, rows []Row) []Row {
 	if c.rowsBeyond() && len(rows) < before {
 		// A row left a list that has rows beyond its window: the next one
 		// moves in.
-		return s.readAgain(c, rows)
+		return s.readAgain(c, rows), true
 	}
 	if dropped {
 		c.setMore(true)
 	}
 	c.hold(rows)
-	return rows
+	return rows, false
 }
 
 // samePlaces reports whether the rows that found has anew keep their places
@@ -715,6 +752,7 @@ type liveClient struct {
 	mu       sync.Mutex
 	pending  map[string]bool     // id -> deleted, so a deleted row needs no read
 	all      bool                // read the whole list, not just pending
+	compare  bool                // a rule can give other rows: look at the ids of all rows
 	causes   []*write            // behind what waits; nil is a write of no page
 	held     map[string]bool     // ids of the rows the page shows, or is reading
 	related  map[string][]string // related record id -> ids of the rows that point at it
@@ -790,7 +828,7 @@ func (c *liveClient) causedBy(by *write) {
 func (c *liveClient) takeCauses() (why []*write, waits bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.all && len(c.pending) == 0 {
+	if !c.all && !c.compare && len(c.pending) == 0 {
 		return nil, false
 	}
 	why, c.causes = c.causes, nil
@@ -832,6 +870,16 @@ func (c *liveClient) resyncAll(by *write) {
 	c.wake()
 }
 
+// compareRows queues a look at the ids of all rows, which is enough for a
+// change that can only bring rows into the list or take them out.
+func (c *liveClient) compareRows(by *write) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.causedBy(by)
+	c.compare = true
+	c.wake()
+}
+
 // wake sends a wake-up unless one is already waiting; the page takes every
 // pending id when it wakes. The caller holds mu.
 func (c *liveClient) wake() {
@@ -849,13 +897,22 @@ const maxRecheck = 1000
 // changed ones first, because this costs about the same.
 const smallList = 50
 
+// howToRead says what a recheck reads beside the waiting rows.
+type howToRead int
+
+const (
+	readRows howToRead = iota // nothing
+	readIDs                   // the ids of the whole list
+	readList                  // the whole list
+)
+
 // take returns the ids waiting for a read, the ids deleted for good, and
-// whether to read the whole list, and clears them. A small sorted list is
-// read as a whole. But a routed one also hears of records that it does not
-// show, so recheck looks at those first. What the page is about to read
-// counts as held from here on, so a change during the read queues another
-// recheck and the read cannot keep a row that the change hid.
-func (c *liveClient) take() (ids, gone []string, full bool) {
+// what else to read, and clears them. A small sorted list is read as a
+// whole. But a routed one also hears of records that it does not show, so
+// recheck looks at those first. What the page is about to read counts as
+// held from here on, so a change during the read queues another recheck and
+// the read cannot keep a row that the change hid.
+func (c *liveClient) take() (ids, gone []string, how howToRead) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	small := c.src.sort != "" && len(c.held) <= smallList
@@ -871,13 +928,19 @@ func (c *liveClient) take() (ids, gone []string, full bool) {
 			c.held[id] = true
 		}
 	}
-	full = c.all || len(c.pending) > maxRecheck || len(c.pending) > 0 && c.watch.timed ||
-		small && (len(c.unseen) < len(c.pending) || len(c.pending) > 0 && !c.routed)
+	waits := len(c.pending) > 0
+	switch {
+	case c.all || len(c.pending) > maxRecheck || (waits || c.compare) && c.watch.timed ||
+		small && (len(c.unseen) < len(c.pending) || waits && !c.routed):
+		how = readList
+	case c.compare:
+		how = readIDs
+	}
 	clear(c.pending)
-	c.all = false
-	c.reading = full
+	c.all, c.compare = false, false
+	c.reading = how == readList
 	c.inflight = ids
-	return ids, gone, full
+	return ids, gone, how
 }
 
 // windowSize is c's window, or maxRows when c has none.

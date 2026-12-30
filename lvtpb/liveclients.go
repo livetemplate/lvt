@@ -3,11 +3,8 @@ package lvtpb
 import (
 	"database/sql"
 	"errors"
-	"regexp"
-	"strings"
 	"sync"
 
-	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/apis"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"github.com/livetemplate/livetemplate"
@@ -20,7 +17,7 @@ type liveClients struct {
 	mu      sync.RWMutex
 	shows   clientSets // by the collection of the list's rows
 	expands clientSets // by a collection that the list's expand paths reach
-	reads   clientSets // by another collection that decides which rows show
+	reads   clientSets // by a collection of which a rule of the list reads other records
 	users   clientSets // the lists of a signed-in user, by userKey
 	signins clientSets // the lists of signed-in users, by auth collection
 }
@@ -54,8 +51,20 @@ type watch struct {
 	user    string           // the id of the user then, or ""
 	must    []equalTerm      // what each row has, for a routed list
 	related map[string]bool  // the collections that the expand paths reach
-	sources map[string]bool  // the other collections that decide which rows show
-	timed   bool             // the rows also depend on the time
+	rows    *reads           // what decides which rows show
+	content *reads           // what decides how the rows look
+	timed   bool             // the list also depends on the time
+}
+
+// sources returns the keys in liveClients.reads of a list.
+func (w watch) sources() []string {
+	var ids []string
+	for _, r := range []*reads{w.rows, w.content} {
+		if r != nil {
+			ids = append(ids, r.collections()...)
+		}
+	}
+	return ids
 }
 
 // register adds c, whose routed is set and never changes.
@@ -77,7 +86,7 @@ func (lc *liveClients) watch(c *liveClient, w watch) {
 	for id := range w.related {
 		lc.expands.add(id, c)
 	}
-	for id := range w.sources {
+	for _, id := range w.sources() {
 		lc.reads.add(id, c)
 	}
 }
@@ -86,9 +95,17 @@ func (lc *liveClients) unwatch(c *liveClient) {
 	for id := range c.watch.related {
 		lc.expands.remove(id, c)
 	}
-	for id := range c.watch.sources {
+	for _, id := range c.watch.sources() {
 		lc.reads.remove(id, c)
 	}
+}
+
+// reading reports whether a rule of an open list reads other records of the
+// collection id.
+func (lc *liveClients) reading(id string) bool {
+	lc.mu.RLock()
+	defer lc.mu.RUnlock()
+	return len(lc.reads[id]) > 0
 }
 
 // timed reports whether the rows of c also depend on the time.
@@ -280,46 +297,17 @@ func (s *server) watchOf(src source, auth *core.Record) (watch, error) {
 	if err != nil {
 		return watch{}, ruleError{err}
 	}
-	w := watch{col: src.col, must: src.equalTerms(), related: map[string]bool{}, sources: map[string]bool{}, timed: usesTime(src.filter)}
+	w := watch{col: src.col, must: src.equalTerms(), related: map[string]bool{},
+		rows: s.rowReads(src, auth), content: s.contentReads(src, related, auth)}
+	w.timed = w.rows.timed || w.content.timed
 	if auth != nil {
 		w.user = auth.Id
 	}
 	if rule := src.col.ListRule; rule != nil {
 		w.must = append(w.must, equalTerms(src.col, *rule, w.user)...)
 	}
-	// decides adds what rule reads to find the rows of src.
-	decides := func(src source, rule *string) error {
-		if rule == nil {
-			return nil
-		}
-		w.timed = w.timed || usesTime(*rule)
-		q := s.app.RecordQuery(src.col)
-		if _, err := s.narrow(q, src, requestInfo(auth), rule); err != nil {
-			return ruleError{err}
-		}
-		cols, err := s.joined(q, src.col)
-		for _, col := range cols {
-			w.sources[col.Id] = true
-		}
-		return err
-	}
-	if err := decides(src, src.col.ListRule); err != nil {
-		return watch{}, err
-	}
-	if src.col.IsView() {
-		cols, err := s.viewSources(src.col)
-		if err != nil {
-			return watch{}, err
-		}
-		for _, col := range cols {
-			w.sources[col.Id] = true
-		}
-	}
 	for _, col := range related {
 		w.related[col.Id] = true
-		if err := decides(source{col: col}, col.ViewRule); err != nil {
-			return watch{}, err
-		}
 	}
 	return w, nil
 }
@@ -347,43 +335,4 @@ func (s *server) rewatch(c *liveClient) error {
 		s.live.watch(c, w)
 	}
 	return nil
-}
-
-// readTables finds each table that a query of PocketBase reads under a name
-// of its own: a relation, a @collection, or the user.
-var readTables = regexp.MustCompile("(?:FROM|JOIN) `([^`]+)` `([^`]+)`")
-
-// quotedColumn is a column as PocketBase also writes it, [[table.column]].
-var quotedColumn = regexp.MustCompile(`\[\[([^\].]+)\.([^\].]+)\]\]`)
-
-// joined returns the collections that q reads beside the rows of col: a
-// change in one of them can change which rows show. The user has a hook of
-// its own (refreshUser).
-func (s *server) joined(q *dbx.SelectQuery, col *core.Collection) ([]*core.Collection, error) {
-	var out []*core.Collection
-	sql := quotedColumn.ReplaceAllString(q.Build().SQL(), "`$1`.`$2`")
-	for _, m := range readTables.FindAllStringSubmatch(sql, -1) {
-		table, alias := m[1], "`"+m[2]+"`."
-		if alias == "`__mm_"+col.Name+"`." || alias == "`__auth_"+table+"`." || alias == "`__mm___auth_"+table+"`." {
-			continue
-		}
-		// A relation of which only the id counts, as in members.id: the
-		// record that has the relation decides, and not the related one.
-		if strings.Contains(sql, m[0]+" ON "+alias+"`id` = ") && strings.Count(sql, alias) == strings.Count(sql, alias+"`id`") {
-			continue
-		}
-		read, err := s.app.FindCachedCollectionByNameOrId(table)
-		if err != nil {
-			continue // no collection, such as a json_each
-		}
-		out = append(out, read)
-		if read.IsView() {
-			cols, err := s.viewSources(read)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, cols...)
-		}
-	}
-	return out, nil
 }

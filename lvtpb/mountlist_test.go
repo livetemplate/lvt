@@ -294,7 +294,8 @@ func TestLive_SecondCollection(t *testing.T) {
 	}
 }
 
-// TestWatchOf: which collections decide the rows of a list, from its rule.
+// TestWatchOf: which fields of which collections decide the rows of a list,
+// from its rule.
 func TestWatchOf(t *testing.T) {
 	a, s, _ := teamApp(t, "")
 	view := core.NewViewCollection("team_view")
@@ -303,51 +304,69 @@ func TestWatchOf(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
-		rule, sources, must string
-		timed               bool
+		rule, reads, must string
+		timed             bool
 	}{
 		{"", "", "[]", false},
 		{"owner = @request.auth.id", "", "[{owner alice}]", false},
 		{"@request.auth.id = owner && tenant = 'a'", "", "[{owner alice} {tenant a}]", false},
 		{"owner = @request.auth.id || tenant = 'a'", "", "[]", false},
 		{"@request.auth.verified = true", "", "[]", false},
-		{"@request.auth.username != 'x' && team.boss = @request.auth.id", "teams", "[]", false},
-		{"team.members.id ?= @request.auth.id", "teams", "[]", false},
-		{"team.members.id = @request.auth.id", "teams", "[]", false},
-		{"team.members.username = 'x'", "teams users", "[]", false},
-		{"team.boss.verified = true", "teams users", "[]", false},
+		{"@request.auth.username != 'x' && team.boss = @request.auth.id", "teams(boss)", "[]", false},
+		{"team.members.id ?= @request.auth.id", "teams(members)", "[]", false},
+		{"team.members.id = @request.auth.id", "teams(members)", "[]", false},
+		{"team.members:length > 2", "teams(members)", "[]", false},
+		{"team.members.username = 'x'", "teams(members) users(username)", "[]", false},
+		{"(team.boss.verified = true || title = 'x') && tenant = 'a'", "teams(boss) users(verified)", "[{tenant a}]", false},
 		{"team.id = 'x'", "", "[]", false},
-		{"parent.owner = @request.auth.id", "audit_tasks", "[]", false},
-		{"@collection.teams.id ?= tenant", "teams", "[]", false},
-		{"@collection.teams.members.id ?= @request.auth.id", "teams", "[]", false},
-		{"@request.auth.teams_via_members.name ?= 'red'", "teams", "[]", false},
-		{"@collection.team_view.name ?= 'red'", "team_view teams", "[]", false},
+		{"parent.owner = @request.auth.id", "audit_tasks(owner)", "[]", false},
+		{"@collection.teams.id ?= tenant", "teams(id)", "[]", false},
+		{"@collection.teams:mine.members.id ?= @request.auth.id", "teams(members)", "[]", false},
+		{"@request.auth.teams_via_members.name ?= 'red'", "teams(members name)", "[]", false},
+		{"@collection.team_view.name ?= 'red'", "team_view(name) teams(*)", "[]", false},
 		{"title > @now", "", "[]", true},
 		{"title != 'a@now.test' && title != \"b@now\"", "", "[]", false},
+		{"title > strftime('%Y')", "", "[]", true},
+		{"title > strftime('%Y', 'now', '-1 day')", "", "[]", true},
+		{"title > strftime('%Y', @now)", "", "[]", true},
+		{"'2026' > strftime('%Y', team.name)", "teams(name)", "[]", false},
 	} {
 		a.tasks.ListRule = &c.rule
 		if err := a.Save(a.tasks); err != nil {
-			t.Fatal(err)
+			t.Fatalf("%q: %v", c.rule, err)
 		}
 		w, err := s.watchOf(source{col: a.tasks}, a.alice)
 		if err != nil {
 			t.Errorf("%q: %v", c.rule, err)
 			continue
 		}
-		var names []string
-		for _, id := range slices.Collect(maps.Keys(w.sources)) {
-			col, err := a.FindCachedCollectionByNameOrId(id)
-			if err != nil {
-				t.Fatal(err)
-			}
-			names = append(names, col.Name)
-		}
-		slices.Sort(names)
 		must := strings.ReplaceAll(fmt.Sprint(w.must), a.alice.Id, "alice")
-		if got := strings.Join(names, " "); got != c.sources || must != c.must || w.timed != c.timed {
-			t.Errorf("%q: sources %q, terms %s, timed %v; want %q, %s, %v", c.rule, got, must, w.timed, c.sources, c.must, c.timed)
+		if got := readsText(t, a, w.rows); got != c.reads || must != c.must || w.timed != c.timed {
+			t.Errorf("%q: reads %q, terms %s, timed %v; want %q, %s, %v", c.rule, got, must, w.timed, c.reads, c.must, c.timed)
 		}
 	}
+}
+
+// readsText writes what a rule reads as names.
+func readsText(t *testing.T, app core.App, r *reads) string {
+	t.Helper()
+	var out []string
+	for id, fields := range r.fields {
+		col, err := app.FindCachedCollectionByNameOrId(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := "*"
+		if fields != nil {
+			names = strings.Join(slices.Sorted(maps.Keys(fields)), " ")
+		}
+		out = append(out, col.Name+"("+names+")")
+	}
+	if r.any {
+		out = append(out, "any")
+	}
+	slices.Sort(out)
+	return strings.Join(out, " ")
 }
 
 // TestLive_ExpandRuleReadsTeam: an expanded record goes away when a record

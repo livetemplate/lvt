@@ -301,7 +301,7 @@ func TestLiveClient_ReadingCountsAsHeld(t *testing.T) {
 		t.Errorf("an id being read is not held: %v", ids)
 	}
 	c.resyncAll(nil)
-	if _, _, full := c.take(); !full || !c.holds("new") {
+	if _, _, how := c.take(); how != readList || !c.holds("new") {
 		t.Error("during a full read, a change to a new row is not rechecked")
 	}
 	c.hold([]Row{{"id": "a"}})

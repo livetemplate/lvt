@@ -221,13 +221,13 @@ func TestLiveClient_RelatedSignals(t *testing.T) {
 	}
 	c.hold([]Row{{"id": "b", "owner": "u2"}})
 	c.signalRelated("u9", nil)
-	if ids, _, full := c.take(); len(ids) != 0 || full {
-		t.Errorf("a change no row points at queued %v (full %v)", ids, full)
+	if ids, _, how := c.take(); len(ids) != 0 || how == readList {
+		t.Errorf("a change no row points at queued %v (how %v)", ids, how)
 	}
 	c.resyncAll(nil)
 	c.take()
 	c.signalRelated("u9", nil)
-	if _, _, full := c.take(); !full {
+	if _, _, how := c.take(); how != readList {
 		t.Error("a related change during a full read did not queue a full read")
 	}
 }
