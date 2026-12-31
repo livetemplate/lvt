@@ -309,7 +309,10 @@ func GenResource(args []string) error {
 		fmt.Println("No separate route — child is rendered on the parent's detail page.")
 		app := generator.ReadApp(basePath)
 		if pages := app.Pages(parentResource); app.Unknown() != nil {
-			fmt.Printf("⚠️  lvt cannot tell who can open this page. It does not know all routes of this app, because %v.\n", app.Unknown())
+			fmt.Printf("⚠️  lvt does not know all routes of this app, because %v.\n", app.Unknown())
+			if app.HasSignIn() {
+				fmt.Printf("   Look in main.go if RequireAuth is around the page of %s.\n", parentResource)
+			}
 		} else if len(pages) > 0 {
 			printRoutes(app, pages)
 		} else {
@@ -329,17 +332,20 @@ func GenResource(args []string) error {
 		fmt.Println()
 		if app.Unknown() != nil {
 			fmt.Println("  If the app has a route for /uploads/ already, leave this line out.")
-		} else {
-			uploads := app.Uploads()
-			if app.HasUploads() {
-				fmt.Println("  main.go has a route for /uploads/ already, so there is no line for it.")
-			} else if app.HasSignIn() && len(uploads) == 0 {
-				fmt.Printf("  With these lines, only signed-in users can open /%s and /uploads/. For a public page, leave RequireAuth out.\n", resourceNameLower)
+		} else if app.HasUploads() {
+			fmt.Println("  main.go has a route for /uploads/ already, so there is no line for it.")
+		}
+		if app.HasSignIn() {
+			fmt.Println("  RequireAuth is around each route in these lines. For a page without a sign-in, leave it out.")
+		}
+		if app.HasSignIn() && app.Unknown() == nil {
+			files := slices.DeleteFunc(app.Pages(""), func(page generator.Page) bool { return !strings.Contains(page.Path, "/uploads/") })
+			paths := []string{"/uploads/", "/" + resourceNameLower}
+			if editMode == "page" {
+				paths = append(paths, "/"+resourceNameLower+"/")
 			}
-			if app.HasSignIn() && len(uploads) > 0 { // also a route for a part of the files
-				printAccess(uploads)
-				fmt.Println()
-			}
+			printAround(app, files, paths...)
+			fmt.Println()
 		}
 		for _, note := range app.Notes(lines...) {
 			fmt.Println("  " + note)
@@ -370,12 +376,12 @@ func printNewPage(basePath, pkg string) {
 	if pages := app.Pages(pkg); len(pages) > 0 {
 		printRoutes(app, pages)
 	} else if app.Unknown() == nil {
-		fmt.Printf("⚠️  main.go has no route for %s, so nobody can open the page yet.\n", pkg)
+		fmt.Printf("⚠️  main.go has no route for %s yet.\n", pkg)
 	}
 }
 
 // printRoutes shows the lines of main.go that serve pages. In an app with a sign-in it
-// also says who can open them, and which line changes that.
+// also says if RequireAuth is around them, and which line changes that.
 func printRoutes(app *generator.App, pages []generator.Page) {
 	fmt.Println("Routes in main.go:")
 	printed := map[string]bool{}
@@ -386,22 +392,34 @@ func printRoutes(app *generator.App, pages []generator.Page) {
 		printed[page.Line] = true
 	}
 	if app.HasSignIn() {
-		printAccess(pages)
+		printAround(app, pages)
 	}
 }
 
-// printAccess says who can open each page.
-func printAccess(pages []generator.Page) {
-	for _, access := range []generator.Access{generator.SignedIn, generator.Everyone, generator.Unclear} {
+// printAround says which pages have RequireAuth around them in main.go. It names the routes
+// of the developer without RequireAuth that can answer for a part of these pages, or for a
+// part of more, the paths that get RequireAuth next.
+//
+// It does not say who can open a page: a middleware or a module that lvt does not read can
+// answer first.
+func printAround(app *generator.App, pages []generator.Page, more ...string) {
+	const own = "own code"
+	kindOf := func(page generator.Page) string {
+		if page.Around == generator.OwnCode {
+			return own
+		}
+		return page.Guard()
+	}
+	for _, kind := range []string{"RequireAuth", "RequireConfirmed", "", own} {
 		var paths, lines, others []string
 		add := func(list *[]string, text string) {
-			if text != "" && !slices.Contains(*list, text) {
+			if !slices.Contains(*list, text) {
 				*list = append(*list, text)
 			}
 		}
 		api := false
 		for _, page := range pages {
-			if page.Access != access {
+			if kindOf(page) != kind {
 				continue
 			}
 			add(&paths, page.Path)
@@ -419,30 +437,29 @@ func printAccess(pages []generator.Page) {
 			names = strings.Join(paths[:n-1], ", ") + " and " + paths[n-1]
 		}
 		fmt.Println()
-		switch access {
-		case generator.SignedIn:
-			fmt.Printf("🔒 Only signed-in users can open %s.\n", names)
-			if others != nil {
-				fmt.Println("For a public page, remove RequireAuth in main.go:")
-			}
-		case generator.Everyone:
-			fmt.Printf("⚠️  Everyone can open %s, also without a login.\n", names)
-		case generator.Unclear:
-			fmt.Printf("⚠️  lvt cannot tell who can open %s. Look at this code in main.go:\n", names)
-			fmt.Println(strings.Join(lines, "\n"))
+		how := "To put RequireAuth around it"
+		switch kind {
+		case "":
+			fmt.Printf("⚠️  No RequireAuth is around %s in main.go.\n", names)
+		case own:
+			fmt.Printf("⚠️  lvt does not know the code around %s in main.go:\n%s\n", names, strings.Join(lines, "\n"))
+		default:
+			fmt.Printf("🔒 %s is around %s in main.go.\n", kind, names)
+			how = "For a page without a sign-in"
+			more = append(more, paths...)
 		}
-		if access != generator.SignedIn {
-			if others != nil {
-				fmt.Println("To put it behind the sign-in, write in main.go:")
-			}
-			if api {
-				others = append(others, "RequireAuth is for pages. Put a check of your own around the API.")
-			}
+		if others != nil {
+			fmt.Printf("%s, write in main.go:\n%s\n", how, strings.Join(others, "\n"))
 		}
-		for _, line := range others {
-			fmt.Println(line)
+		if api && (kind == "" || kind == own) {
+			fmt.Println("RequireAuth is for pages. Put a check of your own around the API.")
 		}
 	}
+	fmt.Println()
+	for _, route := range app.OwnRoutes(more...) {
+		fmt.Printf("⚠️  Your route %s has no RequireAuth.\n", route)
+	}
+	fmt.Println("Your own routes and middleware can still answer for a part of these addresses.")
 }
 
 func GenView(args []string) error {

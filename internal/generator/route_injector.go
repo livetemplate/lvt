@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"text/template"
@@ -23,11 +24,11 @@ type RouteInfo struct {
 	Path        string // e.g., "/users"
 	HandlerCall string // e.g., "users.Handler(queries)"
 	ImportPath  string // e.g., "myapp/app/users"
-	Protected   bool   // only signed-in users can open it
+	Protected   bool   // with RequireAuth around the handler
 }
 
 // Line is the line of main.go for the route. mux is the name that has the function Handle,
-// and guard puts a handler behind the sign-in.
+// and guard is the code of RequireAuth.
 func (r RouteInfo) Line(mux, guard string) string {
 	handler := r.HandlerCall
 	if r.Protected {
@@ -48,13 +49,13 @@ type place struct {
 }
 
 func (a *App) place() (p place, err error) {
-	src, end := a.mainFile().src, token.NoPos
+	src, end := a.files[0].src, token.NoPos
 	for _, r := range a.routes {
 		if r.call.End() < a.server {
 			p.pos, end = r.call.Pos(), r.call.End()
 		}
 	}
-	for _, group := range a.mainFile().ast.Comments {
+	for _, group := range a.files[0].ast.Comments {
 		inside := slices.ContainsFunc(a.main.Body.List, func(s ast.Stmt) bool { return s.Pos() <= group.Pos() && group.Pos() < s.End() })
 		if at := slices.IndexFunc(group.List, func(c *ast.Comment) bool { return strings.Contains(c.Text, todo) }); at >= 0 && !inside &&
 			a.main.Body.Pos() < group.Pos() && group.Pos() < a.server && (a.mux == nil || a.mux.Pos() < group.Pos()) {
@@ -63,7 +64,7 @@ func (a *App) place() (p place, err error) {
 		}
 	}
 	if !end.IsValid() {
-		return p, fmt.Errorf("%s has no line \"%s\" in main()", a.rel(a.mainFile().path), todo)
+		return p, fmt.Errorf("%s has no line \"%s\" in main()", a.rel(a.files[0].path), todo)
 	}
 	p.offset = a.offset(end)
 	if next := bytes.IndexByte(src[p.offset:], '\n'); next >= 0 {
@@ -109,9 +110,9 @@ func (a *App) APIMux() string {
 
 // queries finds the first result of database.InitDB(…) in main(), or the variable queries that
 // main() makes with the package models. A resource needs it.
-func (a *App) queries(before token.Pos) *ast.Ident {
+func (a *App) queries(before token.Pos) (*ast.Ident, *ast.AssignStmt) {
 	if a.main == nil {
-		return nil
+		return nil, nil
 	}
 	for _, stmt := range a.main.Body.List {
 		assign, ok := stmt.(*ast.AssignStmt)
@@ -128,10 +129,20 @@ func (a *App) queries(before token.Pos) *ast.Ident {
 			return true
 		})
 		if made {
-			return name
+			return name, assign
 		}
 	}
-	return nil
+	return nil, nil
+}
+
+// isVarOfMain reports whether x is a variable of main() itself, or _.
+func (a *App) isVarOfMain(x ast.Expr) bool {
+	id, ok := x.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	obj := a.info.ObjectOf(id)
+	return id.Name == "_" || obj != nil && obj.Parent() == a.pkg.Scope().Innermost(a.main.Body.Lbrace+1)
 }
 
 // edit replaces the bytes from start to end.
@@ -155,9 +166,9 @@ func applyEdits(src []byte, base int, edits []edit) []byte {
 	return append(out, src[at-base:]...)
 }
 
-// write changes the file with main(), if the result is Go code, and reads the app again.
+// write changes main.go, if the result is Go code, and reads the app again.
 func (a *App) write(edits []edit) error {
-	file := a.mainFile()
+	file := a.files[0]
 	src := applyEdits(file.src, 0, edits)
 	if _, err := parser.ParseFile(token.NewFileSet(), file.path, src, parser.SkipObjectResolution); err != nil {
 		return fmt.Errorf("lvt cannot change %s: %w", a.rel(file.path), err)
@@ -169,9 +180,9 @@ func (a *App) write(edits []edit) error {
 	return a.unknown
 }
 
-// importEdit adds an import to the file with main(). It gives no edit if the file has it.
+// importEdit adds an import to main.go. It gives no edit if the file has it.
 func (a *App) importEdit(importPath string) ([]edit, error) {
-	file := a.mainFile()
+	file := a.files[0]
 	if file.importName(importPath, "imported") != "" {
 		return nil, nil
 	}
@@ -210,12 +221,19 @@ func (a *App) needs(at token.Pos, code string, imports ...string) ([]edit, error
 	if !strings.Contains(code, "queries") {
 		return edits, nil
 	}
-	name := a.queries(at)
+	name, assign := a.queries(at)
 	// A second variable queries of main() can have a different type.
 	other := a.pkg.Scope().Innermost(a.main.Body.Lbrace + 1).Lookup("queries")
 	switch {
 	case name != nil && name.Name == "_" && other == nil:
-		return append(edits, edit{a.offset(name.Pos()), a.offset(name.End()), "queries"}), nil
+		edits = append(edits, edit{a.offset(name.Pos()), a.offset(name.End()), "queries"})
+		if to := a.offset(assign.TokPos); assign.Tok == token.ASSIGN { // := keeps the variables of main()
+			if !slices.ContainsFunc(assign.Lhs[1:], func(x ast.Expr) bool { return !a.isVarOfMain(x) }) {
+				return append(edits, edit{to, to, ":"}), nil
+			}
+			break
+		}
+		return edits, nil
 	case name != nil && name.Name == "queries" && a.info.ObjectOf(name) == a.lookup("queries", at):
 		return edits, nil
 	}
@@ -291,7 +309,7 @@ func (a *App) printLines(err error, routes []RouteInfo) {
 	fmt.Printf("⚠️  lvt added no route for %s: %s.\n", strings.Join(paths, " and "), a.reason(err))
 	fmt.Printf("   Import %q and write in main.go:\n%s\n", routes[0].ImportPath, strings.Join(lines, "\n"))
 	if protected != nil {
-		fmt.Printf("   Or, with the sign-in around the page:\n%s\n", strings.Join(protected, "\n"))
+		fmt.Printf("   Or, with RequireAuth around the page:\n%s\n", strings.Join(protected, "\n"))
 	}
 	for _, note := range a.Notes(append(lines, protected...)...) {
 		fmt.Printf("   %s\n", note)
@@ -305,6 +323,9 @@ func (a *App) reason(err error) string {
 	return err.Error()
 }
 
+// NoGuardNote is for an app whose routes lvt does not know.
+const NoGuardNote = "lvt puts no sign-in around a line without RequireAuth."
+
 // Notes are what a developer has to know about lines that he writes in main.go.
 func (a *App) Notes(lines ...string) []string {
 	var notes []string
@@ -314,14 +335,14 @@ func (a *App) Notes(lines ...string) []string {
 	if !a.served {
 		notes = append(notes, "Write the name of your mux or router in place of "+a.HTTPName()+". A router can need a different path for a folder, such as /posts/* for /posts/.")
 	}
-	if name := a.queries(token.NoPos); has("queries") && (name == nil || name.Name != "queries") {
+	if name, _ := a.queries(token.NoPos); has("queries") && (name == nil || name.Name != "queries") {
 		notes = append(notes, "The lines need the variable queries: in main.go, give this name to the first result of database.InitDB.")
 	}
 	if has("authController") {
 		notes = append(notes, "authController is your controller with the method RequireAuth.")
 	}
-	if a.unknown != nil {
-		notes = append(notes, "lvt cannot tell who can open the pages of this app. Each line without RequireAuth is open for everyone.")
+	if a.unknown != nil && a.HasSignIn() {
+		notes = append(notes, NoGuardNote)
 	}
 	return notes
 }
@@ -335,14 +356,14 @@ func (a *App) lineToPrint(route RouteInfo) string {
 	return route.Line(a.MuxName(), guard)
 }
 
-// otherAccess changes the route of a page from open to protected, or back. It returns nil
+// otherLine puts RequireAuth around the page of a route, or takes it away. It returns nil
 // if lvt cannot do this in the line of the route.
-func (a *App) otherAccess(page Page) []edit {
+func (a *App) otherLine(page Page) []edit {
 	if page.guard != nil {
 		arg := page.guard.Args[0]
 		return []edit{{a.offset(page.guard.Pos()), a.offset(arg.Pos()), ""}, {a.offset(arg.End()), a.offset(page.guard.End()), ""}}
 	}
-	if a.signIn == nil || page.API || page.Access == SignedIn {
+	if a.signIn == nil || page.API || page.Around == RequireAuth {
 		return nil
 	}
 	return a.protect(page)
@@ -359,9 +380,9 @@ func (a *App) protect(page Page) []edit {
 	return append(edits, edit{from, from, open}, edit{to, to, end})
 }
 
-// isMade reports whether lvt gen auth protects a page: it has data and its package is in
+// isMade reports whether lvt gen auth puts RequireAuth around a page: it has data and its package is in
 // app/, or it has the uploads of the store of lvt. The home page, a health check and each
-// handler from a different folder stay open.
+// handler from a different folder stay as they are.
 func (a *App) isMade(p Page) bool {
 	if p.store {
 		return isUploads(p.Path)
@@ -370,12 +391,12 @@ func (a *App) isMade(p Page) bool {
 		len(p.call.Args) > 0 && !strings.HasSuffix(p.pkg, "/app/home") && p.Path != "/" && p.Path != "/health" && !strings.HasPrefix(p.Path, "/health/")
 }
 
-// protectPages puts what lvt made behind the sign-in, if it can change the route. All other
+// protectPages puts RequireAuth around what lvt made, if it can change the route. All other
 // pages stay as they are.
 func (a *App) protectPages() error {
 	var edits []edit
 	for _, page := range a.pages {
-		if page.Access == SignedIn || page.API || !a.isMade(page) {
+		if page.Around == RequireAuth || page.API || !a.isMade(page) {
 			continue
 		}
 		needs, err := a.needs(page.route.Pos(), "queries")
@@ -389,7 +410,7 @@ func (a *App) protectPages() error {
 
 // UpdateResourceTestsForAuth updates existing resource test files to include authentication.
 // This is called when auth is generated to ensure existing resource tests still work
-// with the newly protected routes.
+// with RequireAuth around the routes.
 func UpdateResourceTestsForAuth(projectRoot string, authConfig *AuthConfig) error {
 	appDir := filepath.Join(projectRoot, "app")
 
@@ -451,6 +472,12 @@ func updateTestFileForAuth(testPath string, authConfig *AuthConfig) error {
 	}
 
 	src = strings.Replace(src, dialer, "websocket.Dialer{Jar: signIn(t, serverURL, serverLogs)}", 1)
+	switch there, err := signInOf(testPath, src); {
+	case err != nil:
+		return err
+	case there: // in a second file with tests
+		return os.WriteFile(testPath, []byte(src), 0o644)
+	}
 	imports := []string{"fmt", "net/http", "net/http/cookiejar", "net/url"}
 	if authConfig.EnableEmailConfirm || !authConfig.EnablePassword { // opens a link from a mail
 		imports = append(imports, "regexp")
@@ -469,6 +496,30 @@ func updateTestFileForAuth(testPath string, authConfig *AuthConfig) error {
 		return fmt.Errorf("the test does not parse after the change: %w", err)
 	}
 	return os.WriteFile(testPath, formatted, 0644)
+}
+
+var (
+	packageLine = regexp.MustCompile(`(?m)^package \w+`)
+	signInLine  = regexp.MustCompile(`(?m)^(func|var|const|type) signIn\b.*`)
+)
+
+// signInOf reports whether the package of a test has the function signIn of lvt. It gives an
+// error if signIn is something else there.
+func signInOf(testPath, src string) (there bool, err error) {
+	ours := signInLine.FindString(signInTemplate.Root.String())
+	paths, _ := filepath.Glob(filepath.Join(filepath.Dir(testPath), "*.go"))
+	for _, p := range paths {
+		other, err := os.ReadFile(p)
+		if err != nil || packageLine.FindString(string(other)) != packageLine.FindString(src) {
+			continue
+		}
+		if line := signInLine.FindString(string(other)); line == ours {
+			there = true
+		} else if line != "" {
+			return false, fmt.Errorf("%s has a signIn of its own", filepath.Base(p))
+		}
+	}
+	return there, nil
 }
 
 // signInTemplate is the function that a resource test signs in with. It goes the

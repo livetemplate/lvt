@@ -205,7 +205,7 @@ Then WAIT for user response before running commands.
   - List files created
   - List files updated
   - Show the generated route
-  - In an app with a sign-in, say that only signed-in users can open the page, and show the line for a public page that lvt prints
+  - In an app with a sign-in, say that the route has `RequireAuth`, and show the line without it that lvt prints. If lvt names a route of the developer without `RequireAuth`, tell the user
   - Provide next steps (run app, test functionality)
 
 ## Type Inference Reference

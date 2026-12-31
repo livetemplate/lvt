@@ -167,7 +167,7 @@ func (a *App) isGuard(call *ast.CallExpr) bool {
 	return ok && name.Sel.Name == a.signIn.constructor && a.isAuth(a.imported(name.X))
 }
 
-// guard is the code that puts a handler behind the sign-in, up to the bracket. Each use makes
+// guard is the code that puts RequireAuth around a handler, up to the bracket. Each use makes
 // a controller of its own: a line with it can stand anywhere, and main.go still compiles
 // without it.
 func (a *App) guard() string {
@@ -224,8 +224,8 @@ func resourceRoutes(pkg, moduleName, args string, detailPages, protected bool) [
 	return []RouteInfo{route, detail}
 }
 
-// UploadRoutes are the lines for main.go of a resource with file uploads. The sign-in is
-// also for the files. If main.go has a route for /uploads/, there is no second one.
+// UploadRoutes are the lines for main.go of a resource with file uploads. RequireAuth is
+// also around the files. If main.go has a route for /uploads/, there is no second one.
 func (a *App) UploadRoutes(pkg string, detailPages bool) []string {
 	files := RouteInfo{Path: "/uploads/", HandlerCall: a.HTTPName() + `.StripPrefix("/uploads/", store.FileServer())`, Protected: a.HasSignIn()}
 	var lines []string

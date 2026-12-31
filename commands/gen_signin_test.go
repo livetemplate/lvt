@@ -13,13 +13,16 @@ import (
 	"github.com/livetemplate/lvt/internal/generator"
 )
 
-// TestGen_SaysWhoCanOpenThePage reads what lvt gen prints in an app with a sign-in, and in
+// caveat stands one time in what a command prints about RequireAuth.
+const caveat = "Your own routes and middleware can still answer for a part of these addresses.\n"
+
+// TestGen_SaysWhatHasRequireAuth reads what lvt gen prints in an app with a sign-in, and in
 // one without it.
-func TestGen_SaysWhoCanOpenThePage(t *testing.T) {
+func TestGen_SaysWhatHasRequireAuth(t *testing.T) {
 	const (
-		login    = "🔒 Only signed-in users"
-		everyone = "⚠️  Everyone can"
-		guard    = `auth.NewUserController(queries, nil, "").RequireAuth(`
+		login = "🔒 RequireAuth is around "
+		none  = "⚠️  No RequireAuth is around "
+		guard = `auth.NewUserController(queries, nil, "").RequireAuth(`
 	)
 	posts := []string{"resource", "posts", "title:string", "--edit-mode", "page"}
 	comments := []string{"resource", "comments", "text:string", "posts_id:references:posts", "--parent", "posts"}
@@ -30,7 +33,7 @@ func TestGen_SaysWhoCanOpenThePage(t *testing.T) {
 		newTestApp(t)
 		for _, args := range [][]string{posts, comments, files, board, api} {
 			out := printed(t, args)
-			for _, never := range []string{login, everyone, "RequireAuth"} {
+			for _, never := range []string{login, none, "RequireAuth", caveat} {
 				if strings.Contains(out, never) {
 					t.Errorf("lvt gen %s says %q:\n%s", args[0], never, out)
 				}
@@ -49,37 +52,36 @@ func TestGen_SaysWhoCanOpenThePage(t *testing.T) {
 					t.Errorf("lvt gen %s does not say %q:\n%s", strings.Join(args, " "), line, out)
 				}
 			}
-			for _, one := range []string{login, everyone} {
+			for _, one := range []string{login, none} {
 				if strings.Contains(out, one) && !strings.Contains(strings.Join(want, "\n"), one) {
 					t.Errorf("lvt gen %s says %q:\n%s", strings.Join(args, " "), one, out)
 				}
 			}
 		}
-		says(posts, login+" can open /posts and /posts/.\n",
+		says(posts, login+"/posts and /posts/ in main.go.\n", caveat,
 			`  http.Handle("/posts", `+guard+"posts.Handler(queries)))\n", `  http.Handle("/posts/", `+guard+"posts.Handler(queries)))\n",
 			"  http.Handle(\"/posts\", posts.Handler(queries))\n", "  http.Handle(\"/posts/\", posts.Handler(queries))\n")
 		says(comments, login, "parent's detail page")
 		says([]string{"resource", "albums", "title:string", "cover:image", "--edit-mode", "page"})
 		says([]string{"resource", "songs", "albums_id:references:albums", "--parent", "albums"}, "lvt finds no route for albums in main.go")
-		says(files, `http.Handle("/uploads/", `+guard+`http.StripPrefix("/uploads/", store.FileServer())))`,
+		says(files, "  RequireAuth is around each route in these lines.", caveat, `http.Handle("/uploads/", `+guard+`http.StripPrefix("/uploads/", store.FileServer())))`,
 			`http.Handle("/photos", `+guard+"photos.Handler(queries, store)))", `http.Handle("/photos/", `+guard+"photos.Handler(queries, store)))")
-		says(board, everyone, "  http.Handle(\"/board\", board.Handler())\n", `  http.Handle("/board", `+guard+"board.Handler()))\n")
-		says(api, everyone, "api.RegisterRoutes(")
+		says(board, none+"/board in main.go.\n", caveat, "  http.Handle(\"/board\", board.Handler())\n", `  http.Handle("/board", `+guard+"board.Handler()))\n")
+		says(api, "These endpoints ask for no login", "api.RegisterRoutes(")
 
-		// The developer makes one address of the parent public, then both. A child on it is
-		// public too.
+		// The developer removes RequireAuth from one route of the parent, then from both.
 		mainGo := filepath.Join(appDir, "cmd", "testapp", "main.go")
 		src := readTree(t, appDir)["cmd/testapp/main.go"]
 		one := strings.Replace(src, `"/posts/", `+guard+"posts.Handler(queries))", `"/posts/", posts.Handler(queries)`, 1)
 		if err := os.WriteFile(mainGo, []byte(one), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		says([]string{"resource", "votes", "posts_id:references:posts", "--parent", "posts"}, login+" can open /posts.\n", everyone+" open /posts/, also")
+		says([]string{"resource", "votes", "posts_id:references:posts", "--parent", "posts"}, login+"/posts in main.go.\n", none+"/posts/ in main.go.\n")
 		src = strings.ReplaceAll(src, guard+"posts.Handler(queries))", "posts.Handler(queries)")
 		if err := os.WriteFile(mainGo, []byte(src), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		says([]string{"resource", "likes", "posts_id:references:posts", "--parent", "posts"}, everyone)
+		says([]string{"resource", "likes", "posts_id:references:posts", "--parent", "posts"}, none+"/posts and /posts/ in main.go.\n")
 
 		// lvt does not know this RequireAuth.
 		middleware := filepath.Join(appDir, "app", "auth", "middleware.go")
@@ -110,7 +112,7 @@ func TestGen_KnownApps(t *testing.T) {
 			t.Error(app.Unknown())
 		}
 		if src := readTree(t, appDir)["cmd/testapp/main.go"]; strings.Count(src, "RequireAuth(") != guarded {
-			t.Errorf("main.go has not %d pages behind the sign-in:\n%s", guarded, src)
+			t.Errorf("main.go does not have RequireAuth %d times:\n%s", guarded, src)
 		}
 	}
 	for name, commands := range map[string][][]string{
@@ -164,7 +166,7 @@ func TestGen_KnownApps(t *testing.T) {
 		edit(t, appDir)
 		check(t, appDir, 2)
 		out := printed(t, notes)
-		for _, line := range []string{"Only signed-in users can open /notes.\n", `  http.Handle("/notes", auth.NewUserController(queries, nil, "").RequireAuth(notes.Handler(queries)))`} {
+		for _, line := range []string{"RequireAuth is around /notes in main.go.\n", `  http.Handle("/notes", auth.NewUserController(queries, nil, "").RequireAuth(notes.Handler(queries)))`} {
 			if !strings.Contains(out, line) {
 				t.Errorf("lvt does not say %q:\n%s", line, out)
 			}
@@ -174,7 +176,7 @@ func TestGen_KnownApps(t *testing.T) {
 }
 
 // TestGen_UnknownApp: lvt does not know an app with a second server. It leaves main.go and the
-// home page as they are, prints the lines, and says nothing about who can open a page.
+// home page as they are, prints the lines, and says nothing about the routes of main.go.
 func TestGen_UnknownApp(t *testing.T) {
 	const todo, serve = "\t// TODO: Add routes here", "\tgo http.ListenAndServe(\":6060\", nil)\n"
 	guard := func(call string) string { return `auth.NewUserController(queries, nil, "").RequireAuth(` + call + ")" }
@@ -206,7 +208,7 @@ func TestGen_UnknownApp(t *testing.T) {
 				{[]string{"view", "board"}, []string{tt.mux + `.Handle("/board", board.Handler())`, `Import "testapp/app/board"`}},
 				{[]string{"api", "news", "title:string", "--skip-validation"}, []string{"api.RegisterRoutes(" + tt.api + ", queries)"}},
 				{[]string{"resource", "notes", "title:string"}, []string{tt.mux + `.Handle("/notes", ` + notes + ")"}},
-				{[]string{"resource", "comments", "text:string", "posts_id:references:posts", "--parent", "posts"}, []string{"lvt cannot tell who can open this page"}},
+				{[]string{"resource", "comments", "text:string", "posts_id:references:posts", "--parent", "posts"}, []string{"lvt does not know all routes of this app"}},
 			}
 			if !tt.auth {
 				steps = append(steps, struct{ args, want []string }{[]string{"auth", "--skip-validation"}, []string{
@@ -220,15 +222,17 @@ func TestGen_UnknownApp(t *testing.T) {
 			}...)
 			for _, step := range steps {
 				out := printed(t, step.args)
-				if step.args[0] != "auth" && step.args[1] != "comments" {
-					step.want = append(step.want, "lvt cannot tell who can open the pages of this app. Each line without RequireAuth is open for everyone.")
+				if signIn := tt.auth || step.args[1] == "tags" || step.args[1] == "photos"; signIn && step.args[1] == "comments" {
+					step.want = append(step.want, "Look in main.go if RequireAuth is around the page of posts.")
+				} else if signIn {
+					step.want = append(step.want, "lvt puts no sign-in around a line without RequireAuth.")
 				}
 				for _, line := range append(step.want, "cmd/testapp/main.go:") {
 					if !strings.Contains(out, line) {
 						t.Errorf("lvt gen %s does not say %q:\n%s", strings.Join(step.args, " "), line, out)
 					}
 				}
-				for _, claim := range []string{"Only signed-in", "Everyone can", "only signed-in", "behind the sign-in from", "RequireAuth(auth.", "nobody can open"} {
+				for _, claim := range []string{"🔒", "No RequireAuth", caveat, "a resource that you add later", "RequireAuth(auth."} {
 					if strings.Contains(out, claim) {
 						t.Errorf("lvt gen %s says %q:\n%s", strings.Join(step.args, " "), claim, out)
 					}
@@ -244,9 +248,9 @@ func TestGen_UnknownApp(t *testing.T) {
 	}
 }
 
-// TestAuth_SaysWhoCanOpenThePages: the answer that a script gives to lvt gen auth changes
-// nothing. All resources are behind the sign-in, and lvt names each page that is not.
-func TestAuth_SaysWhoCanOpenThePages(t *testing.T) {
+// TestAuth_SaysWhatHasRequireAuth: the answer that a script gives to lvt gen auth changes
+// nothing. RequireAuth is around all resources, and lvt names each page without it.
+func TestAuth_SaysWhatHasRequireAuth(t *testing.T) {
 	var mains []string
 	for _, answer := range []string{"", "all\n", "none\n", "1\n"} {
 		appDir := newTestApp(t)
@@ -269,7 +273,7 @@ func TestAuth_SaysWhoCanOpenThePages(t *testing.T) {
 		out := printed(t, []string{"auth", "--skip-validation"})
 		os.Stdin = before
 		in.Close()
-		for _, line := range []string{"🔒 Only signed-in users can open /posts, /posts/ and /tags.\n", "⚠️  Everyone can open / and /board, also", "lvt finds no route for /photos in main.go."} {
+		for _, line := range []string{"🔒 RequireAuth is around /posts, /posts/ and /tags in main.go.\n", "⚠️  No RequireAuth is around / and /board in main.go.\n", caveat, "lvt finds no route for /photos in main.go."} {
 			if !strings.Contains(out, line) {
 				t.Errorf("the answer %q: lvt gen auth does not say %q:\n%s", answer, line, out)
 			}
@@ -278,6 +282,33 @@ func TestAuth_SaysWhoCanOpenThePages(t *testing.T) {
 		if mains[0] != mains[len(mains)-1] {
 			t.Errorf("the answer %q changes main.go", answer)
 		}
+	}
+}
+
+// TestGen_NamesOwnRoutes: a route of the developer that can answer in place of a page has no
+// RequireAuth. lvt gen resource and lvt gen auth name it, with its line.
+func TestGen_NamesOwnRoutes(t *testing.T) {
+	const (
+		todo   = "\t// TODO: Add routes here"
+		routes = "\thttp.HandleFunc(\"GET /posts/export.csv\", mine)\n\thttp.HandleFunc(\"GET /hello\", mine)\n"
+		names  = "⚠️  Your route GET /posts/export.csv (main.go:"
+	)
+	posts, auth := []string{"resource", "posts", "title:string", "--edit-mode", "page"}, []string{"auth", "--skip-validation"}
+	for name, steps := range map[string][2][]string{"lvt gen auth": {posts, auth}, "lvt gen resource": {auth, posts}} {
+		t.Run(name, func(t *testing.T) {
+			appDir := newTestApp(t)
+			printed(t, steps[0])
+			editMain(t, appDir, todo, routes+todo)
+			out := printed(t, steps[1])
+			_, line, _ := strings.Cut(out, names)
+			var at int
+			if n, _ := fmt.Sscanf(line, "%d) has no RequireAuth.\n", &at); n != 1 || !strings.Contains(strings.Split(readTree(t, appDir)["cmd/testapp/main.go"], "\n")[at-1], "export.csv") {
+				t.Errorf("lvt does not name the route with its line:\n%s", out)
+			}
+			if strings.Count(out, "Your route") != 1 || strings.Count(out, caveat) != 1 {
+				t.Errorf("lvt says too much or too little:\n%s", out)
+			}
+		})
 	}
 }
 
@@ -315,7 +346,7 @@ func TestGen_RefusesBeforeItWrites(t *testing.T) {
 }
 
 // TestGen_UploadsOfYourOwn: main.go serves /uploads/ already, so lvt prints no second route,
-// and says who can open the files.
+// and names this route.
 func TestGen_UploadsOfYourOwn(t *testing.T) {
 	appDir := newTestApp(t)
 	mainGo := filepath.Join(appDir, "cmd", "testapp", "main.go")
@@ -327,13 +358,13 @@ func TestGen_UploadsOfYourOwn(t *testing.T) {
 			t.Fatal(err)
 		}
 		if route == "/uploads/" {
-			if out := printed(t, []string{"auth"}); !strings.Contains(out, "Everyone can open / and /uploads/, also") {
-				t.Errorf("lvt gen auth does not say who can open the files:\n%s", out)
+			if out := printed(t, []string{"auth"}); !strings.Contains(out, "Your route /uploads/ (main.go:") {
+				t.Errorf("lvt gen auth does not name the route for the files:\n%s", out)
 			}
 			src = strings.Replace(readTree(t, appDir)["cmd/testapp/main.go"], "\t"+own+"\n", "", 1)
 		}
 		out := printed(t, []string{"resource", "photos" + fmt.Sprint(len(route)), "title:string", "photo:image"})
-		if strings.Contains(out, "store.FileServer()") || !strings.Contains(out, "Everyone can open "+route+", also") || strings.Contains(out, "only signed-in users can open /photos and") {
+		if strings.Contains(out, "store.FileServer()") || !strings.Contains(out, "Your route "+route+" (main.go:") {
 			t.Errorf("%s: lvt gen resource says:\n%s", route, out)
 		}
 	}
@@ -344,7 +375,7 @@ func TestGen_UploadsOfYourOwn(t *testing.T) {
 			t.Fatal(err)
 		}
 		out := printed(t, []string{"resource", "files" + fmt.Sprint(i), "title:string", "photo:image"})
-		if !strings.Contains(out, "store.FileServer()") || !strings.Contains(out, "Everyone can open "+route+", also") {
+		if !strings.Contains(out, "store.FileServer()") || !strings.Contains(out, "Your route "+route+" (main.go:") {
 			t.Errorf("%s: lvt gen resource says:\n%s", route, out)
 		}
 	}
@@ -378,23 +409,23 @@ func TestGen_RouteForUploads(t *testing.T) {
 	}
 }
 
-// TestGen_ResourceWithFiles: lvt says who can open the addresses of the printed lines. The next
-// resource uses the store that main.go has.
+// TestGen_ResourceWithFiles: RequireAuth is around the printed lines. lvt names a route of the
+// developer for a part of the files. The next resource uses the store that main.go has.
 func TestGen_ResourceWithFiles(t *testing.T) {
-	const says = "With these lines, only signed-in users can open /%s and /uploads/."
+	const says = "RequireAuth is around each route in these lines."
 	appDir := newTestApp(t)
 	printed(t, []string{"auth", "--skip-validation"})
-	if out := printed(t, []string{"resource", "photos", "title:string", "photo:image"}); !strings.Contains(out, fmt.Sprintf(says, "photos")) || !strings.Contains(out, "store := ") {
+	if out := printed(t, []string{"resource", "photos", "title:string", "photo:image"}); !strings.Contains(out, says) || !strings.Contains(out, "store := ") {
 		t.Errorf("lvt says:\n%s", out)
 	}
 	editMain(t, appDir, "\t// TODO: Add routes here", "\tstore := storage.NewLocalStore(\"uploads\", \"/uploads\")\n\t// TODO: Add routes here")
-	if out := printed(t, []string{"resource", "docs", "title:string", "doc:file"}); !strings.Contains(out, fmt.Sprintf(says, "docs")) || strings.Contains(out, "store := ") || strings.Contains(out, "pkg/storage") {
+	if out := printed(t, []string{"resource", "docs", "title:string", "doc:file"}); !strings.Contains(out, says) || strings.Contains(out, "store := ") || strings.Contains(out, "pkg/storage") {
 		t.Errorf("lvt prints a second store:\n%s", out)
 	}
 
 	editMain(t, appDir, "\t// TODO: Add routes here", "\thttp.Handle(\"/uploads/free/\", http.FileServer(http.Dir(\"free\")))\n\t// TODO: Add routes here")
-	if out := printed(t, []string{"resource", "songs", "title:string", "song:file"}); strings.Contains(out, "With these lines") || !strings.Contains(out, "Everyone can open /uploads/free/, also without a login.") {
-		t.Errorf("lvt does not say who can open a part of the files:\n%s", out)
+	if out := printed(t, []string{"resource", "songs", "title:string", "song:file"}); !strings.Contains(out, "Your route /uploads/free/ (main.go:") {
+		t.Errorf("lvt does not name the route for a part of the files:\n%s", out)
 	}
 }
 
@@ -503,10 +534,10 @@ func TestGen_FolderThatLvtCannotRead(t *testing.T) {
 		appDir := newTestApp(t)
 		closed(t, appDir, "data")
 		printed(t, []string{"resource", "tags", "name:string"})
-		if out := printed(t, []string{"auth", "--skip-validation"}); !strings.Contains(out, "Only signed-in users can open /tags.") {
+		if out := printed(t, []string{"auth", "--skip-validation"}); !strings.Contains(out, "RequireAuth is around /tags in main.go.") {
 			t.Errorf("lvt gen auth says:\n%s", out)
 		}
-		if out := printed(t, posts); !strings.Contains(out, "Only signed-in users can open /posts.") || strings.Contains(out, "cannot read") {
+		if out := printed(t, posts); !strings.Contains(out, "RequireAuth is around /posts in main.go.") || strings.Contains(out, "cannot read") {
 			t.Errorf("lvt gen resource says:\n%s", out)
 		}
 	})
@@ -621,7 +652,7 @@ func TestGen_BrokenMain(t *testing.T) {
 				`RegisterRoutes(`:                             {"api", "things", "name:string"},
 				`Embedded in parent: posts`:                   {"resource", "comments", "posts_id:references:posts", "text:string", "--parent", "posts"},
 			} {
-				if out := printed(t, args); !strings.Contains(out, want) || strings.Contains(out, "Only signed-in") {
+				if out := printed(t, args); !strings.Contains(out, want) || strings.Contains(out, "🔒") {
 					t.Errorf("lvt gen %v does not print %s:\n%s", args, want, out)
 				}
 			}

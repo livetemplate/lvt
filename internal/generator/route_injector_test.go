@@ -365,3 +365,32 @@ func TestPostsWebSocket(t *testing.T) {
 		}
 	}
 }
+
+// TestUpdateTestFileForAuth_TwoFiles: a package gets the function signIn one time. A test in a
+// package with a different signIn stays as it is.
+func TestUpdateTestFileForAuth_TwoFiles(t *testing.T) {
+	const src = "package posts\n\nimport (\n\t\"testing\"\n\n\t\"github.com/gorilla/websocket\"\n)\n\nfunc TestX(t *testing.T) {\n\tserverURL, serverLogs := start(t)\n\tdialer := websocket.Dialer{}\n}\n"
+	external := strings.Replace(src, "package posts", "package posts_test", 1)
+	config := &AuthConfig{TableName: "users", EnablePassword: true}
+	dir := t.TempDir()
+	for _, file := range [][2]string{{"a_test.go", src}, {"b_test.go", strings.Replace(src, "TestX", "TestY", 1)}, {"c_test.go", external}} {
+		writeFile(t, dir, file[0], file[1])
+	}
+	for _, name := range []string{"a_test.go", "b_test.go", "c_test.go"} {
+		if err := updateTestFileForAuth(filepath.Join(dir, name), config); err != nil {
+			t.Fatal(err)
+		}
+		got := readFile(t, dir, name)
+		functions := strings.Count(got, "\nfunc signIn(")
+		if !strings.Contains(got, "Jar: signIn(") || functions != strings.Count(got, "net/http/cookiejar") || functions == 1 != (name != "b_test.go") {
+			t.Errorf("%s has the function %d times:\n%s", name, functions, got)
+		}
+	}
+
+	writeFile(t, dir, "own/a_test.go", src)
+	writeFile(t, dir, "own/help_test.go", "package posts\n\nfunc signIn() {}\n")
+	err := updateTestFileForAuth(filepath.Join(dir, "own", "a_test.go"), config)
+	if err == nil || !strings.Contains(err.Error(), "help_test.go has a signIn of its own") || readFile(t, dir, "own/a_test.go") != src {
+		t.Errorf("lvt changed the test, error %v", err)
+	}
+}

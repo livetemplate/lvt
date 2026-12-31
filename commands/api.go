@@ -109,9 +109,7 @@ func GenAPI(args []string) error {
 	fmt.Printf("  DELETE /api/v1/%s/{id}   Delete\n", resourceNameLower)
 	fmt.Println()
 	if app := generator.ReadApp(basePath); app.HasSignIn() {
-		if app.Unknown() == nil {
-			fmt.Println("⚠️  Everyone can read, change and delete through these endpoints, also without a login.")
-		}
+		fmt.Println("⚠️  These endpoints ask for no login, also to change and delete.")
 		fmt.Println("   RequireAuth is for pages: it sends a program to the login page. Put a check of your own")
 		fmt.Printf("   around the API in main.go, in place of api.RegisterRoutes(%s, queries):\n", app.APIMux())
 		fmt.Printf("     apiMux := %s.NewServeMux()\n", app.HTTPName())

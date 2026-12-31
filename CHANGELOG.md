@@ -9,8 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **A resource that you add to an app with a sign-in is only for signed-in users.** `lvt gen resource` puts `RequireAuth` around all routes of the resource, and its generated test signs in. For a public page, remove `RequireAuth` from the lines in `main.go`. lvt prints both versions. The lines that it prints for a resource with files also protect the files. Your existing routes do not change. See [Pages in an App with a Sign-in](README.md#pages-in-an-app-with-a-sign-in).
-  - In an app with a sign-in, `lvt gen view` prints the line that protects the page, and `lvt gen api` says that its endpoints need a check of your own.
+- **A resource that you add to an app with a sign-in gets `RequireAuth`.** `lvt gen resource` puts it around all routes of the resource, and its generated test signs in. For a page without a sign-in, remove `RequireAuth` from the lines in `main.go`. lvt prints both versions. The lines that it prints for a resource with files have it too, also the one for `/uploads/`. Your existing routes do not change. See [Pages in an App with a Sign-in](README.md#pages-in-an-app-with-a-sign-in).
+  - In an app with a sign-in, `lvt gen view` prints the line with `RequireAuth`, and `lvt gen api` says that its endpoints need a check of your own.
+  - lvt says which lines of `main.go` have `RequireAuth`. Your own routes and middleware can still answer for a part of these addresses. lvt names a route of yours there if it finds one without `RequireAuth`.
 - **A restart lets running actions end.** An app got SIGTERM and stopped its HTTP server, which does not wait for WebSockets. So a deploy cut each open page and each action that ran. Now a new app closes its pages first, waits up to 30 seconds for their actions, and gives each page the close code 1001. In the kit `simple` it waits up to 10 seconds. It calls `livetemplate.Shutdown` for this. The HTTP server then has 5 seconds more, so a form that comes near the end can finish.
   - lvtpb does the same when PocketBase ends, before the analytics, the backup and the database close. The app needs no change. PocketBase waited 1 second. After all pages are closed, lvtpb answers a new form with 503, so that new forms do not hold up the end. Give your host a limit of 70 seconds, because the last copy of the backup can need 20 of them. If your app has LiveTemplate pages beside lvtpb, close them in a hook of your own. The docs of the package `lvtpb` have it.
   - An existing app from a kit keeps its `main.go`. Update LiveTemplate and [replace the end of `main`](README.md#the-end-of-main). The new lines close the pages first. They also have `return` in place of `os.Exit(1)`, so that the database closes.
@@ -28,9 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **lvt changes `main.go` only if it knows all routes of the app.** The routes must stand in `main()` as lvt writes them: one mux, one server, and a line with a constant path for each route. Your own routes and middleware are fine. In a different app, for example with chi, a second server or a route in a loop, lvt changes nothing in `main.go` and on the home page. It prints the lines to add and the first place that it does not know. Before, lvt could add a route to a mux that nobody serves, or leave an app that does not build. See [When lvt Changes main.go](README.md#when-lvt-changes-maingo).
   - A route goes after the last one if `main.go` has no line `TODO: Add routes here`.
-- **`lvt gen auth` puts all resources behind the sign-in.** This includes a resource with files, its files in `/uploads/`, and a page with your own middleware. lvt then prints who can open each page. For a public page, remove `RequireAuth` from its line in `main.go`.
+- **`lvt gen auth` puts `RequireAuth` around all resources.** This includes a resource with files, its files in `/uploads/`, and a page with your own middleware. lvt then prints which lines have it. For a page without a sign-in, remove `RequireAuth` from its line in `main.go`.
   - lvt asks no question about the resources any more, because each answer gave the same result. A script that sends an answer still works.
-  - A page with a handler of your own outside `app/` stays as it is, for example a payment webhook. The same is true for `/uploads/` with your own handler. lvt says who can open them and prints the line that protects them.
+  - A page with a handler of your own outside `app/` stays as it is, for example a payment webhook. lvt prints the line with `RequireAuth` for it. The same is true for `/uploads/` with your own handler, but there lvt prints only the name of the route.
   - `main.go` gets no variable `authController`. If your own code needs one, make it with `auth.NewUserController(queries, nil, "")`.
 - **An app from lvt v0.18.1 or older needs changes in its handlers after an update.** LiveTemplate has no `ParseFiles` and no `Clone` any more. The README has the lines for the resources, the views and the sign-in: [Apps from an Older lvt](README.md#apps-from-an-older-lvt). Without the update, the app works as before.
   - `lvt gen auth` needs the newer libraries. In an app with older ones, it writes nothing and prints the command for the update.
@@ -38,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`lvt gen` works in an app that has the variable `err` before the database.** `_, err = database.InitDB(…)` in `main.go` becomes `queries, err := …`.
+- **`lvt gen auth` works with a second test file for a page.** The package gets the function `signIn` one time.
 - **`lvt gen api` adds the import for its routes in the kit `single` too.** Before, the app did not build.
 - **`lvt gen resource --parent` works with a resource from an older lvt.** It changes the call of `ParseFiles` in the parent to the option `WithParseFiles`. If you changed this part, lvt says what to write. It checks the parent before it writes a file.
 - **`lvt gen resource` and `lvt gen view` do not write over a page.** If `app/<name>` exists, they stop before they write a file. `lvt gen view home` still takes the place of the first home page. They also refuse the name `auth`, because `app/auth` is the package of the sign-in.

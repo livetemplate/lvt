@@ -12,6 +12,8 @@ import (
 	"go/token"
 	"go/types"
 	"io/fs"
+	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -21,12 +23,13 @@ import (
 	"strings"
 )
 
-// App is the code of an app, as lvt reads it to add routes and to say who can open them.
+// App is the code of an app, as lvt reads it to add routes and to say which ones have the
+// sign-in around them.
 //
 // lvt knows an app whose routes stand in main() as lvt writes them: one mux, one server, and
 // each route a line of its own with a constant path. It marks these places as known. Each
 // other use of a mux, a route or a server makes the app unknown. lvt then changes nothing in
-// main.go, and says nothing about who can open a page.
+// main.go, and says nothing about its routes.
 type App struct {
 	root    string
 	module  string // "" if there is no go.mod
@@ -60,6 +63,7 @@ type goFile struct {
 type route struct {
 	path string
 	call *ast.CallExpr // mux.Handle(path, handler)
+	mine bool          // the login, or a handler with RequireAuth in it
 }
 
 // ReadApp reads the code of an app.
@@ -141,10 +145,25 @@ func (a *App) readMain() error {
 			return true
 		})
 	}
-	if a.main == nil || a.main.Body == nil {
+	if a.main == nil || a.main.Body == nil || a.fset.Position(a.main.Pos()).Filename != mainGo {
 		return fmt.Errorf("%s has no function main", a.rel(mainGo))
 	}
-	return nil
+	return a.readNames()
+}
+
+// readNames looks for a variable of main() with the name of net/http or app/auth. A line with
+// RequireAuth does not build below it.
+func (a *App) readNames() (err error) {
+	login := cmp.Or(a.files[0].importName(a.authPath(), "auth"), "auth")
+	ast.Inspect(a.main.Body, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && err == nil && (id.Name == a.HTTPName() || id.Name == login) {
+			if v, ok := a.info.Defs[id].(*types.Var); ok && !v.IsField() {
+				err = a.at(id, "has a variable "+id.Name+". Give it a different name, because the routes need this one")
+			}
+		}
+		return true
+	})
+	return err
 }
 
 func (a *App) parse(p string) (*goFile, error) {
@@ -360,21 +379,21 @@ func (a *App) isMux(x ast.Expr, mux types.Object) bool {
 	return ok && mux != nil && a.info.Uses[id] == mux
 }
 
-// Access says who can open a page.
-type Access int
+// Around says what a route has around its page.
+type Around int
 
 const (
-	Everyone Access = iota // no sign-in
-	Unclear                // lvt cannot tell
-	SignedIn               // behind the sign-in
+	Nothing     Around = iota
+	OwnCode            // lvt does not know what it does
+	RequireAuth        // or RequireConfirmed
 )
 
-// Page is a route in main() with a page of the app, an API or the uploads.
+// Page is a route in main() with a page of the app, an API or the files of a store.
 type Page struct {
 	Path   string
-	Access Access
+	Around Around
 	Line   string // the code of the route
-	Other  string // the line for the other case: with the sign-in, or for everyone. Empty if lvt has none
+	Other  string // the line for the other case: with RequireAuth, or without it. Empty if lvt has none
 	API    bool   // RequireAuth does not fit
 
 	pkg   string        // the path of its package; "" for the uploads
@@ -393,13 +412,68 @@ func (a *App) Pages(name string) []Page {
 			pages = append(pages, page)
 		}
 	}
-	// A page that a route has in two ways is as open as the more open one.
+	// If a route has a page in two ways, the one with less around it counts.
 	return slices.CompactFunc(pages, func(x, y Page) bool { return x.route == y.route })
 }
 
-// Uploads are the routes in /uploads/.
-func (a *App) Uploads() []Page {
-	return slices.DeleteFunc(a.Pages(""), func(page Page) bool { return !strings.Contains(page.Path, "/uploads/") })
+// Guard is the name of the function that the route has around the page: RequireAuth or
+// RequireConfirmed. It is "" if the route has none.
+func (p Page) Guard() string {
+	if p.guard == nil {
+		return ""
+	}
+	return p.guard.Fun.(*ast.SelectorExpr).Sel.Name
+}
+
+// OwnRoutes are the routes of the developer that can answer in place of a route with one of
+// these paths, and have no RequireAuth in their line: "GET /posts/export.csv (main.go:41)".
+// The list can miss one, such as a route in a different module.
+func (a *App) OwnRoutes(paths ...string) (own []string) {
+	for _, r := range a.routes {
+		of := func(page Page) bool { return page.route == r.call }
+		inside := func(path string) bool { return answersIn(r.path, path) }
+		if a.unknown == nil && !r.mine && !slices.ContainsFunc(a.pages, of) && slices.ContainsFunc(paths, inside) {
+			own = append(own, fmt.Sprintf("%s (main.go:%d)", r.path, a.fset.Position(r.call.Pos()).Line))
+		}
+	}
+	return own
+}
+
+var (
+	wildcard = regexp.MustCompile(`\{\w+(\.\.\.)?\}`)
+	lastPart = regexp.MustCompile(`\{\w+\.\.\.\}$`)
+)
+
+// answersIn reports whether a route answers a request that the route of a page would get
+// without it. http.ServeMux decides this, with the addresses of both.
+func answersIn(route, page string) (yes bool) {
+	if lastPart.ReplaceAllString(route, "") == page { // /uploads/{path...} is /uploads/
+		return true
+	}
+	defer func() { _ = recover() }() // the mux panics if it refuses the two patterns
+	alone, both := http.NewServeMux(), http.NewServeMux()
+	alone.Handle(page, http.NotFoundHandler())
+	both.Handle(page, http.NotFoundHandler())
+	both.Handle(route, http.NotFoundHandler())
+	r := requestFor(route)
+	for _, u := range []*url.URL{r.URL, requestFor(page).URL} {
+		r.URL = u
+		_, without := alone.Handler(r)
+		_, with := both.Handler(r)
+		yes = yes || without == page && with == route
+	}
+	return yes
+}
+
+// requestFor makes a request that fits a pattern, such as "GET example.com/posts/{id}".
+func requestFor(pattern string) *http.Request {
+	fields := strings.Fields(wildcard.ReplaceAllString(strings.ReplaceAll(pattern, "{$}", ""), "~"))
+	method, address := "GET", fields[len(fields)-1]
+	if len(fields) > 1 {
+		method = fields[0]
+	}
+	host, path, _ := strings.Cut(address, "/")
+	return &http.Request{Method: method, Host: host, URL: &url.URL{Path: "/" + path}}
 }
 
 // HasUploads reports whether main.go has a route for /uploads/.
@@ -431,43 +505,44 @@ func (a *App) readRoutes() error {
 			mux := call.Args[0]
 			if a.mux == nil && a.isHTTP(mux, "DefaultServeMux") || a.isMux(mux, a.mux) {
 				a.known[mux] = true
-				a.pages = append(a.pages, a.apiPage(call, call, Everyone))
+				a.pages = append(a.pages, a.apiPage(call, call, Nothing))
 			} else if id, ok := mux.(*ast.Ident); ok && a.muxes[a.info.Uses[id]] {
 				a.known[mux] = true
 				apis[a.info.Uses[id]] = call
 			}
 		case (sel.Sel.Name == "Handle" || sel.Sel.Name == "HandleFunc") && len(call.Args) == 2 && (a.mux == nil && a.imported(sel.X) == "net/http" || a.isMux(sel.X, a.mux)):
-			r := route{a.text(call.Args[0]), call}
+			r := route{path: a.text(call.Args[0]), call: call}
 			if r.path == "" {
 				return a.at(call, "has a route whose path is not a constant text")
 			}
 			a.known[sel], a.known[sel.X] = true, true
+			r.mine = a.readHandler(Page{Path: r.path, route: call}, call.Args[1], apis)
 			a.routes = append(a.routes, r)
-			a.readHandler(Page{Path: r.path, route: call}, call.Args[1], apis)
 		}
 	}
 	for i := range a.pages {
 		page := &a.pages[i]
 		page.Line = a.source(page.route)
-		if edits := a.otherAccess(*page); edits != nil {
+		if edits := a.otherLine(*page); edits != nil {
 			page.Other = string(applyEdits([]byte(page.Line), a.offset(page.route.Pos()), edits))
 		}
 	}
 	slices.SortStableFunc(a.pages, func(x, y Page) int {
-		return cmp.Or(strings.Compare(x.Path, y.Path), cmp.Compare(x.Access, y.Access))
+		return cmp.Or(strings.Compare(x.Path, y.Path), cmp.Compare(x.Around, y.Around))
 	})
 	return nil
 }
 
-func (a *App) apiPage(registers, route *ast.CallExpr, access Access) Page {
-	return Page{Path: "/api/", Access: access, API: true, route: route, pkg: a.imported(registers.Fun.(*ast.SelectorExpr).X)}
+func (a *App) apiPage(registers, route *ast.CallExpr, around Around) Page {
+	return Page{Path: "/api/", Around: around, API: true, route: route, pkg: a.imported(registers.Fun.(*ast.SelectorExpr).X)}
 }
 
-// readHandler finds the page in the handler of a route, and what stands around it.
-func (a *App) readHandler(page Page, handler ast.Expr, apis map[types.Object]*ast.CallExpr) {
+// readHandler finds the page in the handler of a route, and what stands around it. mine
+// reports whether the handler is the login or has RequireAuth in it.
+func (a *App) readHandler(page Page, handler ast.Expr, apis map[types.Object]*ast.CallExpr) (mine bool) {
 	ast.Inspect(handler, func(n ast.Node) bool {
 		if sel, ok := n.(*ast.SelectorExpr); ok && isGuardName(sel.Sel.Name) {
-			a.known[sel] = true
+			a.known[sel], mine = true, true
 		}
 		return true
 	})
@@ -478,7 +553,7 @@ func (a *App) readHandler(page Page, handler ast.Expr, apis map[types.Object]*as
 		case *ast.Ident:
 			if registers := apis[a.info.Uses[x]]; registers != nil && page.Path == "/api/" {
 				a.known[x] = true
-				a.pages = append(a.pages, a.apiPage(registers, page.route, page.Access))
+				a.pages = append(a.pages, a.apiPage(registers, page.route, page.Around))
 			}
 		case *ast.SelectorExpr: // posts.Handler(queries).ServeHTTP
 			if page.pkg = a.imported(x.X); a.inApp(page.pkg) {
@@ -489,7 +564,7 @@ func (a *App) readHandler(page Page, handler ast.Expr, apis map[types.Object]*as
 			sel, _ := x.Fun.(*ast.SelectorExpr)
 			switch {
 			case sel != nil && a.isAuth(a.imported(sel.X)) && a.signIn != nil: // the login itself
-				a.known[sel] = true
+				a.known[sel], mine = true, true
 				a.login = a.login || sel.Sel.Name == "Handler"
 			case sel != nil && sel.Sel.Name == "Handler" && a.localDir(a.imported(sel.X)) != "":
 				a.known[sel] = true
@@ -499,25 +574,21 @@ func (a *App) readHandler(page Page, handler ast.Expr, apis map[types.Object]*as
 				page.store = true
 				a.pages = append(a.pages, page)
 			case a.isGuard(x):
-				if page.Access != SignedIn {
-					page.guard, page.Access = x, SignedIn
+				if page.Around != RequireAuth {
+					page.guard, page.Around = x, RequireAuth
 				}
 				walk(page, x.Args[0])
-			case a.isHTTP(x.Fun, "FileServer"):
-				if strings.Contains(page.Path, "/uploads/") {
-					a.pages = append(a.pages, page)
-				}
 			default:
-				access := page.Access
-				if page.Access != SignedIn && !a.isHTTP(x.Fun, "StripPrefix", "HandlerFunc") { // middleware of the app
-					page.Access = Unclear
+				around := page.Around
+				if page.Around != RequireAuth && !a.isHTTP(x.Fun, "StripPrefix", "HandlerFunc") { // middleware of the app
+					page.Around = OwnCode
 				}
 				for _, arg := range x.Args {
 					walk(page, arg)
 				}
 				if len(a.pages) == before { // no page in it
 					if sel != nil && a.inApp(a.imported(sel.X)) {
-						page.Access = access
+						page.Around = around
 					}
 					walk(page, x.Fun)
 				}
@@ -525,10 +596,7 @@ func (a *App) readHandler(page Page, handler ast.Expr, apis map[types.Object]*as
 		}
 	}
 	walk(page, handler)
-	if len(a.pages) == before && strings.Contains(page.Path, "/uploads/") { // files of a handler that lvt does not know
-		page.Access = Unclear
-		a.pages = append(a.pages, page)
-	}
+	return mine
 }
 
 // readModule looks at all code of the module, without the tests. Each mux, route, server and
@@ -771,14 +839,9 @@ func (a *App) text(x ast.Expr) string {
 
 func (a *App) offset(pos token.Pos) int { return a.fset.Position(pos).Offset }
 
-// mainFile is the file with main().
-func (a *App) mainFile() *goFile {
-	return a.files[slices.IndexFunc(a.files, func(f *goFile) bool { return f.path == a.fset.Position(a.main.Pos()).Filename })]
-}
-
 // source is the code of a node in main().
 func (a *App) source(n ast.Node) string {
-	return string(a.mainFile().src[a.offset(n.Pos()):a.offset(n.End())])
+	return string(a.files[0].src[a.offset(n.Pos()):a.offset(n.End())])
 }
 
 func importOf(spec *ast.ImportSpec) string {

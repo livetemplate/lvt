@@ -368,9 +368,9 @@ func GenerateAuth(projectRoot string, authConfig *AuthConfig) error {
 	}
 	const link = "   For a link to the login, write in its template:\n     <a href=\"/auth\">Login</a>\n"
 	if app.addRoutes(routes...) {
-		// Put the resources that the app has behind the sign-in
+		// Put RequireAuth around the resources that the app has
 		if err := app.protectPages(); err != nil {
-			fmt.Printf("⚠️  Could not put the pages of the app behind the sign-in: %v\n", err)
+			fmt.Printf("⚠️  Could not put RequireAuth around the pages of the app: %v\n", err)
 		}
 		if err := app.updateHome(authConfig); err != nil {
 			fmt.Printf("⚠️  lvt does not change the home page: %v.\n%s", err, link)
@@ -382,10 +382,10 @@ func GenerateAuth(projectRoot string, authConfig *AuthConfig) error {
 		}
 	} else {
 		if app.unknown == nil {
-			fmt.Println("   Each line without RequireAuth is open for everyone.")
+			fmt.Println("   " + NoGuardNote)
 		}
 		fmt.Println("   The login does not work before these lines are in main.go.")
-		fmt.Println("   The pages that the app has stay as they are. To put one behind the sign-in, write around its handler:")
+		fmt.Println("   The pages that the app has stay as they are. To put RequireAuth around one, write around its handler:")
 		fmt.Printf("     auth.New%sController(queries, nil, \"\").RequireAuth(…)\n", authConfig.StructName)
 		fmt.Println("   The test of such a page then has to sign in first. lvt did not change it.")
 		fmt.Print("   The home page stays as it is too.\n" + link)
@@ -447,7 +447,7 @@ func (a *App) updateHome(authConfig *AuthConfig) (err error) {
 
 	var u undo
 	defer u.onError(&err)
-	if err := u.before(a.mainFile().path); err != nil {
+	if err := u.before(a.files[0].path); err != nil {
 		return err
 	}
 	for path, src := range map[string]string{homeGo: handler, homeTmpl: tmpl} {
@@ -562,7 +562,7 @@ func templateWithLogin(path string) (string, error) {
       <span class="text-gray-600">{{.UserEmail}}</span>
       <a href="/auth/logout" class="px-4 py-2 bg-red-600 text-white rounded hover:bg-red-700">Logout</a>
     {{else}}
-      <a href="/dashboard" class="px-4 py-2 bg-gray-500 text-white rounded hover:bg-gray-600">Dashboard (protected)</a>
+      <a href="/dashboard" class="px-4 py-2 bg-gray-500 text-white rounded hover:bg-gray-600">Dashboard</a>
       <a href="/auth" class="px-4 py-2 bg-indigo-600 text-white rounded hover:bg-indigo-700">Login</a>
     {{end}}
   </div>

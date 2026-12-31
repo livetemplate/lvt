@@ -82,7 +82,7 @@ lvt seed posts --count 10
 ## Best Practices
 
 1. **Check before migrate**: `lvt migration status` then `lvt migration up`
-2. **Auth first**: `lvt gen auth` before resources with user_id. A resource that you add after it is only for signed-in users
+2. **Auth first**: `lvt gen auth` before resources with user_id. A resource that you add after it gets `RequireAuth` in `main.go`
 3. **Use cleanup**: `lvt seed --cleanup` for fresh data
 4. **Validate templates**: `lvt parse` before deploy
 5. **List before generate**: `lvt resource list` to avoid duplicates

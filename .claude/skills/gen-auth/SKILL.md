@@ -202,10 +202,10 @@ Then WAIT for user response before running commands.
   - For simple kit: `go build`
   - If build fails, diagnose and fix issues
 
-- [ ] **Step 11:** Show the user which pages need a login
-  - Read what `lvt gen auth` printed. It names the pages behind the login and the open ones, or prints the lines that you must add to main.go
-  - Name each page and each API that is open to everyone
-  - Show how to protect a page (see Routes and Protected Pages)
+- [ ] **Step 11:** Show the user which routes have `RequireAuth`
+  - Read what `lvt gen auth` printed. It names the routes with `RequireAuth` and the ones without it, or prints the lines that you must add to main.go
+  - Name each page, each API and each route of the developer without `RequireAuth`
+  - Show how to put `RequireAuth` around a page (see Routes and RequireAuth)
 
 - [ ] **Step 12:** Guide user on configuring email sender
   - Explain that email interface needs implementation
@@ -217,7 +217,7 @@ Then WAIT for user response before running commands.
   - List files created
   - List files updated
   - Show next steps (configure email, run tests)
-  - Explain how to protect routes with middleware
+  - Explain how to put `RequireAuth` around a route
 
 ## Authentication Features
 
@@ -301,7 +301,7 @@ Then WAIT for user response before running commands.
 - Index on token for fast lookup
 
 **Middleware:**
-- RequireAuth(next http.Handler) - Protect routes
+- RequireAuth(next http.Handler) - Sends a visitor without a login to /auth
 - Session validation on each request
 - Auto-cleanup of expired sessions
 
@@ -330,35 +330,35 @@ Then WAIT for user response before running commands.
 - GET /auth/sessions - List all sessions
 - POST /auth/sessions/revoke - Revoke session
 
-## Routes and Protected Pages
+## Routes and RequireAuth
 
-`lvt gen auth` adds the routes of the login to main.go, for example `/auth` and `/auth/logout`. It also puts `RequireAuth` around the routes of all resources and of their files in `/uploads/`. It asks nothing, and prints who can open each page. A handler outside `app/`, such as a webhook, stays open.
+`lvt gen auth` adds the routes of the login to main.go, for example `/auth` and `/auth/logout`. It also puts `RequireAuth` around the routes of all resources and of their files in `/uploads/`. It asks nothing, and prints which lines have `RequireAuth`. A handler outside `app/`, such as a webhook, does not get it. Your own routes and middleware can still answer for a part of these addresses. lvt names a route of yours there if it finds one without `RequireAuth`, but it can miss one.
 
 lvt does this only if it knows all routes of the app: one mux, one server, and each route a line of its own in `main()` with a constant path. In a different app, for example with chi or a route in a loop, it changes nothing in main.go and on the home page. It names the first place that it does not know and prints the lines to add. Then do this:
 
 1. Add the printed lines to main.go. The login does not work before that.
 2. Put `RequireAuth` around each page that needs a login, as in the example below. lvt does not do it.
-3. Tell the user which pages stay open. Each line without `RequireAuth` is open for everyone, and lvt says nothing about it.
+3. Tell the user which lines have no `RequireAuth`. lvt puts no sign-in around them, and does not list them.
 
-A resource that you add later with `lvt gen resource` is behind the login too:
+A resource that you add later with `lvt gen resource` gets `RequireAuth` too:
 
 ```go
 http.Handle("/posts", auth.NewUserController(queries, nil, "").RequireAuth(posts.Handler(queries)))
 ```
 
-For a public page, remove `RequireAuth`. A resource with `--edit-mode page` has two lines, so change both:
+For a page without a sign-in, remove `RequireAuth`. A resource with `--edit-mode page` has two lines, so change both:
 
 ```go
 http.Handle("/posts", posts.Handler(queries))
 ```
 
-A page from `lvt gen view` is open to everyone. To protect it, write the line that the command prints:
+A page from `lvt gen view` has no `RequireAuth`. To add it, write the line that the command prints:
 
 ```go
 http.Handle("/dashboard", auth.NewUserController(queries, nil, "").RequireAuth(dashboard.Handler()))
 ```
 
-The endpoints from `lvt gen api` are open to everyone. Do not use `RequireAuth` for them, because it answers with the login page. Ask the user how the callers identify themselves.
+The endpoints from `lvt gen api` have no sign-in. Do not use `RequireAuth` for them, because it answers with the login page. Ask the user how the callers identify themselves.
 
 If the auth struct has a different name, the function has it too: `lvt gen auth Admin admin_users` gives `auth.NewAdminController`.
 
@@ -549,7 +549,7 @@ go build ./cmd/myapp
 
 ### Issue 4: Auth routes return 404
 
-**Why it's wrong:** main.go has no auth routes. lvt adds them only if it knows all routes of the app (see Routes and Protected Pages)
+**Why it's wrong:** main.go has no auth routes. lvt adds them only if it knows all routes of the app (see Routes and RequireAuth)
 
 **Fix:** Write the lines that `lvt gen auth` printed, or the main one:
 ```go
@@ -651,9 +651,9 @@ After successful auth generation, provide:
 📝 Files updated:
   - database/queries.sql
 
-🔒 Each route with RequireAuth in main.go needs a login. A resource that you add later needs it too.
+🔒 RequireAuth is around the resources in main.go. A resource that you add later gets it too.
 (If lvt printed lines for main.go, write this in place of the line above:)
-⚠️ You must add these lines to main.go. The login does not work before that, and each line without RequireAuth is open for everyone.
+⚠️ You must add these lines to main.go. The login does not work before that, and lvt puts no sign-in around a line without RequireAuth.
 
 🚀 Next steps:
   1. Run migrations:
@@ -762,7 +762,7 @@ ALTER TABLE users ADD COLUMN avatar_url TEXT;
 
 ## Notes
 
-- lvt adds the auth routes to main.go, or prints them (see Routes and Protected Pages)
+- lvt adds the auth routes to main.go, or prints them (see Routes and RequireAuth)
 - Email sender must be configured for magic links, email confirm, and password reset
 - CSRF protection is enabled by default - include token in all forms
 - Sessions are stored in database (not cookies) for security

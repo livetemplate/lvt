@@ -107,7 +107,7 @@ func GenerateView(basePath, moduleName, viewName string, kitName, cssFramework s
 	}
 
 	// Generate consolidated test file (E2E + WebSocket). In an app with a sign-in the
-	// test signs in, so that it also passes if the developer protects the page.
+	// test signs in, so that it also passes if the developer adds RequireAuth.
 	testPath := filepath.Join(viewDir, viewNameLower+"_test.go")
 	if err := u.generate(string(testTmpl), data, testPath, kit); err != nil {
 		return fmt.Errorf("failed to generate test: %w", err)

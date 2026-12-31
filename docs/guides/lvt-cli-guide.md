@@ -148,7 +148,7 @@ lvt gen products name price quantity enabled created_at
 - `internal/app/{resource}/{resource}_ws_test.go` - WebSocket tests
 - Database migration file (timestamped)
 - SQL queries appended to `queries.sql`
-- Auto-injected route in `main.go`. In an app with a sign-in, the route is only for signed-in users
+- Auto-injected route in `main.go`. In an app with a sign-in, it has `RequireAuth`
 
 **Features:**
 
@@ -212,7 +212,7 @@ lvt gen view dashboard
 - `internal/app/{view}/{view}.tmpl` - UI template
 - `internal/app/{view}/{view}_test.go` - E2E tests
 - `internal/app/{view}/{view}_ws_test.go` - WebSocket tests
-- Auto-injected route in `main.go`. The page is open to everyone, and lvt prints the line that protects it
+- Auto-injected route in `main.go`. It has no `RequireAuth`. In an app with a sign-in, lvt prints the line with it
 
 **Use cases:**
 
@@ -366,7 +366,7 @@ sqlc generate
 # 3. Configure the email sender in app/auth/auth.go
 ```
 
-lvt adds the routes of the login to `main.go` and puts `RequireAuth` around the routes of all resources. A handler of your own outside `app/` stays open. Then lvt prints who can open each page. For pages that you add later, see [Pages in an App with a Sign-in](../../README.md#pages-in-an-app-with-a-sign-in).
+lvt adds the routes of the login to `main.go` and puts `RequireAuth` around the routes of all resources. A handler of your own outside `app/` does not get it. Then lvt prints which lines have `RequireAuth`. For pages that you add later, see [Pages in an App with a Sign-in](../../README.md#pages-in-an-app-with-a-sign-in).
 
 lvt does this only if it knows all routes of the app. In an app with chi, a second server or a route in a loop, it prints the lines for `main.go` and changes nothing there. See [When lvt Changes main.go](../../README.md#when-lvt-changes-maingo).
 
@@ -381,7 +381,7 @@ The auth command generates E2E tests using chromedp that cover every auth flow:
 - Login flow (password and magic-link)
 - Password reset flow (if enabled)
 - Logout flow
-- Protected route access
+- Access to a page with `RequireAuth`
 
 To run E2E tests:
 ```bash

@@ -130,7 +130,7 @@ Before executing this skill, verify:
   - List files created
   - List files updated
   - Show the generated route
-  - In an app with a sign-in, say that everyone can open the page, and show the line that protects it, which lvt prints
+  - In an app with a sign-in, say that the route has no `RequireAuth`, and show the line with it that lvt prints
   - Suggest customization steps (edit handler, edit template)
   - Provide next steps (run app, test view)
 

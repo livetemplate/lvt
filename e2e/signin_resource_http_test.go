@@ -16,7 +16,7 @@ import (
 )
 
 // TestResourceAfterSignIn adds pages to an app that has a sign-in, and writes the lines
-// that lvt prints into main.go. The app builds with them, and each page does what lvt says.
+// that lvt prints into main.go. The app builds with them, and RequireAuth sends a visitor to the login.
 func TestResourceAfterSignIn(t *testing.T) {
 	appDir := createTestApp(t, t.TempDir(), "guardapp", nil)
 	mainGo := filepath.Join(appDir, "cmd", "guardapp", "main.go")
@@ -47,7 +47,7 @@ func TestResourceAfterSignIn(t *testing.T) {
 	require.NoError(t, err, "%s", out)
 
 	// For a public page, the developer writes the other lines that lvt prints.
-	_, public, _ := strings.Cut(posts, "remove RequireAuth in main.go:\n")
+	_, public, _ := strings.Cut(posts, "For a page without a sign-in, write in main.go:\n")
 	public, _, _ = strings.Cut(public, "\n\n")
 	src, err := os.ReadFile(mainGo)
 	require.NoError(t, err)
@@ -77,13 +77,36 @@ func TestSignInAfterResources(t *testing.T) {
 	}
 	gen("resource", "posts", "title:string")
 	writeUploadRoutes(t, filepath.Join(appDir, "cmd", "laterapp", "main.go"), gen("resource", "photos", "title:string", "photo:image", "--edit-mode", "page"))
-	require.Contains(t, gen("auth"), "Only signed-in users can open /photos, /photos/, /posts and /uploads/.")
+	tests := filepath.Join(appDir, "app", "posts", "posts_test.go")
+	src, err := os.ReadFile(tests)
+	require.NoError(t, err)
+	second := strings.ReplaceAll(string(src), "func Test", "func TestSecond") // a second file with tests, by the developer
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(tests), "second_test.go"), []byte(second), 0o644))
+	require.Contains(t, gen("auth"), "RequireAuth is around /photos, /photos/, /posts and /uploads/ in main.go.")
 	require.NoError(t, runLvtCommand(t, appDir, "migration", "up"))
 
 	server := startApp(t, appDir)
 	onlySignedIn(t, server.URL, "/posts", "/photos", "/photos/", "/photos/1", "/uploads/photo.png")
 	out, err := goTest(t, appDir, "./app/posts", "./app/photos")
 	require.NoError(t, err, "%s", out)
+}
+
+// TestGenWithOlderErr: main() has a variable err before the line of the database, so this line
+// is "_, err = database.InitDB(…)". The app builds after each command.
+func TestGenWithOlderErr(t *testing.T) {
+	for name, commands := range map[string][][]string{
+		"resource": {{"resource", "tags", "name:string"}}, "api": {{"api", "news", "title:string"}}, "auth": {{"auth"}},
+		"view": {{"view", "board"}, {"resource", "tags", "name:string"}}, // sqlc needs a query
+	} {
+		t.Run(name, func(t *testing.T) {
+			appDir := createTestApp(t, t.TempDir(), "errapp", nil)
+			replaceInFile(t, filepath.Join(appDir, "cmd", "errapp", "main.go"), "\t_, err := database.InitDB(", "\terr := os.Setenv(\"ERRAPP\", \"1\")\n\tif err != nil {\n\t\tpanic(err)\n\t}\n\t_, err = database.InitDB(")
+			for _, args := range commands {
+				require.NoError(t, runLvtCommand(t, appDir, append([]string{"gen"}, args...)...))
+			}
+			startApp(t, appDir)
+		})
+	}
 }
 
 // writeUploadRoutes writes the lines that lvt prints for a resource with files into main.go.

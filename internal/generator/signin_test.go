@@ -10,7 +10,7 @@ import (
 )
 
 // TestGenerateResource_SignIn adds resources to an app with a sign-in: all their routes
-// need a login. If lvt cannot read how the app signs in, main.go does not change.
+// get RequireAuth. If lvt cannot read how the app signs in, main.go does not change.
 func TestGenerateResource_SignIn(t *testing.T) {
 	const (
 		mainGo  = "cmd/testapp/main.go"

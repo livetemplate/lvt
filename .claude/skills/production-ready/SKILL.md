@@ -108,7 +108,7 @@ http.Handle("/auth/register", authHandler.HandleRegister())
 http.Handle("/auth/login", authHandler.HandleLogin())
 http.Handle("/auth/logout", authHandler.HandleLogout())
 
-// lvt puts the resources behind the login. Protect each view that is not public
+// lvt puts RequireAuth around the resources. Do the same for each view that is not public
 http.Handle("/dashboard", auth.NewUserController(queries, nil, "").RequireAuth(dashboard.Handler()))
 ```
 
@@ -294,7 +294,7 @@ fly deploy
 - [ ] Ask user about auth requirements
 - [ ] Use lvt:gen-auth to add authentication
 - [ ] Wire auth routes in main.go
-- [ ] Protect the views that are not public with RequireAuth, and add a check of your own to each API
+- [ ] Put RequireAuth around the views and your own routes that are not public, and add a check of your own to each API
 - [ ] Ask user about deployment target
 - [ ] Use lvt:deploy to generate deployment config
 - [ ] Create .env.example with all variables
@@ -355,7 +355,7 @@ GOWORK=off CGO_ENABLED=1 go build -o myapp ./cmd/myapp
 Production-ready setup is successful when:
 1. ✅ Authentication system working
 2. ✅ All auth routes wired and tested
-3. ✅ Protected routes require authentication
+3. ✅ Routes with RequireAuth send a visitor to the login
 4. ✅ Deployment config generated
 5. ✅ Environment variables documented
 6. ✅ Health check endpoint responding

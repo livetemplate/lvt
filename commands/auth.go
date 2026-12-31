@@ -155,14 +155,14 @@ func Auth(args []string) error {
 	return nil
 }
 
-// printPages says who can open each page of an app with a new sign-in. For an app that lvt
+// printPages says which pages have the new sign-in around them. For an app that lvt
 // does not know, lvt gen auth has printed what to do.
 func printPages(root string) {
 	app := generator.ReadApp(root)
 	if app.Unknown() != nil {
 		return
 	}
-	printAccess(app.Pages(""))
+	printAround(app, app.Pages(""), "/uploads/")
 	resources, err := generator.ReadResources(root)
 	if err != nil {
 		fmt.Printf("⚠️  Could not read resources: %v\n", err)
@@ -172,7 +172,7 @@ func printPages(root string) {
 			fmt.Printf("\n⚠️  lvt finds no route for %s in main.go.\n", r.Path)
 		}
 	}
-	fmt.Println("\nA resource that you add later is behind the sign-in from the start.")
+	fmt.Println("\nlvt gen resource also puts RequireAuth around a resource that you add later.")
 }
 
 // startsWithDash checks if a string starts with a dash (flag indicator)

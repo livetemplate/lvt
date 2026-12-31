@@ -606,7 +606,7 @@ lvt migration up
 sqlc generate
 ```
 
-lvt adds the routes of the login to `main.go`, if it [knows the routes of the app](#when-lvt-changes-maingo). It puts `RequireAuth` around the routes of all resources and of their files in `/uploads/`. Then it prints who can open each page. The home page, a page from `lvt gen view` and an API stay open. A handler of your own outside `app/` stays open too, for example a payment webhook in `internal/webhook`. lvt prints the line that protects it. For a resource that you add later, see [Pages in an App with a Sign-in](#pages-in-an-app-with-a-sign-in).
+lvt adds the routes of the login to `main.go`, if it [knows the routes of the app](#when-lvt-changes-maingo). It puts `RequireAuth` around the routes of all resources and of their files in `/uploads/`. Then it prints which lines of `main.go` have `RequireAuth`. The home page, a page from `lvt gen view` and an API do not get it. A handler of your own outside `app/` does not get it either, for example a payment webhook in `internal/webhook`. For such a page, lvt prints the line with `RequireAuth`. For a resource that you add later, see [Pages in an App with a Sign-in](#pages-in-an-app-with-a-sign-in).
 
 The home page gets buttons for the login and the logout. If you changed `app/home/home.go` or the calls of `home.Handler()` too much for this, lvt leaves them as they are and prints a link to the login.
 
@@ -635,13 +635,14 @@ lvt changes `main.go` only while it knows all routes of your app. If not, it cha
 
 ## When lvt Changes main.go
 
-lvt adds routes, and says who can open a page, as long as the routes stand in `main.go` the way lvt writes them:
+lvt adds routes as long as they stand in `main.go` the way lvt writes them:
 
 - **One mux and one server.** The mux is `http.DefaultServeMux` or one `http.NewServeMux()` in a variable of `main()`. You can put your own middleware around it.
 - **Each route is a line of its own in `main()`.** Its path is a constant text, and it is not in a loop, a condition or a different function.
 - **Only `main()` uses the mux.** You do not give it to a function or a package. `api.RegisterRoutes` is the exception.
 - **No other package has routes.** A router such as chi or gorilla/mux, a second mux, or an import of `net/http/pprof` with the default mux is too much. `pprof` adds its own pages to that mux.
 - **The sign-in is `app/auth`, and lvt can read all code of the app.** You can add checks to `RequireAuth` after its first lines.
+- **`main()` is in `main.go`, and has no variable with the name `http` or `auth`.** The routes need these two names.
 
 You can change everything else: add routes for your own handlers, middleware, background jobs, functions and other packages.
 
@@ -653,17 +654,17 @@ In a different app, the commands still write all other files. They change nothin
      http.Handle("/posts", auth.NewUserController(queries, nil, "").RequireAuth(posts.Handler(queries)))
 ```
 
-lvt does not say who can open the pages of such an app. Each line without `RequireAuth` is open for everyone. After `lvt gen auth`, the login works when its lines are in `main.go`, and your existing pages stay as they are.
+lvt puts no sign-in around a line without `RequireAuth`. After `lvt gen auth`, the login works when its lines are in `main.go`, and your existing pages stay as they are.
 
 ## Pages in an App with a Sign-in
 
-In an app with `lvt gen auth`, a resource that you add is only for signed-in users. A visitor gets the login page at each of its addresses, also at `/posts/<id>`:
+In an app with `lvt gen auth`, each route of a resource that you add has `RequireAuth` around its handler. It sends a visitor without a login to `/auth`:
 
 ```go
 http.Handle("/posts", auth.NewUserController(queries, nil, "").RequireAuth(posts.Handler(queries)))
 ```
 
-For a public page, remove `RequireAuth`. `lvt gen resource` prints this line too:
+For a page without a sign-in, remove `RequireAuth`. `lvt gen resource` prints this line too:
 
 ```go
 http.Handle("/posts", posts.Handler(queries))
@@ -671,17 +672,23 @@ http.Handle("/posts", posts.Handler(queries))
 
 A resource with `--edit-mode page` has two lines, for `/posts` and for `/posts/`. Change both.
 
-| Command | Who can open the page |
-|---------|-----------------------|
-| `lvt gen resource` | signed-in users |
-| `lvt gen resource` with a file or image | signed-in users, with the lines that lvt prints. They also protect the files in `/uploads/` |
-| `lvt gen resource --parent posts` | everyone who can open the page of the parent |
-| `lvt gen view` | everyone. lvt prints the line that protects the page |
-| `lvt gen api` | everyone. Add your own check, because `RequireAuth` answers with the login page |
+| Command | `RequireAuth` in `main.go` |
+|---------|----------------------------|
+| `lvt gen resource` | around each route of the resource |
+| `lvt gen resource` with a file or image | in the lines that lvt prints, also in the one for `/uploads/` |
+| `lvt gen resource --parent posts` | no new route: the resource is on the page of the parent |
+| `lvt gen view` | none. lvt prints the line with it |
+| `lvt gen api` | none. Add your own check, because `RequireAuth` answers with the login page |
 
 This is for an app whose routes lvt knows. For all others, see [When lvt Changes main.go](#when-lvt-changes-maingo).
 
-For a page behind a check of your own, lvt says that it cannot tell who can open it.
+Your own routes and middleware can still answer for a part of these addresses. For example, `GET /posts/export.csv` answers in place of `/posts/`. lvt names such a route if it finds one without `RequireAuth`:
+
+```
+⚠️  Your route GET /posts/export.csv (main.go:41) has no RequireAuth.
+```
+
+The list can miss a route, for example one in a different module. lvt also does not know what your own middleware does. So check these yourself.
 
 ## Restart of an App
 
@@ -785,7 +792,7 @@ func Handler(queries *models.Queries, authRL func(http.Handler) http.Handler) ht
 
 If you used `lvt gen auth Admin`, write `Admin` in place of `User`. Remove `github.com/livetemplate/lvt/pkg/flash` from the imports.
 
-lvt does not change the routes of an app that already has a sign-in. Look at `main.go`: each route that needs a login has `RequireAuth` in its line.
+lvt does not change the routes of an app that already has a sign-in. Look at `main.go`: put `RequireAuth` in the line of each route that needs a login.
 
 ### The File `.gitignore`
 

@@ -179,6 +179,10 @@ func TestReadApp_Known(t *testing.T) {
 		"a sign-in without a user": {body: testLogin + testServe, change: [3]string{"app/auth/auth.go", ") GetCurrentUser(", ") CurrentUser("}, want: "app/auth has no GetCurrentUser"},
 		"a sign-in with a header":  {body: testLogin + testServe, files: files{"app/auth/key.go": web + "func (c *UserController) GetCurrentUser(r *http.Request) (*models.User, error) {\n\tuser, err := c.byKey(r.Header.Get(\"key\"))\n\treturn user, err\n}\n"}, want: "app/auth/key.go:5 has a GetCurrentUser that lvt did not write"},
 		"a sign-in in main":        {body: testLogin + testServe, rest: "func LogoutHandler() {}", want: "has a sign-in that lvt did not write"},
+		"main in a second file":    {body: testLogin + testServe, files: files{"cmd/testapp/server.go": "package main\n\nfunc main() {}\n"}, change: [3]string{testMain, "func main() {", "func run() {"}, want: testMain + " has no function main"},
+		"a variable auth":          {body: testLogin + "if auth := smtp(); auth != nil {\n\t}\n\t" + testServe, want: testMain + ":18 has a variable auth."},
+		"a variable http":          {body: testLogin + testServe + "\n\thttp := 1\n\t_ = http", want: "has a variable http."},
+		"a field auth":             {body: testLogin + "mail := struct{ auth string }{auth: \"x\"}\n\t_ = mail\n\t" + testServe},
 		"no route for the login":   {body: testServe, want: "has no route for the login"},
 		"a file with an error":     {body: testLogin + testServe, files: files{"internal/web/web.go": "package web\nfunc {"}, want: "lvt cannot read internal/web/web.go"},
 		"a closed file":            {body: testLogin + testServe, files: files{"app/posts/more.go": "->nothing"}, want: "lvt cannot read app/posts/more.go"},
@@ -222,33 +226,31 @@ func TestReadApp_Known(t *testing.T) {
 	}
 }
 
-// TestReadApp_Pages: lvt says who can open a page only if the route shows it.
+// TestReadApp_Pages: lvt reads in the route what is around a page.
 func TestReadApp_Pages(t *testing.T) {
-	names := map[Access]string{Unclear: "unclear", Everyone: "everyone", SignedIn: "signed in"}
-	for line, want := range map[string][]string{ // path and access of the page posts and of the files
-		`http.Handle("/posts", posts.Handler(queries))`:                                                                            {"/posts everyone"},
-		`http.Handle("/posts", ` + testGuard + `posts.Handler(queries)))`:                                                          {"/posts signed in"},
-		"http.Handle(\"/posts\",\n" + testGuard + "\nposts.Handler(queries)))":                                                     {"/posts signed in"},
-		`http.Handle("/posts", posts.Handler(first(queries)))`:                                                                     {"/posts everyone"},
-		`http.Handle("/posts", posts.Handler(queries)) // before: ` + testGuard:                                                    {"/posts everyone"},
+	names := map[Around]string{OwnCode: "own code", Nothing: "nothing", RequireAuth: "sign-in"}
+	for line, want := range map[string][]string{ // path of the page posts, and what is around it
+		`http.Handle("/posts", posts.Handler(queries))`:                                                                            {"/posts nothing"},
+		`http.Handle("/posts", ` + testGuard + `posts.Handler(queries)))`:                                                          {"/posts sign-in"},
+		"http.Handle(\"/posts\",\n" + testGuard + "\nposts.Handler(queries)))":                                                     {"/posts sign-in"},
+		`http.Handle("/posts", posts.Handler(first(queries)))`:                                                                     {"/posts nothing"},
+		`http.Handle("/posts", posts.Handler(queries)) // before: ` + testGuard:                                                    {"/posts nothing"},
 		`// http.Handle("/posts", posts.Handler(queries))`:                                                                         nil,
-		`http.Handle("/posts", posts.Feed(queries))`:                                                                               {"/posts everyone"},
-		`http.HandleFunc("/posts", posts.Feed)`:                                                                                    {"/posts everyone"},
-		`http.Handle("/posts", slow(posts.Feed(queries)))`:                                                                         {"/posts unclear"},
-		`http.Handle("/posts", home.Wrap(posts.Handler(queries)))`:                                                                 {"/posts unclear"},
-		`http.Handle("/posts", tls.RequireTLS(posts.Handler(queries)))`:                                                            {"/posts unclear"},
-		`http.Handle("/posts", other.RequireAuth(posts.Handler(queries)))`:                                                         {"/posts unclear"},
-		`http.Handle("/posts", slow(` + testGuard + `posts.Handler(queries))))`:                                                    {"/posts signed in"},
-		`http.Handle("/posts", either(` + testGuard + `posts.Handler(queries)), posts.Handler(queries)))`:                          {"/posts unclear"},
-		`c := auth.NewUserController(queries, nil, url); http.Handle("/posts", c.RequireAuth(slow(posts.Handler(queries))))`:       {"/posts signed in"},
-		`c := auth.NewUserController(queries, nil, url); http.Handle("/posts", c.RequireConfirmed(posts.Handler(queries)))`:        {"/posts signed in"},
-		`c := auth.NewUserController(queries, nil, url); c = nobody; http.Handle("/posts", c.RequireAuth(posts.Handler(queries)))`: {"/posts unclear"},
-		`http.Handle("/posts", auth.Nobody().RequireAuth(posts.Handler(queries)))`:                                                 {"/posts unclear"},
-		`http.Handle(path+"/", posts.Handler(queries))`:                                                                            {"/posts/ everyone"},
-		`http.HandleFunc("/posts", posts.Handler(queries).ServeHTTP)`:                                                              {"/posts everyone"},
-		`http.HandleFunc("/posts", ` + testGuard + `posts.Handler(queries)).ServeHTTP)`:                                            {"/posts signed in"},
-		`http.Handle("GET /uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir("uploads"))))`:                        {"GET /uploads/ everyone"},
-		`http.HandleFunc("/uploads/", files)`:                                                                                      {"/uploads/ unclear"},
+		`http.Handle("/posts", posts.Feed(queries))`:                                                                               {"/posts nothing"},
+		`http.HandleFunc("/posts", posts.Feed)`:                                                                                    {"/posts nothing"},
+		`http.Handle("/posts", slow(posts.Feed(queries)))`:                                                                         {"/posts own code"},
+		`http.Handle("/posts", home.Wrap(posts.Handler(queries)))`:                                                                 {"/posts own code"},
+		`http.Handle("/posts", tls.RequireTLS(posts.Handler(queries)))`:                                                            {"/posts own code"},
+		`http.Handle("/posts", other.RequireAuth(posts.Handler(queries)))`:                                                         {"/posts own code"},
+		`http.Handle("/posts", slow(` + testGuard + `posts.Handler(queries))))`:                                                    {"/posts sign-in"},
+		`http.Handle("/posts", either(` + testGuard + `posts.Handler(queries)), posts.Handler(queries)))`:                          {"/posts own code"},
+		`c := auth.NewUserController(queries, nil, url); http.Handle("/posts", c.RequireAuth(slow(posts.Handler(queries))))`:       {"/posts sign-in"},
+		`c := auth.NewUserController(queries, nil, url); http.Handle("/posts", c.RequireConfirmed(posts.Handler(queries)))`:        {"/posts sign-in"},
+		`c := auth.NewUserController(queries, nil, url); c = nobody; http.Handle("/posts", c.RequireAuth(posts.Handler(queries)))`: {"/posts own code"},
+		`http.Handle("/posts", auth.Nobody().RequireAuth(posts.Handler(queries)))`:                                                 {"/posts own code"},
+		`http.Handle(path+"/", posts.Handler(queries))`:                                                                            {"/posts/ nothing"},
+		`http.HandleFunc("/posts", posts.Handler(queries).ServeHTTP)`:                                                              {"/posts nothing"},
+		`http.HandleFunc("/posts", ` + testGuard + `posts.Handler(queries)).ServeHTTP)`:                                            {"/posts sign-in"},
 	} {
 		t.Run(line, func(t *testing.T) {
 			app := ReadApp(writeApp(t, testLogin+line+"\n\t"+testServe, `const path = "/posts"`))
@@ -256,8 +258,8 @@ func TestReadApp_Pages(t *testing.T) {
 				t.Fatal(app.Unknown())
 			}
 			var got []string
-			for _, page := range append(app.Pages("posts"), app.Uploads()...) {
-				got = append(got, page.Path+" "+names[page.Access])
+			for _, page := range app.Pages("posts") {
+				got = append(got, page.Path+" "+names[page.Around])
 			}
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("got %q, want %q", got, want)
@@ -266,7 +268,35 @@ func TestReadApp_Pages(t *testing.T) {
 	}
 }
 
-// TestReadApp_OtherLine: the other line changes only who can open the page.
+// TestApp_OwnRoutes: lvt names a route of the developer that can answer in place of a page,
+// if its line has no RequireAuth.
+func TestApp_OwnRoutes(t *testing.T) {
+	line := func(route string) string { return fmt.Sprintf("http.HandleFunc(%q, mine)", route) }
+	for code, named := range map[string]bool{
+		line("GET /posts/export.csv"): true, line("POST /posts/{id}/like"): true, line("GET /posts/{id}"): true, line("/posts/{$}"): true,
+		line("GET /posts"): true, line("files.example.com/"): true, line("GET files.example.com/posts/{id}"): true, line("GET /uploads/"): true, line("/uploads/{name}"): true, line("/uploads/{path...}"): true,
+		line("/"): false, line("/hello"): false, line("/postsearch"): false, line("GET /health/{$}"): false, line("/{name}"): false, line("GET /{a}/{b}/{c}"): false,
+		`http.Handle("GET /posts/new", ` + testGuard + `mine))`:                                                 false,
+		`http.Handle("GET /posts/new", slow(` + testGuard + `mine)))`:                                           false,
+		`http.Handle("GET /posts/new", slow(mine))`:                                                             true,
+		`http.Handle("/posts/files/", http.StripPrefix("/posts/files/", http.FileServer(http.Dir("private"))))`: true,
+		`http.Handle("/posts/login", auth.PasswordLoginHandler(queries))`:                                       false,
+		`http.Handle("/posts/board", board.Handler())`:                                                          false, // a page, not a route of the developer
+	} {
+		t.Run(code, func(t *testing.T) {
+			app := ReadApp(writeApp(t, testLogin+code+"\n\t"+testServe, ""))
+			if app.Unknown() != nil {
+				t.Fatal(app.Unknown())
+			}
+			got := app.OwnRoutes("/posts", "/posts/", "/uploads/")
+			if named && (len(got) != 1 || !strings.HasSuffix(got[0], " (main.go:18)") || !strings.Contains(code, strings.TrimSuffix(got[0], " (main.go:18)"))) || !named && len(got) > 0 {
+				t.Errorf("got %q", got)
+			}
+		})
+	}
+}
+
+// TestReadApp_OtherLine: the other line changes only RequireAuth.
 func TestReadApp_OtherLine(t *testing.T) {
 	for line, want := range map[string]string{
 		`http.Handle("/posts", posts.Handler(queries))`:                         `http.Handle("/posts", ` + testGuard + `posts.Handler(queries)))`,
@@ -300,6 +330,9 @@ func TestAddRoute(t *testing.T) {
 		"queries without a name":    {body: "http.Handle(\"/auth\", auth.Handler(nil))\n\t" + testServe, old: "queries, err :=", new: "_, err :=", want: "\tqueries, err := database.InitDB("},
 		"the name is a variable":    {body: testLogin + "notes := 1\n\t_ = notes" + testTodo + testServe},
 		"the route is there":        {body: testLogin + "http.HandleFunc(\"/notes\", mine)\n\t" + testServe},
+		"queries and an older err":  {body: "http.Handle(\"/auth\", auth.Handler(nil))\n\t" + testServe, old: "queries, err := database", new: "err := load()\n\t_, err = database", want: "\tqueries, err := database.InitDB("},
+		"err of the package":        {body: "http.Handle(\"/auth\", auth.Handler(nil))\n\t" + testServe + "\n}\n\nvar err error\n\nfunc more() {", old: "queries, err := database", new: "_, err = database"},
+		"err in a struct":           {body: "http.Handle(\"/auth\", auth.Handler(nil))\n\t" + testServe, old: "queries, err := database", new: "_, s.err = database"},
 		"queries is something else": {body: testLogin + testServe, old: "queries, err := database.InitDB(\"app.db\")", new: "_, err := database.InitDB(\"app.db\")\n\tqueries := 5"},
 		"queries of its own":        {body: testLogin + testServe, old: "queries, err := database.InitDB(\"app.db\")", new: "queries := models.New(db)", want: "\thttp" + line},
 		"two variables queries":     {body: "http.Handle(\"/auth\", auth.Handler(nil))\n\t" + testServe + "\n\tqueries := 5", old: "queries, err :=", new: "_, err :="},
@@ -460,12 +493,12 @@ func TestGenerateAuth_Pages(t *testing.T) {
 				}
 			}
 			if got := strings.Count(after, "RequireAuth"); got != n {
-				t.Errorf("%d routes are protected, want %d", got, n)
+				t.Errorf("%d routes have RequireAuth, want %d", got, n)
 			}
 			app := ReadApp(root)
 			listed := map[string]string{} // each open page with its other line
 			for _, page := range app.Pages("") {
-				if page.Access == Everyone {
+				if page.Around == Nothing {
 					listed[page.Path] = page.Other
 				}
 			}
