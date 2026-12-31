@@ -102,7 +102,7 @@ type liveLists struct {
 // secret, a page that read the user before shares no list with a page of
 // the user's next sign-in.
 func listKey(src source, auth *core.Record, window int) (string, error) {
-	filter, err := src.bound()
+	filters, err := src.bound()
 	if err != nil {
 		return "", ruleError{err}
 	}
@@ -111,7 +111,7 @@ func listKey(src source, auth *core.Record, window int) (string, error) {
 		signIn := sha256.Sum256([]byte(auth.TokenKey() + "\n" + auth.Collection().AuthToken.Secret))
 		user = userKey(auth) + "/" + hex.EncodeToString(signIn[:8])
 	}
-	return fmt.Sprintf("%q %q %q %q %q %d", src.col.Id, filter, src.sort, src.expand, user, window), nil
+	return fmt.Sprintf("%q %q %q %q %q %d", src.col.Id, filters, src.sort, src.expand, user, window), nil
 }
 
 // join returns a Stream source that seats a page at the list key, opening
@@ -261,7 +261,7 @@ func (s *server) openList(c *liveClient, rows []Row) (*liveList, uint64, error) 
 	l := &liveList{c: c, stop: stop, rows: copyRows(rows), more: c.hasMore(), version: first, seats: map[*listSeat]struct{}{}}
 	l.found = slices.Clone(l.rows)
 	if c.mounted {
-		l.set, c.list = fmt.Sprint("lvtpb/", listSets.Add(1)), l
+		l.set, c.list = newSet(), l
 	}
 	kicks, err := s.subscribe(c)(ctx)
 	if err != nil {
@@ -272,9 +272,11 @@ func (s *server) openList(c *liveClient, rows []Row) (*liveList, uint64, error) 
 	return l, first, nil
 }
 
-// listSets numbers the lists of every app of the process, because core has
-// one index of sets for all of them.
-var listSets atomic.Uint64
+// sets numbers the sets of every app of the process, because core has one index
+// for all of them.
+var sets atomic.Uint64
+
+func newSet() string { return fmt.Sprint("lvtpb/", sets.Add(1)) }
 
 // run rechecks the rows on each wake-up of the list's client, until the
 // last page leaves.

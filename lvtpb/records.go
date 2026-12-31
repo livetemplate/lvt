@@ -67,7 +67,7 @@ func (r Records) Find(collection, filter string, params ...dbx.Params) ([]Row, e
 	if err != nil {
 		return nil, r.s.readError(collection, err)
 	}
-	src := source{name: col.Name, col: col, filter: filter, params: params, tx: r.tx}
+	src := source{name: col.Name, col: col, filters: texts(filter), params: params, tx: r.tx}
 	var rows []Row
 	if v := visitOf(r.ctx); v != nil && v.p.ownState() && r.tx == nil {
 		_, rows, _, err = v.find(r.ctx, src, r.auth, allRows)

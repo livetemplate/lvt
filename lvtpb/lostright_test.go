@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"maps"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -173,9 +172,6 @@ func TestLostRight_OldCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	frameWith(t, page.frames, "rows[one]", "two saves of one copy in a transaction")
-	if n := len(b.s.updates.done) + len(b.s.updates.running); n != 0 {
-		t.Errorf("%d updates stay in the memory", n)
-	}
 }
 
 func loaded(t *testing.T, app core.App, rec *core.Record) *core.Record {
@@ -216,10 +212,7 @@ func TestLostRight_ManyUpdates(t *testing.T) {
 			t.Fatalf("round %d: a new page has the note: %v, want %v", round, got, now)
 		}
 		has = now
-		b.s.lists.mu.Lock()
-		open := maps.Clone(b.s.lists.m)
-		b.s.lists.mu.Unlock()
-		for key, l := range open {
+		for key, l := range b.openLists() {
 			if rows, _ := listRows(l); (len(rows) == 1) != has {
 				t.Fatalf("round %d: the open list %s has %d rows, and the user is in the team: %v", round, key, len(rows), has)
 			}

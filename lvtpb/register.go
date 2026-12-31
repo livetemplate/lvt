@@ -236,7 +236,6 @@ type server struct {
 	writes atomic.Int64
 	// writing holds the write of a page by the record that it saves.
 	writing sync.Map
-	updates updates
 	// userSet is the set of Reads for the users of this app.
 	userSet string
 	// lists holds the live lists that are open, each shared by its pages.
@@ -285,7 +284,7 @@ func (s *server) checkQueries(pageNames []string) error {
 			continue
 		}
 		probe := s.app.RecordQuery(col)
-		src := source{col: col, filter: q.filter, sort: q.sort, params: []dbx.Params{placeholders(q.filter)}}
+		src := source{col: col, filters: texts(q.filter), sort: q.sort, params: []dbx.Params{placeholders(q.filter)}}
 		if _, err := s.narrow(probe, src, requestInfo(nil), types.Pointer("")); err != nil {
 			return fmt.Errorf("Config.Live %q: %w", name, err)
 		}
@@ -339,7 +338,7 @@ func newServer(app core.App, cfg Config) (*server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &server{app: app, cfg: cfg, pages: pages, messages: messages, origins: env.AllowedOrigins, userSet: fmt.Sprint("lvtpb/", listSets.Add(1)), handlers: map[string]livetemplate.LiveHandler{}}
+	s := &server{app: app, cfg: cfg, pages: pages, messages: messages, origins: env.AllowedOrigins, userSet: newSet(), handlers: map[string]livetemplate.LiveHandler{}}
 	s.lists.reading = make(chan struct{}, core.DefaultDataMaxIdleConns)
 	s.auth = livetemplate.NewCookieAuthenticator(cfg.CookieName, s.lookupToken)
 	if s.notFoundPage, err = s.parse("not-found", livetemplate.WithStaticPage()); err != nil {
@@ -478,7 +477,7 @@ func (s *server) serve(key, page string, ctrl any) (func(*core.RequestEvent) err
 			if missing {
 				return s.notFound(e)
 			}
-			v := &visit{p: pg, r: e.Request}
+			v := &visit{p: pg, r: e.Request, set: newSet()}
 			defer v.close()
 			e.Request = e.Request.WithContext(context.WithValue(e.Request.Context(), visitKey{}, v))
 		}

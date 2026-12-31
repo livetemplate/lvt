@@ -30,7 +30,7 @@ func (s *server) bindHooks() {
 	// A page that loses a row gets nothing from the broker, so the update
 	// and delete hooks queue a recheck for every page that holds the row.
 	// They make no queries; the page reads the row itself.
-	first := func(changed func(*core.Record, *write)) *hook.Handler[*core.ModelEvent] {
+	first := func(changed func(*core.ModelEvent, *core.Record, *write)) *hook.Handler[*core.ModelEvent] {
 		return &hook.Handler[*core.ModelEvent]{
 			// Before the hooks of the app: a slow one must not keep a row on
 			// the page of a user who lost it.
@@ -38,68 +38,84 @@ func (s *server) bindHooks() {
 			Func: func(e *core.ModelEvent) error {
 				if rec := recordOf(e.Model); rec != nil {
 					s.writes.Add(1)
-					changed(rec, s.writeOf(rec))
+					by, _ := e.Extra[writeNote].(*write)
+					changed(e, rec, by)
 				}
 				return e.Next()
 			},
 		}
 	}
 	s.bindUpdates()
-	s.app.OnModelAfterUpdateSuccess().Bind(first(func(rec *core.Record, by *write) {
+	s.app.OnModelAfterUpdateSuccess().Bind(first(func(e *core.ModelEvent, rec *core.Record, by *write) {
 		s.refreshUser(rec, by)
-		s.recheckReaders(rec, s.updates.take(rec), by)
+		saved, _ := e.Extra[savedNote].(map[string]bool)
+		s.recheckReaders(rec, saved, by)
 		s.recheckHolders(rec, false, by)
 	}))
-	s.app.OnModelAfterCreateSuccess().Bind(first(func(rec *core.Record, by *write) {
+	s.app.OnModelAfterCreateSuccess().Bind(first(func(_ *core.ModelEvent, rec *core.Record, by *write) {
 		s.recheckReaders(rec, nil, by)
 		s.recheckRouted(rec, by)
 	}))
-	s.app.OnModelAfterDeleteSuccess().Bind(first(func(rec *core.Record, by *write) {
+	s.app.OnModelAfterDeleteSuccess().Bind(first(func(_ *core.ModelEvent, rec *core.Record, by *write) {
 		s.refreshUser(rec, by)
 		s.recheckReaders(rec, nil, by)
 		s.recheckHolders(rec, true, by)
 	}))
-	// PocketBase does not hand the write of a page on to the hooks above, so
-	// its record leads them to it.
+	// PocketBase does not hand the write of a page on to the hooks above. So
+	// the first hook of the write finds it by the record, and puts it into the
+	// event, which the hooks above get too.
 	link := func(e *core.RecordRequestEvent) error {
-		if w, ok := e.Request.Context().Value(writeKey{}).(*write); ok {
-			s.writing.Store(e.Record, w)
-			err := e.Next()
-			if err != nil || w.tx == nil {
-				s.writing.Delete(e.Record)
-				return err
-			}
-			if w.saved, err = json.Marshal(e.Record); err != nil {
-				return err
-			}
-			// The hooks above run at the end of the transaction, before this.
-			w.tx.TxInfo().OnComplete(func(error) error {
-				s.writing.Delete(e.Record)
-				return nil
-			})
-			return nil
+		w, ok := e.Request.Context().Value(writeKey{}).(*write)
+		if !ok {
+			return e.Next()
 		}
-		return e.Next()
+		s.writing.Store(e.Record, w)
+		defer s.writing.Delete(e.Record)
+		err := e.Next()
+		if err == nil && w.tx != nil {
+			w.saved, err = json.Marshal(e.Record)
+		}
+		return err
 	}
+	mark := &hook.Handler[*core.ModelEvent]{
+		Priority: math.MinInt,
+		Func: func(e *core.ModelEvent) error {
+			if rec := recordOf(e.Model); rec != nil {
+				if w, ok := s.writing.Load(rec); ok {
+					attach(e, writeNote, w)
+				}
+			}
+			return e.Next()
+		},
+	}
+	s.app.OnModelCreate().Bind(mark)
+	s.app.OnModelUpdate().Bind(mark)
+	s.app.OnModelDelete().Bind(mark)
 	s.app.OnRecordCreateRequest().BindFunc(link)
 	s.app.OnRecordUpdateRequest().BindFunc(link)
 	s.app.OnRecordDeleteRequest().BindFunc(link)
-	// A collection's rules decide which rows a user may see, so a changed
-	// collection reads its open lists again. A new token secret ends every
-	// sign-in of an auth collection, and so does deleting the collection:
-	// the lists of its users read as a visitor, and their pages close.
+	// A collection's rules and fields decide which rows a user may see, also
+	// in the lists of other collections. So after a change, each open list
+	// reads again. A new token secret ends every sign-in of an auth
+	// collection, and so does deleting the collection: the lists of its users
+	// read as a visitor, and their pages close.
+	s.app.OnCollectionAfterCreateSuccess().BindFunc(func(e *core.CollectionEvent) error {
+		s.rereadLists()
+		return e.Next()
+	})
 	s.app.OnCollectionAfterUpdateSuccess().BindFunc(func(e *core.CollectionEvent) error {
 		s.signOutCollection(e.Collection, false)
 		if s.newSecret(e.Collection) {
 			s.closePages(signInTopic(e.Collection.Id))
 		}
-		s.rereadCollection(e.Collection)
+		s.rereadLists()
 		return e.Next()
 	})
 	s.app.OnCollectionAfterDeleteSuccess().BindFunc(func(e *core.CollectionEvent) error {
 		s.signOutCollection(e.Collection, true)
 		s.secrets.Delete(e.Collection.Id)
 		s.closePages(signInTopic(e.Collection.Id))
+		s.rereadLists()
 		return e.Next()
 	})
 }
@@ -150,25 +166,30 @@ func (s *server) recheckRouted(rec *core.Record, by *write) {
 //
 // A rule that decides which rows show mostly gives the same rows as before,
 // so the list looks only at their ids first.
-func (s *server) recheckReaders(rec *core.Record, saved *savedFields, by *write) {
+func (s *server) recheckReaders(rec *core.Record, saved map[string]bool, by *write) {
 	id := rec.Collection().Id
-	for _, key := range []string{id, anyCollection} {
-		s.live.each(&s.live.reads, key, func(c *liveClient) {
-			switch {
-			case c.watch.content.concerns(id, saved):
-				c.resyncAll(by)
-			case c.watch.rows.concerns(id, saved):
-				c.compareRows(by)
-			}
-		})
-	}
+	s.live.each(&s.live.reads, id, func(c *liveClient) {
+		switch {
+		case c.watch.content.concerns(id, saved):
+			c.resyncAll(by)
+		case c.watch.rows.concerns(id, saved):
+			c.compareRows(by)
+		}
+	})
 }
 
-// writeOf returns the write of a page that saves rec, or nil.
-func (s *server) writeOf(rec *core.Record) *write {
-	w, _ := s.writing.Load(rec)
-	by, _ := w.(*write)
-	return by
+// PocketBase gives one event to the hooks before a write and to the ones after
+// the commit. These are the names of what lvtpb keeps in its Extra.
+const (
+	writeNote = "lvtpb.write" // the *write of a page
+	savedNote = "lvtpb.saved" // the fields that an update changed, a map[string]bool
+)
+
+func attach(e *core.ModelEvent, name string, value any) {
+	if e.Extra == nil {
+		e.Extra = map[string]any{}
+	}
+	e.Extra[name] = value
 }
 
 // recordOf returns the record behind m, or nil.

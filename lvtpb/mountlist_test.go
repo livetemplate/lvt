@@ -312,24 +312,24 @@ func TestWatchOf(t *testing.T) {
 		{"@request.auth.id = owner && tenant = 'a'", "", "[{owner alice} {tenant a}]", false},
 		{"owner = @request.auth.id || tenant = 'a'", "", "[]", false},
 		{"@request.auth.verified = true", "", "[]", false},
-		{"@request.auth.username != 'x' && team.boss = @request.auth.id", "teams(boss)", "[]", false},
-		{"team.members.id ?= @request.auth.id", "teams(members)", "[]", false},
-		{"team.members.id = @request.auth.id", "teams(members)", "[]", false},
-		{"team.members:length > 2", "teams(members)", "[]", false},
-		{"team.members.username = 'x'", "teams(members) users(username)", "[]", false},
-		{"(team.boss.verified = true || title = 'x') && tenant = 'a'", "teams(boss) users(verified)", "[{tenant a}]", false},
+		{"@request.auth.username != 'x' && team.boss = @request.auth.id", "teams(boss id)", "[]", false},
+		{"team.members.id ?= @request.auth.id", "teams(id members)", "[]", false},
+		{"team.members.id = @request.auth.id", "teams(id members)", "[]", false},
+		{"team.members:length > 2", "teams(id members)", "[]", false},
+		{"team.members.username = 'x'", "teams(id members) users(id username)", "[]", false},
+		{"(team.boss.verified = true || title = 'x') && tenant = 'a'", "teams(boss id) users(id verified)", "[{tenant a}]", false},
 		{"team.id = 'x'", "", "[]", false},
-		{"parent.owner = @request.auth.id", "audit_tasks(owner)", "[]", false},
+		{"parent.owner = @request.auth.id", "audit_tasks(id owner)", "[]", false},
 		{"@collection.teams.id ?= tenant", "teams(id)", "[]", false},
 		{"@collection.teams:mine.members.id ?= @request.auth.id", "teams(members)", "[]", false},
 		{"@request.auth.teams_via_members.name ?= 'red'", "teams(members name)", "[]", false},
-		{"@collection.team_view.name ?= 'red'", "team_view(name) teams(*)", "[]", false},
+		{"@collection.team_view.name ?= 'red'", "audit_tasks(*) teams(*)", "[]", false},
 		{"title > @now", "", "[]", true},
 		{"title != 'a@now.test' && title != \"b@now\"", "", "[]", false},
 		{"title > strftime('%Y')", "", "[]", true},
 		{"title > strftime('%Y', 'now', '-1 day')", "", "[]", true},
 		{"title > strftime('%Y', @now)", "", "[]", true},
-		{"'2026' > strftime('%Y', team.name)", "teams(name)", "[]", false},
+		{"'2026' > strftime('%Y', team.name)", "teams(id name)", "[]", false},
 	} {
 		a.tasks.ListRule = &c.rule
 		if err := a.Save(a.tasks); err != nil {
@@ -361,9 +361,6 @@ func readsText(t *testing.T, app core.App, r *reads) string {
 			names = strings.Join(slices.Sorted(maps.Keys(fields)), " ")
 		}
 		out = append(out, col.Name+"("+names+")")
-	}
-	if r.any {
-		out = append(out, "any")
 	}
 	slices.Sort(out)
 	return strings.Join(out, " ")
@@ -502,7 +499,7 @@ func TestLive_RecordOfAnOldRule(t *testing.T) {
 // can name leaves the list right.
 func TestLive_ManyChangesAtOnce(t *testing.T) {
 	a, s := listsApp(t, "")
-	page := openSeat(t, s, source{name: "l", col: a.tasks, params: []dbx.Params{{}}, filter: "tenant = 'a'"}, a.alice)
+	page := openSeat(t, s, source{name: "l", col: a.tasks, params: []dbx.Params{{}}, filters: []string{"tenant = 'a'"}}, a.alice)
 	err := a.RunInTransaction(func(tx core.App) error {
 		for i := range maxRecheck + 10 {
 			rec := core.NewRecord(a.tasks)

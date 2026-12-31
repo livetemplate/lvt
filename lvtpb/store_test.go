@@ -389,7 +389,7 @@ func TestTypedTwoApps(t *testing.T) {
 		user.Id = "sameuserid00001"
 		user.SetEmail("same@example.com")
 		user.Set("username", "same")
-		user.SetPassword("1234567890")
+		givePassword(user)
 		if err := b.app.Save(user); err != nil {
 			t.Fatal(err)
 		}

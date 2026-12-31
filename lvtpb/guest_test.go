@@ -171,7 +171,7 @@ func TestGuest_IDNamesItsCollection(t *testing.T) {
 	twin.Id = g.Id
 	twin.SetEmail("twin@audit.test")
 	twin.Set("username", "twin")
-	twin.SetPassword("1234567890")
+	givePassword(twin)
 	if err := a.Save(twin); err == nil {
 		t.Fatal("PocketBase saved a user with a guest's record ID")
 	}

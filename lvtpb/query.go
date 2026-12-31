@@ -85,8 +85,8 @@ func (q QueryDef) Required() *QueryDef { q.required = true; return &q }
 type source struct {
 	name     string // the key in State.Live
 	col      *core.Collection
-	filter   string
-	params   []dbx.Params // placeholder values for filter
+	filters  []string     // a row matches each of them
+	params   []dbx.Params // placeholder values for filters
 	sort     string
 	expand   []string
 	pageSize int      // 0: one window of Config.MaxRows rows
@@ -108,10 +108,10 @@ func (src source) topic() string {
 		return ""
 	}
 	topic := src.col.Name + "/*"
-	if src.filter == "" {
+	if len(src.filters) == 0 {
 		return topic
 	}
-	opts, err := json.Marshal(subscriptions.SubscriptionOptions{Query: map[string]string{search.FilterQueryParam: src.filter}})
+	opts, err := json.Marshal(subscriptions.SubscriptionOptions{Query: map[string]string{search.FilterQueryParam: src.filters[0]}})
 	if err != nil {
 		return ""
 	}
@@ -119,27 +119,41 @@ func (src source) topic() string {
 }
 
 // routed reports whether lvtpb's hooks, not the broker, tell the list of
-// new and changed records: a list whose filter has placeholders. The hooks
+// new and changed records: a list whose filter has placeholders, or one with
+// more filters than the broker takes. The hooks
 // run for the records that PocketBase saves and deletes, as the broker's
 // do, so neither kind of list hears of a write that goes around them.
 func (src source) routed() bool {
-	return len(placeholders(src.filter)) > 0
+	return len(src.filters) > 1 || slices.ContainsFunc(src.filters, func(f string) bool { return len(placeholders(f)) > 0 })
 }
 
-// bound returns src's filter with its values in it: the text of the query
+// texts returns the filters of a source that has at most one.
+func texts(filter string) []string {
+	if filter == "" {
+		return nil
+	}
+	return []string{filter}
+}
+
+// bound returns src's filters with the values in them: the text of the query
 // that runs, and so of the key of a shared list (listKey).
-func (src source) bound() (string, error) {
+func (src source) bound() ([]string, error) {
 	var values []string
 	for _, params := range src.params {
 		for name, value := range params {
 			text, err := filterValue(value)
 			if err != nil {
-				return "", fmt.Errorf("filter %q: the value of %q: %w", src.filter, name, err)
+				return nil, fmt.Errorf("filter %q: the value of %q: %w", src.filters, name, err)
 			}
 			values = append(values, "{:"+name+"}", text)
 		}
 	}
-	return strings.NewReplacer(values...).Replace(src.filter), nil
+	with := strings.NewReplacer(values...)
+	filters := make([]string, len(src.filters))
+	for i, filter := range src.filters {
+		filters[i] = with.Replace(filter)
+	}
+	return filters, nil
 }
 
 // filterValue writes a value into a filter. PocketBase does the same with
@@ -173,17 +187,17 @@ var textQuotes = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 // list satisfies.
 type equalTerm struct{ field, value string }
 
-// equalTerms returns the terms of src's filter that a record can be
+// equalTerms returns the terms of src's filters that a record can be
 // checked against without a query, see the function of that name.
 //
-// The filter is bound as in the read, so each value is the one that
+// The filters are bound as in the read, so each value is the one that
 // PocketBase compares with.
-func (src source) equalTerms() []equalTerm {
-	filter, err := src.bound()
-	if err != nil {
-		return nil
+func (src source) equalTerms() (terms []equalTerm) {
+	filters, _ := src.bound() // none after an error
+	for _, filter := range filters {
+		terms = append(terms, equalTerms(src.col, filter, "")...)
 	}
-	return equalTerms(src.col, filter, "")
+	return terms
 }
 
 // equalTerms returns the terms of a filter or a rule of col that a record
@@ -260,12 +274,12 @@ func pageQueries(text []byte, all Queries, own string) map[string]*QueryDef {
 }
 
 // narrow narrows q to the rows that rule lets info see, then by a query's
-// own filter and sort, as PocketBase's list API does. A nil rule allows
-// only superusers. The filter is its own WHERE term, so a filter such as
-// "id = ” || id != ”" cannot reach past the rule, and like a client filter
-// it cannot read hidden fields.
+// own filters and sort, as PocketBase's list API does. A nil rule allows
+// only superusers. Each filter is its own WHERE term, so a filter such as
+// "id = ” || id != ”" cannot reach past the rule or a different filter, and
+// like a client filter it cannot read hidden fields.
 //
-// The rule and the filter share one resolver, so when both walk the same
+// The rule and the filters share one resolver, so when two walk the same
 // relation, such as a rule on team.owner and a filter on team.slug,
 // the query joins it once. Two resolvers would each join it under the same
 // alias, and SQLite refuses the column as ambiguous.
@@ -286,14 +300,14 @@ func (s *server) narrow(q *dbx.SelectQuery, src source, info *core.RequestInfo, 
 	// From here on the resolver refuses hidden fields: the rule above was
 	// built with them, the filter and sort below are not. Keep this order.
 	resolver.SetAllowHiddenFields(false)
-	if src.filter != "" {
-		filter, err := src.bound()
-		if err != nil {
-			return false, err
-		}
+	filters, err := src.bound()
+	if err != nil {
+		return false, err
+	}
+	for i, filter := range filters {
 		expr, err := search.FilterData(filter).BuildExpr(resolver)
 		if err != nil {
-			return false, fmt.Errorf("filter %q: %w", src.filter, err)
+			return false, fmt.Errorf("filter %q: %w", src.filters[i], err)
 		}
 		q.AndWhere(expr)
 	}

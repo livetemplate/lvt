@@ -90,6 +90,7 @@ func (st *State) BeforeMount(ctx *livetemplate.Context) error {
 type visit struct {
 	p      pager
 	r      *http.Request
+	set    string       // of Reads, for this page alone, see follows
 	writes atomic.Int64 // server.writes when BeforeMount read
 
 	mu     sync.Mutex

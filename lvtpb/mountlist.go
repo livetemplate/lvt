@@ -53,50 +53,17 @@ func (v *visit) find(ctx context.Context, src source, auth *core.Record, n int) 
 
 // follows reports whether core runs Mount again for a change in what ctx
 // reads: in Mount and in the work that Mount starts with Async, but not in
-// the Mount of a page load, which ends with the answer.
-//
-// A ctx that an action wrapped, as with context.WithTimeout, looks like the
-// one of that work.
+// the Mount of a page load, which ends with the answer. From then on, a change
+// of the set of this page runs its Mount (loadAgain).
 func (v *visit) follows(ctx context.Context) bool {
-	reader := readerOf(ctx)
 	v.mu.Lock()
-	defer v.mu.Unlock()
-	if reader == nil || v.mount == nil || v.mount.IsInitialMount() {
-		return false
-	}
-	_, method := ctx.(*livetemplate.Context)
-	return !method || reader == readerOf(v.mount)
+	opens := v.mount != nil && !v.mount.IsInitialMount()
+	v.mu.Unlock()
+	return opens && livetemplate.Reads(ctx, v.set)
 }
 
-// readerOf returns what livetemplate.Reads finds in ctx, or nil if it does
-// nothing there. All copies of the ctx of one method have the same value.
-func readerOf(ctx context.Context) any {
-	asked := &askedContext{Context: ctx}
-	livetemplate.Reads(asked, "")
-	return asked.found
-}
-
-// askedContext notes the value that somebody looks for, and gives none.
-type askedContext struct {
-	context.Context
-	found any
-}
-
-func (c *askedContext) Value(key any) any {
-	c.found = c.Context.Value(key)
-	return nil
-}
-
-// loadAgain makes Mount run again, which reads the list name of the page.
-func (v *visit) loadAgain(ctx context.Context, name string) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	for _, at := range v.seats {
-		if at.list.c.src.name == name {
-			livetemplate.Changed(ctx, at.list.set)
-		}
-	}
-}
+// loadAgain makes Mount of this page run again.
+func (v *visit) loadAgain(ctx context.Context) { livetemplate.Changed(ctx, v.set) }
 
 // seat returns the list that find reads. first reports whether the page sits
 // at it for the first time. The list then reads its user and all its rows

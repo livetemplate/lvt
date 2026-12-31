@@ -34,7 +34,7 @@ func TestQuery_FilterCannotWiden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := source{name: "all", col: a.tasks, filter: "id = '' || id != ''"}
+	src := source{name: "all", col: a.tasks, filters: []string{"id = '' || id != ''"}}
 
 	rows, err := s.read(src, a.bob)
 	if err != nil {
@@ -61,7 +61,7 @@ func TestQuery_FilterNarrowsAndSorts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, err := s.read(source{name: "work", col: a.tasks, filter: "tenant = 'work'", sort: "-title"}, a.alice)
+	rows, err := s.read(source{name: "work", col: a.tasks, filters: []string{"tenant = 'work'"}, sort: "-title"}, a.alice)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestLive_FilteredRowLeavesTheList(t *testing.T) {
 	}
 	a.bindBroker(t)
 	s.bindHooks()
-	page := openLive(t, s, source{name: "work", col: a.tasks, filter: "tenant = 'work'"}, a.alice)
+	page := openLive(t, s, source{name: "work", col: a.tasks, filters: []string{"tenant = 'work'"}}, a.alice)
 	save(t, a, task, "tenant", "home")
 	page.waitTitles(t, "[]")
 	save(t, a, task, "tenant", "work")
@@ -197,7 +197,7 @@ func TestQuery_RuleAndFilterShareARelation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, err := s.read(source{name: "work", col: a.tasks, filter: "list.name = 'work'"}, a.alice)
+	rows, err := s.read(source{name: "work", col: a.tasks, filters: []string{"list.name = 'work'"}}, a.alice)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestQuery_RuleAndFilterShareARelation(t *testing.T) {
 	// reads the new row under the same rule and filter.
 	a.bindBroker(t)
 	s.bindHooks()
-	page := openLive(t, s, source{name: "work", col: a.tasks, filter: "list.name = {:name}", params: []dbx.Params{{"name": "work"}}}, a.alice)
+	page := openLive(t, s, source{name: "work", col: a.tasks, filters: []string{"list.name = {:name}"}, params: []dbx.Params{{"name": "work"}}}, a.alice)
 	work, err := a.FindFirstRecordByData(lists, "name", "work")
 	if err != nil {
 		t.Fatal(err)
@@ -241,11 +241,11 @@ func TestQuery_HiddenFieldInRuleNotFilter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, err := s.read(source{name: "all", col: a.tasks, filter: "title != ''"}, a.alice)
+	rows, err := s.read(source{name: "all", col: a.tasks, filters: []string{"title != ''"}}, a.alice)
 	if err != nil || len(rows) != 1 {
 		t.Errorf("a rule on a hidden field: %v rows, %v", len(rows), err)
 	}
-	if _, err := s.read(source{name: "secret", col: a.tasks, filter: "secret = ''"}, a.alice); err == nil || !strings.Contains(err.Error(), "secret") {
+	if _, err := s.read(source{name: "secret", col: a.tasks, filters: []string{"secret = ''"}}, a.alice); err == nil || !strings.Contains(err.Error(), "secret") {
 		t.Errorf("a filter on a hidden field: %v, want an error that names it", err)
 	}
 }
@@ -256,11 +256,11 @@ func TestQuery_HiddenFieldInRuleNotFilter(t *testing.T) {
 // does not subscribe at all: the hooks route its changes.
 func TestQuery_TopicKeepsFilterWithoutPlaceholders(t *testing.T) {
 	col := core.NewBaseCollection("tasks")
-	plain := bind(source{col: col, filter: "done = false"}, map[string]string{"code": "alpha"})
+	plain := bind(source{col: col, filters: []string{"done = false"}}, map[string]string{"code": "alpha"})
 	if !strings.Contains(plain.topic(), "options=") || plain.routed() {
 		t.Errorf("a filter with no placeholder lost its broker filter: %q", plain.topic())
 	}
-	coded := bind(source{col: col, filter: "code = {:code}"}, map[string]string{"code": "alpha"})
+	coded := bind(source{col: col, filters: []string{"code = {:code}"}}, map[string]string{"code": "alpha"})
 	if coded.topic() != "" || !coded.routed() {
 		t.Errorf("a filter with a placeholder went to the broker: %q", coded.topic())
 	}
@@ -292,7 +292,7 @@ func TestFilterValue(t *testing.T) {
 			t.Errorf("%q: %v, %v", bad, err, parsed)
 		}
 	}
-	if _, err := listKey(source{col: &core.Collection{}, filter: "a = {:v}", params: []dbx.Params{{"v": func() {}}}}, nil, 1); err == nil {
+	if _, err := listKey(source{col: &core.Collection{}, filters: []string{"a = {:v}"}, params: []dbx.Params{{"v": func() {}}}}, nil, 1); err == nil {
 		t.Error("a value that no filter can have gives a key")
 	}
 }

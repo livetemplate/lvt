@@ -210,7 +210,7 @@ func wantLists(t *testing.T, s *server, n int, when string) {
 // byTenant is a sorted list of the tasks of one tenant, as a page with the
 // tenant in its path shows it.
 func byTenant(a *auditApp, tenant string) source {
-	return bind(source{name: "tasks", col: a.tasks, filter: "tenant = {:tenant}", sort: "title"}, map[string]string{"tenant": tenant})
+	return bind(source{name: "tasks", col: a.tasks, filters: []string{"tenant = {:tenant}"}, sort: "title"}, map[string]string{"tenant": tenant})
 }
 
 // TestLiveList_RoutedByFilterValue: with many pages open on one collection,
@@ -761,7 +761,7 @@ func TestLiveList_DeletedAuthCollectionSignsOutLists(t *testing.T) {
 func TestLiveList_SameRowsWakeNoPage(t *testing.T) {
 	a, s := listsApp(t, "")
 	a.addTask(t, a.alice, "shown", "a")
-	src := bind(source{name: "tasks", col: a.tasks, filter: "tenant = {:tenant} && title != 'hidden'"}, map[string]string{"tenant": "a"})
+	src := bind(source{name: "tasks", col: a.tasks, filters: []string{"tenant = {:tenant} && title != 'hidden'"}}, map[string]string{"tenant": "a"})
 	p := openSeat(t, s, src, nil)
 	reads := countReads(t, a)
 
@@ -1067,13 +1067,13 @@ func TestSource_EqualTerms(t *testing.T) {
 		{"tenant = title", nil, "[]"},
 		{"", nil, "[]"},
 	} {
-		src := bind(source{col: col, filter: c.filter}, c.values)
+		src := bind(source{col: col, filters: []string{c.filter}}, c.values)
 		if got := fmt.Sprint(src.equalTerms()); got != c.want {
 			t.Errorf("%q with %v: terms %s, want %s", c.filter, c.values, got, c.want)
 		}
 	}
 
-	number := source{col: col, filter: "tenant = {:t}", params: []dbx.Params{{"t": 5}}}
+	number := source{col: col, filters: []string{"tenant = {:t}"}, params: []dbx.Params{{"t": 5}}}
 	if got := number.equalTerms(); got != nil {
 		t.Errorf("a value that is not text gives the terms %v, want none", got)
 	}

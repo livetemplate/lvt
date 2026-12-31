@@ -1,44 +1,20 @@
 package lvtpb
 
 import (
-	"bytes"
-	"encoding/json"
 	"math"
-	"sync"
 
+	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/hook"
 )
 
-// savedFields says what an update changed in the database.
-type savedFields struct {
-	names map[string]bool
-	any   bool // it is not known, so each field counts
-}
-
-// updates finds what each update changes. The record of an update does not
-// know: its Original is as it was when somebody loaded it, and this can be
-// before a different update.
-type updates struct {
-	mu sync.Mutex
-	// running has the updates of a record that write now, by collection and id.
-	running map[string]*sameRecord
-	// done has the updates whose hooks after the commit still come.
-	done map[*core.Record]*doneUpdate
-}
-
-type sameRecord struct {
-	n       int
-	overlap bool // two at the same time: neither can know what it changes
-}
-
-type doneUpdate struct {
-	savedFields
-	n int // of updates with this record, in a transaction
-}
-
-// bindUpdates reads the record before each update that can concern a list,
-// and compares.
+// bindUpdates finds what each update changes that can concern a list. The
+// record of an update does not know: its Original is as it was when somebody
+// loaded it, and this can be before a different update.
+//
+// So lvtpb reads the row before and after the write, in the transaction of the
+// write. SQLite lets one transaction write at a time, and this one takes that
+// right before it reads. Nothing can come between.
 func (s *server) bindUpdates() {
 	s.app.OnModelUpdateExecute().Bind(&hook.Handler[*core.ModelEvent]{
 		Priority: math.MaxInt, // the last one before the write
@@ -47,103 +23,51 @@ func (s *server) bindUpdates() {
 			if rec == nil || !s.live.reading(rec.Collection().Id) {
 				return e.Next()
 			}
-			key := rec.Collection().Id + "/" + rec.Id
-			same := s.updates.begin(key)
-			var before map[string]any
-			old, err := e.App.FindRecordById(rec.Collection(), rec.Id)
-			if err == nil {
-				before, err = old.DBExport(e.App)
+			app := e.App
+			defer func() { e.App = app }()
+			wrote := false
+			var failed error
+			err := app.RunInTransaction(func(tx core.App) error {
+				if tx != app { // a new one, which can only read until it writes
+					lock := tx.ConcurrentDB().NewQuery("UPDATE {{" + rec.TableName() + "}} SET [[id]] = [[id]] WHERE 0")
+					if _, err := lock.WithContext(e.Context).Execute(); err != nil {
+						return err
+					}
+				}
+				before, err := rowNow(tx, rec)
+				e.App, wrote = tx, true
+				if failed = e.Next(); failed != nil || err != nil {
+					return nil // as without the transaction: a hook can fail after the write
+				}
+				if after, err := rowNow(tx, rec); err == nil {
+					attach(e, savedNote, different(before, after))
+				}
+				return nil
+			})
+			if !wrote { // a different program writes for long, and PocketBase tries again
+				return e.Next()
 			}
-			saved := savedFields{any: err != nil}
-			err = e.Next()
-			if err == nil && !saved.any {
-				saved = compare(before, rec, e.App)
+			if failed != nil {
+				return failed
 			}
-			s.updates.end(key, same, rec, saved, err == nil)
 			return err
 		},
 	})
-	s.app.OnModelAfterUpdateError().Bind(&hook.Handler[*core.ModelErrorEvent]{
-		Priority: math.MinInt, // a hook of the app can end the others
-		Func: func(e *core.ModelErrorEvent) error {
-			if rec := recordOf(e.Model); rec != nil {
-				s.updates.take(rec)
-			}
-			return e.Next()
-		},
-	})
 }
 
-// compare returns the fields that the update of rec wrote with a value that
-// before does not have.
-func compare(before map[string]any, rec *core.Record, app core.App) savedFields {
-	after, err := rec.DBExport(app)
-	if err != nil {
-		return savedFields{any: true}
-	}
-	saved := savedFields{names: map[string]bool{}}
-	for name, value := range after {
-		was, err1 := json.Marshal(before[name])
-		is, err2 := json.Marshal(value)
-		if err1 != nil || err2 != nil || !bytes.Equal(was, is) {
-			saved.names[name] = true
+// rowNow returns the row of rec as text.
+func rowNow(tx core.App, rec *core.Record) (dbx.NullStringMap, error) {
+	row := dbx.NullStringMap{}
+	return row, tx.ConcurrentDB().Select("*").From(rec.TableName()).Where(dbx.HashExp{"id": rec.LastSavedPK()}).One(row)
+}
+
+// different returns the fields with a different value in a and b.
+func different(a, b dbx.NullStringMap) map[string]bool {
+	names := map[string]bool{}
+	for name, value := range b {
+		if a[name] != value {
+			names[name] = true
 		}
 	}
-	return saved
-}
-
-func (u *updates) begin(key string) *sameRecord {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	same := u.running[key]
-	if same == nil {
-		same = &sameRecord{}
-		if u.running == nil {
-			u.running = map[string]*sameRecord{}
-		}
-		u.running[key] = same
-	}
-	same.n++
-	same.overlap = same.overlap || same.n > 1
-	return same
-}
-
-func (u *updates) end(key string, same *sameRecord, rec *core.Record, saved savedFields, ok bool) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if same.n--; same.n == 0 {
-		delete(u.running, key)
-	}
-	if !ok {
-		return
-	}
-	if u.done == nil {
-		u.done = map[*core.Record]*doneUpdate{}
-	}
-	done := u.done[rec]
-	if done == nil {
-		done = &doneUpdate{savedFields: savedFields{names: map[string]bool{}}}
-		u.done[rec] = done
-	}
-	done.n++
-	done.any = done.any || saved.any || same.overlap
-	for name := range saved.names {
-		done.names[name] = true
-	}
-}
-
-// take returns what the updates with rec changed, once for each of them. An
-// update that no list concerned before it began has no answer, and then each
-// field counts.
-func (u *updates) take(rec *core.Record) *savedFields {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	done := u.done[rec]
-	if done == nil {
-		return &savedFields{any: true}
-	}
-	if done.n--; done.n == 0 {
-		delete(u.done, rec)
-	}
-	return &done.savedFields
+	return names
 }

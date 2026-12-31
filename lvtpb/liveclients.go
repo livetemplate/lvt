@@ -1,6 +1,8 @@
 package lvtpb
 
 import (
+	"maps"
+	"slices"
 	"sync"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/apis"
@@ -46,7 +48,7 @@ func (sets clientSets) remove(key string, c *liveClient) {
 // rules, so a list makes it again when a collection changed.
 type watch struct {
 	col     *core.Collection   // as it was then; PocketBase makes new ones after a change
-	user    string             // the id of the user then, or ""
+	user    *core.Record       // the user then, or nil
 	must    []equalTerm        // what each row has, for a routed list
 	related map[string]bool    // the collections that the expand paths reach
 	cols    []*core.Collection // col and the related ones, whose rules decide what the user sees
@@ -60,7 +62,7 @@ func (w watch) sources() []string {
 	var ids []string
 	for _, r := range []*reads{w.rows, w.content} {
 		if r != nil {
-			ids = append(ids, r.collections()...)
+			ids = slices.AppendSeq(ids, maps.Keys(r.fields))
 		}
 	}
 	return ids
@@ -122,6 +124,17 @@ func (lc *liveClients) unregister(c *liveClient) {
 	if c.auth != nil {
 		lc.users.remove(userKey(c.auth), c)
 		lc.signins.remove(c.auth.Collection().Id, c)
+	}
+}
+
+// all calls f for every client. f must not register or unregister a client.
+func (lc *liveClients) all(f func(*liveClient)) {
+	lc.mu.RLock()
+	defer lc.mu.RUnlock()
+	for _, set := range lc.shows {
+		for c := range set {
+			f(c)
+		}
 	}
 }
 
@@ -209,8 +222,8 @@ func (s *server) reloadUser(c *liveClient) (signedOut bool, err error) {
 	switch {
 	case c.userSeq != seq: // the hook reads it
 	case unknown:
-		c.askUser, c.all = true, true
-		c.wake()
+		c.askUser = true
+		c.readAll(nil)
 		return false, err
 	default:
 		c.askUser = false
@@ -284,12 +297,12 @@ func (c *liveClient) signedOut() bool {
 	return c.auth != nil && c.tokenKey == ""
 }
 
-// rereadCollection reads again every open list whose rows col can decide:
-// its rules may have changed, and with them the rows a user may see.
-func (s *server) rereadCollection(col *core.Collection) {
-	for _, sets := range []*clientSets{&s.live.shows, &s.live.expands, &s.live.reads} {
-		s.live.each(sets, col.Id, func(c *liveClient) { c.resyncAll(nil) })
-	}
+// rereadLists makes every open list read its rows again, because a rule or a
+// field of a collection changed. lvtpb does not ask which lists this concerns:
+// such a change is rare, and a list that kept its rows by mistake would show
+// them to a user who lost the right to them.
+func (s *server) rereadLists() {
+	s.live.all(func(c *liveClient) { c.resyncAll(nil) })
 }
 
 // watchOf finds what the hooks look for on behalf of a list of src that
@@ -303,14 +316,20 @@ func (s *server) watchOf(src source, auth *core.Record) (watch, error) {
 	if err != nil {
 		return watch{}, ruleError{err}
 	}
-	w := watch{col: src.col, must: src.equalTerms(), related: map[string]bool{}, cols: append(related, src.col),
-		rows: s.rowReads(src, auth), content: s.contentReads(src, related, auth)}
-	w.timed = w.rows.timed || w.content.timed
-	if auth != nil {
-		w.user = auth.Id
+	w := watch{col: src.col, user: auth, must: src.equalTerms(), related: map[string]bool{}, cols: append(related, src.col)}
+	if w.rows, err = s.rowReads(src, auth); err != nil {
+		return watch{}, err
 	}
+	if w.content, err = s.contentReads(src, related, auth); err != nil {
+		return watch{}, err
+	}
+	w.timed = w.rows.timed || w.content.timed
 	if rule := src.col.ListRule; rule != nil {
-		w.must = append(w.must, equalTerms(src.col, *rule, w.user)...)
+		id := ""
+		if auth != nil {
+			id = auth.Id
+		}
+		w.must = append(w.must, equalTerms(src.col, *rule, id)...)
 	}
 	for _, col := range related {
 		w.related[col.Id] = true
@@ -318,17 +337,15 @@ func (s *server) watchOf(src source, auth *core.Record) (watch, error) {
 	return w, nil
 }
 
-// rewatch makes the watch of c again, if a rule or its user changed since.
+// rewatch makes the watch of c again, if a collection or its user changed since.
+// PocketBase makes a new object of each collection after a change of any.
 func (s *server) rewatch(c *liveClient) error {
 	src, err := s.current(c.src)
 	if err != nil {
 		return ruleError{err}
 	}
-	auth, id := c.user(), ""
-	if auth != nil {
-		id = auth.Id
-	}
-	if src.col == c.watch.col && id == c.watch.user {
+	auth := c.user()
+	if src.col == c.watch.col && auth == c.watch.user {
 		return nil
 	}
 	w, err := s.watchOf(src, auth)

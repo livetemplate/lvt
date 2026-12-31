@@ -122,7 +122,7 @@ func (p *pageBase) sources() []source {
 	for _, name := range slices.Sorted(maps.Keys(p.queries)) {
 		q := p.queries[name]
 		if col, err := p.s.app.FindCachedCollectionByNameOrId(q.collection); err == nil {
-			out = append(out, source{name: name, col: col, filter: q.filter, sort: q.sort, expand: q.expand, pageSize: q.pageSize, required: q.required})
+			out = append(out, source{name: name, col: col, filters: texts(q.filter), sort: q.sort, expand: q.expand, pageSize: q.pageSize, required: q.required})
 		}
 	}
 	return out
@@ -271,7 +271,7 @@ func (p *pageBase) showMore(st *State, ctx *livetemplate.Context) error {
 		// Mount reads the longer list, before the answer.
 		st.initMaps()
 		st.Shown[src.name] = n
-		visitOf(ctx).loadAgain(ctx, src.name)
+		visitOf(ctx).loadAgain(ctx)
 		return nil
 	}
 	return p.show(ctx, st, src, auth, n)
@@ -280,7 +280,7 @@ func (p *pageBase) showMore(st *State, ctx *livetemplate.Context) error {
 // checkLiveRule refuses a rule that reads the request's headers, query or
 // body. A live page has no request (livetemplate#587), so such a rule would
 // see empty values and could show records the REST API hides. kind names
-// the rule in the error: "list" or "view".
+// the rule in the error: "list", "view" or "manage".
 func checkLiveRule(col *core.Collection, kind string, rule *string) error {
 	if rule == nil {
 		return nil
@@ -419,7 +419,26 @@ func (s *server) enrich(app core.App, recs []*core.Record, auth *core.Record, ex
 	e := &core.RequestEvent{App: app, Auth: auth}
 	e.Request = &http.Request{Method: http.MethodGet, URL: &url.URL{}, Header: http.Header{}}
 	e.Set(core.RequestEventKeyInfoContext, core.RequestInfoContextRealtime)
-	return apis.EnrichRecords(e, recs, expand...)
+	err := apis.EnrichRecords(e, recs, expand...)
+	if auth == nil || !auth.IsSuperuser() {
+		hideEmails(recs, auth)
+	}
+	return err
+}
+
+// hideEmails takes the emails back that a manage rule shows to auth, if the rule
+// reads the request. A page has none, so the rule saw empty values.
+func hideEmails(recs []*core.Record, auth *core.Record) {
+	for _, rec := range recs {
+		col := rec.Collection()
+		own := auth != nil && auth.Id == rec.Id && auth.Collection().Id == col.Id
+		if !own && col.IsAuth() && checkLiveRule(col, "manage", col.ManageRule) != nil {
+			rec.IgnoreEmailVisibility(false)
+		}
+		for name := range rec.Expand() {
+			hideEmails(rec.ExpandedAll(name), auth)
+		}
+	}
 }
 
 // toRows is toRow for each record.
@@ -513,39 +532,6 @@ func (s *server) subscribe(c *liveClient) func(context.Context) (<-chan wakeup, 
 		})
 		return c.kick, nil
 	}
-}
-
-// viewSources returns the collections that view's query reads. SQLite's
-// EXPLAIN of a read of the view opens each table it reads, by root page;
-// sqlite_master names the table of each root page, also for an index.
-func (s *server) viewSources(view *core.Collection) ([]*core.Collection, error) {
-	var ops []struct {
-		Opcode string `db:"opcode"`
-		P2     int    `db:"p2"`
-	}
-	if err := s.app.DB().NewQuery("EXPLAIN SELECT * FROM {{" + view.Name + "}}").All(&ops); err != nil {
-		return nil, fmt.Errorf("lvtpb: find the tables of view %q: %w", view.Name, err)
-	}
-	var pages []any
-	for _, op := range ops {
-		if op.Opcode == "OpenRead" {
-			pages = append(pages, op.P2)
-		}
-	}
-	var tables []string
-	if len(pages) > 0 {
-		if err := s.app.DB().Select("tbl_name").Distinct(true).From("sqlite_master").
-			Where(dbx.In("rootpage", pages...)).Column(&tables); err != nil {
-			return nil, fmt.Errorf("lvtpb: find the tables of view %q: %w", view.Name, err)
-		}
-	}
-	var out []*core.Collection
-	for _, table := range tables {
-		if col, err := s.app.FindCachedCollectionByNameOrId(table); err == nil {
-			out = append(out, col)
-		}
-	}
-	return out, nil
 }
 
 // recheck reads the rows that c has waiting, as they are now: under the
@@ -900,7 +886,9 @@ func (c *liveClient) takeCauses() (why []*write, waits bool) {
 	if !c.all && !c.compare && len(c.pending) == 0 {
 		return nil, false
 	}
-	why, c.causes = c.causes, nil
+	if why, c.causes = c.causes, nil; len(why) == 0 {
+		why = []*write{nil} // the list reads its new user, and can find a different change too
+	}
 	return why, true
 }
 
@@ -919,9 +907,7 @@ func (c *liveClient) signalRelated(id string, by *write) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.reading {
-		c.causedBy(by)
-		c.all = true
-		c.wake()
+		c.readAll(by)
 		return
 	}
 	for _, row := range slices.Concat(c.related[id], c.inflight) {
@@ -934,6 +920,11 @@ func (c *liveClient) signalRelated(id string, by *write) {
 func (c *liveClient) resyncAll(by *write) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.readAll(by)
+}
+
+// readAll queues a read of the whole list. The caller holds mu.
+func (c *liveClient) readAll(by *write) {
 	c.causedBy(by)
 	c.all = true
 	c.wake()

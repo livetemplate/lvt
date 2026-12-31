@@ -84,17 +84,14 @@ func (q *findQuery) where(text string, params ...dbx.Params) {
 		}
 	}
 	text = strings.NewReplacer(names...).Replace(text)
-	if q.filter != "" {
-		text = q.filter + " && " + text
-	}
-	q.filter = text
+	q.filters = append(q.filters, text)
 }
 
 func (c condition) find(q *findQuery) { q.where(c.field+" = {:v}", dbx.Params{"v": c.value}) }
 
 func (f filter) find(q *findQuery) {
 	if f.text != "" {
-		q.where("("+f.text+")", f.params...)
+		q.where(f.text, f.params...)
 	}
 }
 

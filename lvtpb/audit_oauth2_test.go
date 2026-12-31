@@ -171,7 +171,7 @@ func TestAudit_M3_OAuth2(t *testing.T) {
 		dave := core.NewRecord(users)
 		dave.SetEmail("dave@audit.test")
 		dave.Set("username", "dave")
-		dave.SetPassword("1234567890")
+		givePassword(dave)
 		dave.SetVerified(true)
 		if err := a.Save(dave); err != nil {
 			t.Fatal(err)

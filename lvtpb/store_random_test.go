@@ -276,7 +276,7 @@ func newMixRun(t *testing.T, rnd *rand.Rand, tag string) *mixRun {
 		user.Id = fmt.Sprintf("mixuser%08d", i)
 		user.SetEmail(fmt.Sprintf("mix%d@example.com", i))
 		user.Set("username", fmt.Sprintf("mix%d", i))
-		user.SetPassword("1234567890")
+		givePassword(user)
 		if err := b.app.Save(user); err != nil {
 			t.Fatal(err)
 		}
@@ -292,7 +292,7 @@ func newMixRun(t *testing.T, rnd *rand.Rand, tag string) *mixRun {
 	}
 	super := core.NewRecord(supers)
 	super.SetEmail("super@mix.example")
-	super.SetPassword("1234567890")
+	givePassword(super)
 	if err := b.app.Save(super); err != nil {
 		t.Fatal(err)
 	}
