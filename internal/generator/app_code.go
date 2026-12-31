@@ -619,7 +619,7 @@ func (a *App) localImports(file *goFile) (dirs []string) {
 }
 
 // notOfApp reports whether a folder has no packages of the app. A module in a folder counts
-// if the app can use it.
+// if the app can use it. A copy of LiveTemplate does not: it is no code of the app.
 func (a *App) notOfApp(dir string) bool {
 	name := filepath.Base(dir)
 	if name == "vendor" || name == "testdata" || name == "node_modules" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
@@ -628,6 +628,9 @@ func (a *App) notOfApp(dir string) bool {
 	module := modulePath(dir)
 	if module == "" {
 		return false
+	}
+	if strings.HasPrefix(module, "github.com/livetemplate/") {
+		return true
 	}
 	mod, _ := os.ReadFile(filepath.Join(a.root, "go.mod"))
 	_, err := os.Stat(filepath.Join(a.root, "go.work"))

@@ -156,6 +156,7 @@ func TestReadApp_Known(t *testing.T) {
 		"a page in a second program":     {body: testLogin + testTodo + testServe, files: files{"cmd/admin/main.go": "package main\n\nimport \"testapp/app/posts\"\n\nvar page = posts.Handler(nil)\n"}, want: "cmd/admin/main.go:5 uses posts.Handler"},
 		"an API with more":               {body: testLogin + testServe, files: files{"app/api/files.go": strings.Replace(testAPI("/uploads/"), "RegisterRoutes", "files", 1)}, want: "app/api/files.go:6 adds a route"},
 		"an API that gives the mux away": {body: testLogin + testServe, files: files{"app/api/more.go": "package api\n\nimport \"net/http\"\n\nfunc more(m *http.ServeMux) { other(m) }\n"}, want: "app/api/more.go:5 uses the mux m"},
+		"a copy of LiveTemplate":         {body: testLogin + testServe, files: files{"go.work": "use ./livetemplate\n", "livetemplate/go.mod": "module github.com/livetemplate/livetemplate\n", "livetemplate/x.go": web + "var _ = http.NewServeMux()\n"}},
 		"a module that the app can use":  {body: testLogin + testServe, files: files{"go.work": "use ./shared\n", "shared/go.mod": "module shared\n", "shared/x.go": web + "var _ = http.NewServeMux()\n"}, want: "shared/x.go:5 uses http.NewServeMux"},
 
 		"two programs": {body: testLogin + testServe, files: files{"cmd/admin/main.go": "package main\n"}, want: "which program in cmd has the pages: 0 of them"},

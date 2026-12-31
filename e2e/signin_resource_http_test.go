@@ -92,9 +92,9 @@ func writeUploadRoutes(t *testing.T, mainGo, printed string) {
 	_, lines, found := strings.Cut(printed, "Add to main.go:\n")
 	require.True(t, found, "%s", printed)
 	lines, imports, _ := strings.Cut(lines, "  Add imports:\n")
-	lines, _, _ = strings.Cut(strings.TrimRight(lines, "\n")+"\n", "  The page")
+	lines, _, _ = strings.Cut(lines, "\n\n")
 	imports, _, _ = strings.Cut(imports, "\n\n")
-	replaceInFile(t, mainGo, "import (\n", "import (\n"+imports+"\n", "\t// TODO: Add routes here", lines+"\t// TODO: Add routes here")
+	replaceInFile(t, mainGo, "import (\n", "import (\n"+imports+"\n", "\t// TODO: Add routes here", lines+"\n\t// TODO: Add routes here")
 }
 
 // onlySignedIn asks for each page as a visitor, who gets the login page.
