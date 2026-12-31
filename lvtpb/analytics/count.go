@@ -77,8 +77,7 @@ func (k *counter) count(e *core.RequestEvent) error {
 func (k *counter) source(e *core.RequestEvent, query string, moved bool) string {
 	values, _ := url.ParseQuery(query)
 	via := values.Get(sourceParam)
-	h := e.Request.Header
-	if !slices.Contains(k.cfg.Sources, via) || h.Get("Sec-Fetch-Site") == "same-origin" || pressed(h) {
+	if !slices.Contains(k.cfg.Sources, via) || e.Request.Header.Get("Sec-Fetch-Site") == "same-origin" {
 		return ""
 	}
 	if moved {
@@ -110,13 +109,7 @@ func asksForPage(r *http.Request) bool {
 	h := r.Header
 	return r.Method == http.MethodGet && h.Get("Upgrade") == "" &&
 		strings.Contains(h.Get("Accept"), "text/html") &&
-		(pressed(h) || !aheadOfTime(h)) && !isbot.Is(isbot.UserAgent(h.Get("User-Agent")))
-}
-
-// pressed says whether the user pressed the mouse button on a link of the page. The client of
-// LiveTemplate lets the browser fetch the page then, and no request comes at the click.
-func pressed(h http.Header) bool {
-	return h.Get("Sec-Purpose") == "prefetch" && strings.Contains(h.Get("Sec-Speculation-Tags"), `"lvt"`)
+		!aheadOfTime(h) && !isbot.Is(isbot.UserAgent(h.Get("User-Agent")))
 }
 
 // aheadOfTime says whether the browser loads the page in case it is needed.

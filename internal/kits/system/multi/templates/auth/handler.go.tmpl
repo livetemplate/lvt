@@ -691,7 +691,7 @@ func (c *{{.StructName}}Controller) startSession(w http.ResponseWriter, r *http.
 }
 
 // HandleLogout handles user logout (HTTP-only, no LiveTemplate). Use a form with
-// method="POST" for it. A browser can load a link before the user clicks it.
+// method="POST" for it. Some browsers and scripts load the page of a link that nobody clicked.
 func (c *{{.StructName}}Controller) HandleLogout(w http.ResponseWriter, r *http.Request) {
 	// Get session token from cookie and delete from database
 	if tok := cookie.Get(r, "{{.TableName}}_token"); tok != "" {

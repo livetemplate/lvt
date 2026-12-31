@@ -20,9 +20,6 @@
 // that say what they are, such as search engines and link previews, do not
 // count, and nor does a page that the browser loads ahead of time.
 //
-// Over https, Chrome and Edge ask for the page of a link when the user presses
-// the button. This counts, also if the user then does not open the page.
-//
 // An action counts a result with one line, where it made something new:
 //
 //	analytics.Add(app, nil, "order")

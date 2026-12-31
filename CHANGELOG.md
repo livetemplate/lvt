@@ -9,16 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **The generated "Logout" is a form with `method="POST"`, and not a link.** With the next client, the browser can fetch the page of a link before the click. The client leaves out an address with `logout`, so an app that you generated before still works. The route `/auth/logout` still takes GET too. To change your app, put this in the place of the link in `home.tmpl`:
-
-  ```html
-  <form method="POST" action="/auth/logout" lvt-form:no-intercept>
-    <button>Logout</button>
-  </form>
-  ```
-
-  With `gorilla/csrf`, the form also needs the token of the page.
-- **`cookie.ClearLiveTemplateSession` also tells the browser to forget the pages that it fetched before.** It sends the header `Clear-Site-Data: "prefetchCache"`. So after the logout of a generated app, no tab shows such a page of the old user.
+- **The generated "Logout" is a form with `method="POST"`, and not a link.** Some browsers and scripts load the page of a link that nobody clicked, and this must not sign the user out. An app that you generated before works as it did, and the route `/auth/logout` still takes GET too.
 - **A restart lets running actions end.** An app got SIGTERM and stopped its HTTP server, which does not wait for WebSockets. So a deploy cut each open page and each action that ran. Now a new app closes its pages first, waits up to 30 seconds for their actions, and gives each page the close code 1001. In the kit `simple` it waits up to 10 seconds. It calls `livetemplate.Shutdown` for this. The HTTP server then has 5 seconds more, so a form that comes near the end can finish.
   - lvtpb does the same when PocketBase ends, before the analytics, the backup and the database close. The app needs no change. PocketBase waited 1 second. After all pages are closed, lvtpb answers a new form with 503, so that new forms do not hold up the end. Give your host a limit of 70 seconds, because the last copy of the backup can need 20 of them. If your app has LiveTemplate pages beside lvtpb, close them in a hook of your own. The docs of the package `lvtpb` have it.
   - An existing app from a kit keeps its `main.go`. Update LiveTemplate and [replace the end of `main`](README.md#apps-from-an-older-lvt). The new lines close the pages first. They also have `return` in place of `os.Exit(1)`, so that the database closes.
@@ -40,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **lvtpb: a page's write in a transaction gives an error at once.** `Create`, `Update`, `Delete` and `SignInGuest` cannot be a part of `app.RunInTransaction`. In it, write with the app that the function gets. Call the write of the page before the transaction or after it. The server log says so.
 - **lvtpb: a page shows a hidden email only to a person who may manage its user.** An open page now follows the records that the manage rule reads. If a manage rule reads the headers, the query or the body of a request, a page shows only the own hidden email of the visitor, because a page has no such request.
 - **lvtpb: a database that does not answer signs nobody out.** The open pages stay signed in, and an action says "The server cannot answer now. Try again in a moment." A live list shows its rows again as soon as it can read its user. A page load gives an error for this time, and works later. `Records.Me` is nil during this time, and each call of the `Records` gives the error.
-- **lvtpb/analytics counts a click on a link with the next client.** Over https, Chrome and Edge then fetch the page when the user presses the button, and send no request at the click. This fetch counts now, also if the user does not open the page. A step back counts only if the browser loads the page again. Update lvtpb and the client at the same time.
+- **lvtpb/analytics counts a step back only if the browser loads the page again.** With the next client, the browser frequently shows the page that it kept.
 - **lvtpb: without a WebSocket, a page shows its own writes.** After `create`, `update`, `delete` or a write through `Records`, the answer has the new rows. Before, a deleted row stayed until a reload. A record that an action saves with `app.Save` still shows only after a reload.
 - **Typing in the autocomplete sends no action for each key.** The component sent `keydown_<ID>` for every key. The next LiveTemplate shows "This action does not exist." if the app has no such method. Now the component sends it only for Enter, and only if Enter can choose something. That is so with `WithAllowCustom`, or while a suggestion is highlighted. An app that calls `SelectHighlighted` in this method does not change. If you ejected the template, make this change in your copy.
 - **A click on a suggestion of the autocomplete chooses it.** The press of the mouse took the focus from the field, so the list closed before the click arrived. Now the list stays open during the click, and closes after it. A click on the field or typing opens it again. If you ejected the template, make this change in your copy.

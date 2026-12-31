@@ -80,8 +80,7 @@ func ClearSecure(w http.ResponseWriter, name string) {
 // ClearLiveTemplateSession clears the LiveTemplate session cookie.
 // This forces a fresh session state on the next page load, which is
 // necessary after logout to ensure the home page shows the correct
-// logged-out state. The browser also forgets the pages that it fetched before a
-// click on a link, because they can have data of the old user.
+// logged-out state.
 //
 // Example:
 //
@@ -90,7 +89,6 @@ func ClearSecure(w http.ResponseWriter, name string) {
 //	cookie.ClearLiveTemplateSession(w)
 //	http.Redirect(w, r, "/", http.StatusSeeOther)
 func ClearLiveTemplateSession(w http.ResponseWriter) {
-	w.Header().Add("Clear-Site-Data", `"prefetchCache"`)
 	http.SetCookie(w, &http.Cookie{
 		Name:     "livetemplate-id",
 		Value:    "",
