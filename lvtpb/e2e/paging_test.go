@@ -220,12 +220,12 @@ func TestMoreInTheAddress(t *testing.T) {
 		run(t, b, e2etest.WaitForText("#paged li:first-child", "t00", 10*time.Second),
 			shows(40, 20, "?shown.latest=20&shown.paged=40"))
 
-		// Back and Forward between two such addresses load no page.
+		// Back and Forward between two such addresses load the page.
 		run(t, b, chromedp.Evaluate(`window.same = true`, nil),
 			chromedp.NavigateBack(), shows(40, 10, "?shown.paged=40"),
 			chromedp.NavigateBack(), shows(20, 10, ""), waitReady(),
 			chromedp.NavigateForward(), shows(40, 10, "?shown.paged=40"), waitReady(),
-			e2etest.WaitFor(`window.same === true`, time.Second))
+			e2etest.WaitFor(`window.same === undefined`, time.Second))
 
 		// The other parameters stay. A link without a number starts again.
 		run(t, b, click("#milk"), shows(20, 10, "?q=milk+%26+tea"),
