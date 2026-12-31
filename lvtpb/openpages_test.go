@@ -373,6 +373,33 @@ func TestOpenPage_ManageRuleOfARequest(t *testing.T) {
 	}
 }
 
+// TestOpenPage_ManageRuleReadsATeam: a manage rule says who sees the emails. If
+// a record that it reads changes, the open page shows or hides them.
+func TestOpenPage_ManageRuleReadsATeam(t *testing.T) {
+	c := &listPage{}
+	c.read = func(ctx *livetemplate.Context) ([]string, error) {
+		people, err := c.As(ctx).Find("users", "username ~ 'race'")
+		var out []string
+		for _, row := range people {
+			email, _ := row["email"].(string)
+			out = append(out, fmt.Sprint("sees the email: ", email != ""))
+		}
+		return out, err
+	}
+	b := newStoreApp(t, "", map[string]any{"rows": c})
+	b.user(t)
+	team := b.team(t, "closed")
+	b.change(t, "users", func(users *core.Collection) {
+		users.ListRule, users.ManageRule = types.Pointer(""), types.Pointer("@collection.note_teams.name ?= 'open'")
+	})
+	page := b.openAt(t, "rows", "")
+	frameWith(t, page.frames, "email: false", "the first load")
+	save(t, b.app, team, "name", "open")
+	frameWith(t, page.frames, "email: true", "the rule lets the page see the email")
+	save(t, b.app, team, "name", "closed")
+	frameWith(t, page.frames, "email: false", "the rule hides the email again")
+}
+
 // TestUpdate_SavedFields: the hooks learn what an update changed in the
 // database, however the app writes.
 func TestUpdate_SavedFields(t *testing.T) {
