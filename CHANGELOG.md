@@ -30,9 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`lvt gen auth` puts all resources behind the sign-in.** This includes a resource with files, its files in `/uploads/`, and a page with your own middleware. lvt then prints who can open each page. For a public page, remove `RequireAuth` from its line in `main.go`.
   - lvt asks no question about the resources any more, because each answer gave the same result. A script that sends an answer still works.
+  - `/uploads/` with a handler of your own stays as it is, and lvt says who can open it.
   - `main.go` gets no variable `authController`. If your own code needs one, make it with `auth.NewUserController(queries, nil, "")`.
 - **An app from lvt v0.18.1 or older needs changes in its handlers after an update.** LiveTemplate has no `ParseFiles` and no `Clone` any more. The README has the lines for the resources, the views and the sign-in: [Apps from an Older lvt](README.md#apps-from-an-older-lvt). Without the update, the app works as before.
   - `lvt gen auth` needs the newer libraries. In an app with older ones, it writes nothing and prints the command for the update.
+  - `lvt gen resource` does the same in an older app that has only views, because Go would load the newest lvt.
 
 ### Fixed
 

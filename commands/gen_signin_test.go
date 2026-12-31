@@ -164,6 +164,64 @@ func TestGen_RefusesBeforeItWrites(t *testing.T) {
 	}
 }
 
+// TestGen_UploadsOfYourOwn: main.go serves /uploads/ already, so lvt prints no second route,
+// and says who can open the files.
+func TestGen_UploadsOfYourOwn(t *testing.T) {
+	appDir := newTestApp(t)
+	mainGo := filepath.Join(appDir, "cmd", "testapp", "main.go")
+	src := readTree(t, appDir)["cmd/testapp/main.go"]
+	const todo = "\t// TODO: Add routes here"
+	own := `http.Handle("/uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir("files"))))`
+	if err := os.WriteFile(mainGo, []byte(strings.Replace(src, todo, "\t"+own+"\n"+todo, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out := printed(t, []string{"auth"}); !strings.Contains(out, "Everyone can open / and /uploads/, also") {
+		t.Errorf("lvt gen auth does not say who can open the files:\n%s", out)
+	}
+	out := printed(t, []string{"resource", "photos", "title:string", "photo:image"})
+	if strings.Contains(out, "store.FileServer()") || !strings.Contains(out, "Everyone can open /uploads/, also") || strings.Contains(out, "its files are then behind the sign-in") {
+		t.Errorf("lvt gen resource says:\n%s", out)
+	}
+}
+
+// TestGen_BrokenMain: if lvt cannot read main.go, it leaves the file as it is, and prints
+// the lines to write.
+func TestGen_BrokenMain(t *testing.T) {
+	for name, edit := range map[string]func(appDir, mainGo, src string) error{
+		"main.go does not parse": func(_, mainGo, src string) error { return os.WriteFile(mainGo, []byte(src+"\nfunc {"), 0o644) },
+		"a second file does not parse": func(_, mainGo, _ string) error {
+			return os.WriteFile(filepath.Join(filepath.Dir(mainGo), "routes.go"), []byte("package main\nfunc {"), 0o644)
+		},
+		"an empty main.go": func(_, mainGo, _ string) error { return os.WriteFile(mainGo, nil, 0o644) },
+		"no main.go":       func(_, mainGo, _ string) error { return os.Remove(mainGo) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			appDir := newTestApp(t)
+			printed(t, []string{"resource", "posts", "title:string"})
+			mainGo := filepath.Join(appDir, "cmd", "testapp", "main.go")
+			if err := edit(appDir, mainGo, readTree(t, appDir)["cmd/testapp/main.go"]); err != nil {
+				t.Fatal(err)
+			}
+			before := readTree(t, appDir)["cmd/testapp/main.go"]
+			for want, args := range map[string][]string{
+				`http.Handle("/auth", auth.Handler(queries))`: {"auth"},
+				`photos.Handler(queries, store)`:              {"resource", "photos", "title:string", "photo:image"},
+				`tags.Handler(queries)`:                       {"resource", "tags", "name:string"},
+				`board.Handler()`:                             {"view", "board"},
+				`RegisterRoutes(`:                             {"api", "things", "name:string"},
+				`Embedded in parent: posts`:                   {"resource", "comments", "posts_id:references:posts", "text:string", "--parent", "posts"},
+			} {
+				if out := printed(t, args); !strings.Contains(out, want) || strings.Contains(out, "Only signed-in") {
+					t.Errorf("lvt gen %v does not print %s:\n%s", args, want, out)
+				}
+			}
+			if after := readTree(t, appDir)["cmd/testapp/main.go"]; after != strings.Replace(before, "home.Handler()", "home.Handler(queries)", 1) {
+				t.Errorf("lvt changed main.go:\n%s", after)
+			}
+		})
+	}
+}
+
 // TestAuth_OlderApp: in an app with older libraries, lvt gen auth writes nothing.
 func TestAuth_OlderApp(t *testing.T) {
 	appDir := newTestApp(t)

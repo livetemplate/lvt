@@ -324,7 +324,11 @@ func GenResource(args []string) error {
 		if note := app.SignInNote(); note != "" {
 			fmt.Printf("  ⚠️  %s.\n", note)
 		}
-		if app.HasSignIn() {
+		if uploads := app.Uploads(); len(uploads) > 0 {
+			fmt.Println()
+			fmt.Println("  main.go serves uploaded files already, so there is no line for them.")
+			printAccess(app, uploads)
+		} else if app.HasSignIn() {
 			fmt.Println("  The page and its files are then behind the sign-in. For a public page, leave RequireAuth out.")
 		}
 		fmt.Println()

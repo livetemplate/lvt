@@ -343,28 +343,28 @@ func GenerateAuth(projectRoot string, authConfig *AuthConfig) error {
 	}
 
 	// Add the routes of the sign-in to main.go
-	if findMainGo(projectRoot) != "" {
-		importPath := authConfig.ModuleName + "/app/auth"
-		routes := []RouteInfo{
-			{Path: "/auth", HandlerCall: "auth.Handler(queries)", ImportPath: importPath},
-			{Path: "/auth/logout", HandlerCall: "auth.LogoutHandler(queries)", ImportPath: importPath},
+	importPath := authConfig.ModuleName + "/app/auth"
+	routes := []RouteInfo{
+		{Path: "/auth", HandlerCall: "auth.Handler(queries)", ImportPath: importPath},
+		{Path: "/auth/logout", HandlerCall: "auth.LogoutHandler(queries)", ImportPath: importPath},
+	}
+	for _, optional := range []struct {
+		enabled bool
+		route   RouteInfo
+	}{
+		{authConfig.EnableMagicLink, RouteInfo{Path: "/auth/magic", HandlerCall: "auth.MagicLinkHandler(queries)", ImportPath: importPath}},
+		{authConfig.EnablePasswordReset, RouteInfo{Path: "/auth/reset", HandlerCall: "auth.ResetPasswordHandler(queries)", ImportPath: importPath}},
+		{authConfig.EnableEmailConfirm, RouteInfo{Path: "/auth/confirm", HandlerCall: "auth.ConfirmEmailHandler(queries)", ImportPath: importPath}},
+		{authConfig.EnablePassword, RouteInfo{Path: "/auth/login", HandlerCall: "auth.PasswordLoginHandler(queries)", ImportPath: importPath}},
+	} {
+		if optional.enabled {
+			routes = append(routes, optional.route)
 		}
-		for _, optional := range []struct {
-			enabled bool
-			route   RouteInfo
-		}{
-			{authConfig.EnableMagicLink, RouteInfo{Path: "/auth/magic", HandlerCall: "auth.MagicLinkHandler(queries)", ImportPath: importPath}},
-			{authConfig.EnablePasswordReset, RouteInfo{Path: "/auth/reset", HandlerCall: "auth.ResetPasswordHandler(queries)", ImportPath: importPath}},
-			{authConfig.EnableEmailConfirm, RouteInfo{Path: "/auth/confirm", HandlerCall: "auth.ConfirmEmailHandler(queries)", ImportPath: importPath}},
-			{authConfig.EnablePassword, RouteInfo{Path: "/auth/login", HandlerCall: "auth.PasswordLoginHandler(queries)", ImportPath: importPath}},
-		} {
-			if optional.enabled {
-				routes = append(routes, optional.route)
-			}
-		}
-		app := ReadApp(projectRoot)
-		app.addRoutes(routes...)
+	}
+	app := ReadApp(projectRoot)
+	app.addRoutes(routes...)
 
+	if findMainGo(projectRoot) != "" {
 		// Put the resources that the app has behind the sign-in
 		if err := app.protectPages(); err != nil {
 			fmt.Printf("⚠️  Could not put the pages of the app behind the sign-in: %v\n", err)

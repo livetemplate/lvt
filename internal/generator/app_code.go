@@ -414,6 +414,11 @@ func (a *App) Pages(name string) []Page {
 	return pages
 }
 
+// Uploads are the routes that serve the uploaded files.
+func (a *App) Uploads() []Page {
+	return slices.DeleteFunc(a.Pages(""), func(page Page) bool { return page.pkg != "" || page.API })
+}
+
 type muxRoute struct {
 	file *goFile
 	call *ast.CallExpr
@@ -511,7 +516,7 @@ func (a *App) readPages() []Page {
 				page.Access = SignedIn
 				walk(page, x.Args[0])
 			case sel != nil && a.imported(sel.X) == "net/http":
-				if sel.Sel.Name == "FileServer" && strings.HasPrefix(page.Path, "/uploads/") {
+				if sel.Sel.Name == "FileServer" && strings.Contains(page.Path, "/uploads/") {
 					page.pos = x.Pos()
 					pages = append(pages, page)
 				}
@@ -530,7 +535,12 @@ func (a *App) readPages() []Page {
 		}
 		open[mux] = true
 		for _, r := range routes[mux] {
-			walk(Page{Path: a.text(r.call.Args[0]), Access: access, mux: served, file: r.file, route: r.call, handler: r.call.Args[1]}, r.call.Args[1])
+			page, before := Page{Path: a.text(r.call.Args[0]), Access: access, mux: served, file: r.file, route: r.call, handler: r.call.Args[1]}, len(pages)
+			walk(page, r.call.Args[1])
+			if len(pages) == before && strings.Contains(page.Path, "/uploads/") { // files of a handler that lvt does not know
+				page.Access, page.pos = Unclear, r.call.Pos()
+				pages = append(pages, page)
+			}
 		}
 		for _, r := range registers[mux] {
 			seen[r.call] = true

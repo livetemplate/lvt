@@ -675,7 +675,7 @@ An app from an older lvt needs [a new end of `main`](#the-end-of-main) for this.
 
 ## Apps from an Older lvt
 
-An app keeps the code that lvt wrote for it. This section says how to update an app from lvt v0.18.1 or older. `lvt gen auth` needs this update, and stops in an older app before it writes a file. `lvt gen resource` stops too if `go.mod` does not name a version of lvt yet. Without the update, the app and the other commands work as before.
+An app keeps the code that lvt wrote for it. This section says how to update an app from lvt v0.18.1 or older. `lvt gen auth` needs this update, and stops in an older app before it writes a file. `lvt gen resource` stops too in an older app that has only views, because Go would load the newest lvt. Without the update, the app and the other commands work as before.
 
 An app with PocketBase needs only the new version of lvtpb. An app from the kit `simple` needs only the libraries and [the end of `main`](#the-end-of-main).
 
@@ -764,6 +764,8 @@ func Handler(queries *models.Queries, authRL func(http.Handler) http.Handler) ht
 ```
 
 If you used `lvt gen auth Admin`, write `Admin` in place of `User`. Remove `github.com/livetemplate/lvt/pkg/flash` from the imports.
+
+lvt does not change the routes of an app that already has a sign-in. Look at `main.go`: each route that needs a login has `RequireAuth` in its line.
 
 ### The End of `main`
 

@@ -86,6 +86,8 @@ func TestReadApp_Pages(t *testing.T) {
 		"a mux of its own":           {body: `router := http.NewServeMux(); router.Handle("/posts", posts.Handler(queries)); http.ListenAndServe(":8080", slow(router))`, want: []string{"/posts everyone"}},
 		"a mux in a mux":             {body: `inner := http.NewServeMux(); inner.Handle("/posts", posts.Handler(queries)); http.Handle("/", ` + guard + `inner))` + serve, want: []string{"/posts signed in"}},
 		"a mux in a check":           {body: `inner := http.NewServeMux(); inner.Handle("/posts", posts.Handler(queries)); http.Handle("/", check(inner))` + serve, want: []string{"/posts unclear"}},
+		"files of your own":          {body: `http.Handle("GET /uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir("uploads"))))` + serve, want: []string{"GET /uploads/ everyone"}},
+		"files of a function":        {body: `http.HandleFunc("/uploads/", files)` + serve, rest: "func files(w http.ResponseWriter, r *http.Request) {}", want: []string{"/uploads/ unclear"}},
 		"a mux in two places":        {body: `inner := http.NewServeMux(); inner.Handle("/posts", posts.Handler(queries)); http.Handle("/a/", ` + guard + `inner)); http.Handle("/b/", inner)` + serve, want: []string{"/posts everyone"}},
 		"a mux on two servers":       {body: `inner := http.NewServeMux(); inner.Handle("/posts", posts.Handler(queries)); http.Handle("/", ` + guard + `inner)); go http.ListenAndServe(":9090", inner)` + serve, want: []string{"/posts everyone"}},
 		"a router of a library":      {body: `r := chi.NewRouter(); r.Handle("/auth", auth.Handler(queries)); r.Handle("/posts", posts.Handler(queries)); http.ListenAndServe(":8080", r)`, want: []string{" unclear"}},
@@ -101,7 +103,7 @@ func TestReadApp_Pages(t *testing.T) {
 				t.Fatal(app.err, app.noSign)
 			}
 			var got []string
-			for _, page := range app.Pages("posts") {
+			for _, page := range append(app.Pages("posts"), app.Uploads()...) {
 				got = append(got, page.Path+" "+names[page.Access])
 			}
 			if !reflect.DeepEqual(got, tt.want) {

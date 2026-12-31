@@ -259,6 +259,8 @@ func (a *App) guardToPrint() string {
 		return "authController.RequireAuth"
 	case s.main:
 		return "RequireAuth"
+	case len(a.files) == 0: // lvt cannot read main.go
+		return s.guard(s.name)
 	default:
 		return s.guard(a.files[0].signInName(s))
 	}
@@ -317,10 +319,13 @@ func resourceRoutes(pkg, moduleName, args string, detailPages, protected bool) [
 }
 
 // UploadRoutes are the lines for main.go of a resource with file uploads. The sign-in is
-// also for the files.
+// also for the files. If main.go serves files already, there is no second route for them.
 func (a *App) UploadRoutes(pkg string, detailPages bool) []string {
 	files := RouteInfo{Path: "/uploads/", HandlerCall: `http.StripPrefix("/uploads/", store.FileServer())`, Protected: a.HasSignIn()}
-	lines := []string{`store := storage.NewLocalStore("uploads", "/uploads")`, a.lineToPrint(files)}
+	lines := []string{`store := storage.NewLocalStore("uploads", "/uploads")`}
+	if len(a.Uploads()) == 0 {
+		lines = append(lines, a.lineToPrint(files))
+	}
 	for _, route := range resourceRoutes(pkg, "", "(queries, store)", detailPages, a.HasSignIn()) {
 		lines = append(lines, a.lineToPrint(route))
 	}
