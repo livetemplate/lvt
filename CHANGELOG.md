@@ -26,9 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **`lvt gen auth` protects a page that has your own middleware.** It asks which pages need a sign-in. If the app already had a protected page, and `main.go` had a function around the handler of another one, lvt said "Resources protected!" and left this one open. Now `RequireAuth` goes around your function too. If lvt finds no route that it can change, it names the open page.
-  - A comment in `main.go` does not count as a route or as a protection. Before, lvt could change only the comment and say "Resources protected!".
-  - A resource with `--edit-mode page` has two routes, such as `/posts` and `/posts/`. If the app already had a sign-in, lvt protected only the first. **Look in your `main.go`:** both need `RequireAuth`.
+- **`lvt gen auth` also puts `RequireAuth` around a page that has your own middleware.** If lvt finds no route that it can change, it names the page and stops with an error.
 - **lvtpb: a page's write in a transaction gives an error at once.** `Create`, `Update`, `Delete` and `SignInGuest` cannot be a part of `app.RunInTransaction`. In it, write with the app that the function gets. Call the write of the page before the transaction or after it. The server log says so.
 - **lvtpb: a page shows a hidden email only to a person who may manage its user.** An open page now follows the records that the manage rule reads. If a manage rule reads the headers, the query or the body of a request, a page shows only the own hidden email of the visitor, because a page has no such request.
 - **lvtpb: a database that does not answer signs nobody out.** The open pages stay signed in, and an action says "The server cannot answer now. Try again in a moment." A live list shows its rows again as soon as it can read its user. A page load gives an error for this time, and works later. `Records.Me` is nil during this time, and each call of the `Records` gives the error.
