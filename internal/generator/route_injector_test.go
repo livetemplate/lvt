@@ -360,9 +360,9 @@ func TestPostsWebSocket(t *testing.T) {
 	}
 }
 
-// TestInjectRoute_LivePage puts a page into livePage, if main.go has it. The
-// sign-in then goes around livePage, and a second run changes nothing.
-func TestInjectRoute_LivePage(t *testing.T) {
+// TestInjectRoute_InMiddleware: the sign-in goes around the middleware of the app, and a
+// second run changes nothing.
+func TestInjectRoute_InMiddleware(t *testing.T) {
 	const before = `package main
 
 import (
@@ -376,32 +376,36 @@ func main() {
 
 	// TODO: Add routes here
 }
-
-func livePage(h http.Handler) http.Handler { return h }
 `
 	root := t.TempDir()
 	mainGo := filepath.Join(root, "cmd", "testapp", "main.go")
 	if err := os.MkdirAll(filepath.Dir(mainGo), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(mainGo, []byte(before), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	inject := func() string {
+	write := func(src string) {
 		t.Helper()
-		for path, call := range map[string]string{
-			"/posts": "posts.Handler(queries)", "/items": "items.Handler(queries)", "/board": "board.Handler()",
-			"/auth": "auth.Handler(queries)", "/auth/logout": "auth.LogoutHandler(queries)",
-		} {
-			if err := InjectRoute(mainGo, RouteInfo{Path: path, HandlerCall: call, ImportPath: "testapp/app/x"}); err != nil {
-				t.Fatal(err)
-			}
+		if err := os.WriteFile(mainGo, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
 		}
+	}
+	read := func() string {
+		t.Helper()
 		src, err := os.ReadFile(mainGo)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return string(src)
+	}
+	inject := func() {
+		t.Helper()
+		for path, call := range map[string]string{
+			"/posts": "posts.Handler(queries)", "/items": "items.Handler(queries)", "/board": "board.Handler()",
+			"/auth": "auth.Handler(queries)",
+		} {
+			if err := InjectRoute(mainGo, RouteInfo{Path: path, HandlerCall: call, ImportPath: "testapp/app/x"}); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	protect := func(name string) {
 		t.Helper()
@@ -409,43 +413,44 @@ func livePage(h http.Handler) http.Handler { return h }
 			t.Fatal(err)
 		}
 	}
-	inject()
-	protect("Posts")
-	once := inject()
-	for _, want := range []string{
-		`http.Handle("/posts", authController.RequireAuth(livePage(posts.Handler(queries))))`,
-		`http.Handle("/items", livePage(items.Handler(queries)))`,
-		`http.Handle("/board", livePage(board.Handler()))`,
-		`http.Handle("/auth", livePage(auth.Handler(queries)))`,
-		`http.Handle("/auth/logout", auth.LogoutHandler(queries))`,
-	} {
-		if n := strings.Count(once, want+"\n"); n != 1 {
-			t.Errorf("main.go has %d times %s\n%s", n, want, once)
+	want := func(lines ...string) {
+		t.Helper()
+		for _, line := range lines {
+			if n := strings.Count(read(), "\t"+line+"\n"); n != 1 {
+				t.Errorf("main.go has %d times %s\n%s", n, line, read())
+			}
 		}
 	}
+	write(before)
+	inject()
+	write(strings.Replace(read(), "posts.Handler(queries)", "slow(limit(posts.Handler(queries)))", 1))
+	mine := read()
+
 	protect("Posts")
-	if again := inject(); again != once {
+	protect("Items")
+	want(`http.Handle("/posts", authController.RequireAuth(slow(limit(posts.Handler(queries)))))`,
+		`http.Handle("/items", authController.RequireAuth(items.Handler(queries)))`,
+		`http.Handle("/board", board.Handler())`)
+	once := read()
+	inject()
+	protect("Posts")
+	protect("Items")
+	if again := read(); again != once {
 		t.Errorf("a second run changed main.go:\n%s", again)
 	}
 
-	if err := os.WriteFile(mainGo, []byte(before), 0o644); err != nil {
-		t.Fatal(err)
+	// lvt cannot change this route, and must say so.
+	write(strings.Replace(mine, "slow(limit(posts.Handler(queries)))", "postsPage", 1))
+	err := ProtectResources(root, "User", []ResourceEntry{{Name: "Posts", Path: "/posts", Type: "resource"}, {Name: "Items", Path: "/items", Type: "resource"}})
+	if err == nil || !strings.HasSuffix(err.Error(), " /posts") {
+		t.Errorf("protect gave %v, want an error with /posts only", err)
 	}
-	inject()
+	want(`http.Handle("/items", authController.RequireAuth(items.Handler(queries)))`)
+
+	write(mine)
 	if err := WrapExistingRoutesWithAuth(mainGo, "User"); err != nil {
 		t.Fatal(err)
 	}
-	src, err := os.ReadFile(mainGo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{
-		"queries, err := database.InitDB",
-		`http.Handle("/posts", authController.RequireAuth(livePage(posts.Handler(queries))))`,
-		`http.Handle("/items", authController.RequireAuth(livePage(items.Handler(queries))))`,
-	} {
-		if !strings.Contains(string(src), want) {
-			t.Errorf("main.go has no %s\n%s", want, src)
-		}
-	}
+	want(`http.Handle("/posts", authController.RequireAuth(slow(limit(posts.Handler(queries)))))`,
+		`http.Handle("/items", authController.RequireAuth(items.Handler(queries)))`)
 }

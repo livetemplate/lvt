@@ -19,22 +19,6 @@ type RouteInfo struct {
 	ImportPath  string // e.g., "myapp/app/users"
 }
 
-// LivePageCall puts the handler of a page into livePage, if main.go has this
-// function. It lets the actions of the page end at a restart. An app from an
-// older lvt does not have it.
-func LivePageCall(mainGo, handlerCall string) string {
-	if strings.Contains(mainGo, "func livePage(") && strings.Contains(handlerCall, ".Handler(") {
-		return "livePage(" + handlerCall + ")"
-	}
-	return handlerCall
-}
-
-// LivePageCallIn is LivePageCall for the app in projectRoot.
-func LivePageCallIn(projectRoot, handlerCall string) string {
-	mainGo, _ := os.ReadFile(findMainGo(projectRoot))
-	return LivePageCall(string(mainGo), handlerCall)
-}
-
 // InjectRoute adds an http.Handle route and import to main.go
 func InjectRoute(mainGoPath string, route RouteInfo) error {
 	// Read the file
@@ -61,7 +45,7 @@ func InjectRoute(mainGoPath string, route RouteInfo) error {
 	}
 
 	// Check if route already exists (check for the pattern, but ignore comments).
-	// The call can stand in livePage or in a middleware.
+	// The call can stand in a middleware, for example RequireAuth.
 	routePattern := fmt.Sprintf(`%s("%s", `, handlePrefix, route.Path)
 	for _, line := range lines {
 		trimmedLine := strings.TrimSpace(line)
@@ -160,7 +144,7 @@ func InjectRoute(mainGoPath string, route RouteInfo) error {
 	}
 
 	// Insert route (with proper indentation)
-	routeLine := fmt.Sprintf("\t%s(\"%s\", %s)", handlePrefix, route.Path, LivePageCall(fullContent, route.HandlerCall))
+	routeLine := fmt.Sprintf("\t%s(\"%s\", %s)", handlePrefix, route.Path, route.HandlerCall)
 	lines = insertLine(lines, routeInsertIndex, routeLine)
 
 	// Write back

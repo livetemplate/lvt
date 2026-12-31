@@ -141,7 +141,6 @@ func TestGeneratedAppShutdown(t *testing.T) {
 					t.Errorf("the action of %s did not end: %v", p.path, err)
 				}
 			}
-			require.NotContains(t, server.Logs.String(), "has no Shutdown")
 		})
 	}
 }

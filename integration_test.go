@@ -314,7 +314,7 @@ func TestGeneratedAppFullFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to read go.mod: %v", err)
 	}
-	replaceDirective := fmt.Sprintf("\nreplace github.com/livetemplate/lvt => %s\nreplace github.com/livetemplate/lvt/components => %s/components\n", origDir, origDir)
+	replaceDirective := localModules(origDir)
 	if err := os.WriteFile(goModPath, append(goModContent, []byte(replaceDirective)...), 0644); err != nil {
 		t.Fatalf("Failed to update go.mod: %v", err)
 	}
@@ -634,7 +634,7 @@ func TestFileUploadFullFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to read go.mod: %v", err)
 	}
-	replaceDirective := fmt.Sprintf("\nreplace github.com/livetemplate/lvt => %s\nreplace github.com/livetemplate/lvt/components => %s/components\n", origDir, origDir)
+	replaceDirective := localModules(origDir)
 	if err := os.WriteFile(goModPath, append(goModContent, []byte(replaceDirective)...), 0644); err != nil {
 		t.Fatalf("Failed to update go.mod: %v", err)
 	}
@@ -879,7 +879,7 @@ func TestAuthzFullFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to read go.mod: %v", err)
 	}
-	replaceDirective := fmt.Sprintf("\nreplace github.com/livetemplate/lvt => %s\nreplace github.com/livetemplate/lvt/components => %s/components\n", origDir, origDir)
+	replaceDirective := localModules(origDir)
 	if err := os.WriteFile(goModPath, append(goModContent, []byte(replaceDirective)...), 0644); err != nil {
 		t.Fatalf("Failed to update go.mod: %v", err)
 	}
@@ -1150,7 +1150,7 @@ func TestAPIFullFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to read go.mod: %v", err)
 	}
-	replaceDirective := fmt.Sprintf("\nreplace github.com/livetemplate/lvt => %s\nreplace github.com/livetemplate/lvt/components => %s/components\n", origDir, origDir)
+	replaceDirective := localModules(origDir)
 	if err := os.WriteFile(goModPath, append(goModContent, []byte(replaceDirective)...), 0644); err != nil {
 		t.Fatalf("Failed to update go.mod: %v", err)
 	}
@@ -1231,4 +1231,14 @@ func chromedpVersion(t *testing.T, goModPath string) string {
 	}
 	t.Fatalf("%s does not require github.com/chromedp/chromedp", goModPath)
 	return ""
+}
+
+// localModules makes an app build with this checkout, and with the core in
+// LIVETEMPLATE_LOCAL_PATH if it is set. Without it, the app has the released core.
+func localModules(lvtDir string) string {
+	text := fmt.Sprintf("\nreplace github.com/livetemplate/lvt => %s\nreplace github.com/livetemplate/lvt/components => %s/components\n", lvtDir, lvtDir)
+	if core := os.Getenv("LIVETEMPLATE_LOCAL_PATH"); core != "" {
+		text += fmt.Sprintf("replace github.com/livetemplate/livetemplate => %s\n", core)
+	}
+	return text
 }

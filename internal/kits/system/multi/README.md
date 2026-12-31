@@ -290,7 +290,7 @@ The kit uses Tailwind's default color palette:
 
 ## Restart
 
-`main.go` lets running actions end when the app gets SIGTERM. For this, each page stands in `livePage`. An app from an older lvt keeps its `main.go`: see [the lines to copy](https://github.com/livetemplate/lvt#restart-of-an-app).
+`main.go` lets running actions end when the app gets SIGTERM. `livetemplate.Shutdown(ctx)` closes all pages first. An app from an older lvt keeps its `main.go`: see [the line to add](https://github.com/livetemplate/lvt#restart-of-an-app).
 
 ## Documentation
 
