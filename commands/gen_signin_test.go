@@ -67,7 +67,7 @@ func TestGen_SaysWhatHasRequireAuth(t *testing.T) {
 		says(files, "  RequireAuth is around each route in these lines.", caveat, `http.Handle("/uploads/", `+guard+`http.StripPrefix("/uploads/", store.FileServer())))`,
 			`http.Handle("/photos", `+guard+"photos.Handler(queries, store)))", `http.Handle("/photos/", `+guard+"photos.Handler(queries, store)))")
 		says(board, none+"/board in main.go.\n", caveat, "  http.Handle(\"/board\", board.Handler())\n", `  http.Handle("/board", `+guard+"board.Handler()))\n")
-		says(api, "These endpoints ask for no login", "api.RegisterRoutes(")
+		says(api, "lvt writes no login check into these endpoints", "api.RegisterRoutes(")
 
 		// The developer removes RequireAuth from one route of the parent, then from both.
 		mainGo := filepath.Join(appDir, "cmd", "testapp", "main.go")
@@ -292,13 +292,19 @@ func TestGen_NamesOwnRoutes(t *testing.T) {
 		todo   = "\t// TODO: Add routes here"
 		routes = "\thttp.HandleFunc(\"GET /posts/export.csv\", mine)\n\thttp.HandleFunc(\"GET /hello\", mine)\n"
 		names  = "⚠️  Your route GET /posts/export.csv (main.go:"
+		export = "\thttp.Handle(\"GET /posts/export.csv\", export.Handler(queries))\n" // a handler in the folder internal
 	)
 	posts, auth := []string{"resource", "posts", "title:string", "--edit-mode", "page"}, []string{"auth", "--skip-validation"}
-	for name, steps := range map[string][2][]string{"lvt gen auth": {posts, auth}, "lvt gen resource": {auth, posts}} {
+	for name, steps := range map[string][2][]string{"lvt gen auth": {posts, auth}, "lvt gen resource": {auth, posts}, "a Handler": {auth, posts}} {
 		t.Run(name, func(t *testing.T) {
 			appDir := newTestApp(t)
 			printed(t, steps[0])
-			editMain(t, appDir, todo, routes+todo)
+			if name == "a Handler" {
+				editMain(t, appDir, "import (\n", "import (\n\t\"testapp/internal/export\"\n")
+				editMain(t, appDir, todo, export+todo)
+			} else {
+				editMain(t, appDir, todo, routes+todo)
+			}
 			out := printed(t, steps[1])
 			_, line, _ := strings.Cut(out, names)
 			var at int

@@ -281,15 +281,19 @@ func TestApp_OwnRoutes(t *testing.T) {
 		`http.Handle("GET /posts/new", slow(mine))`:                                                             true,
 		`http.Handle("/posts/files/", http.StripPrefix("/posts/files/", http.FileServer(http.Dir("private"))))`: true,
 		`http.Handle("/posts/login", auth.PasswordLoginHandler(queries))`:                                       false,
-		`http.Handle("/posts/board", board.Handler())`:                                                          false, // a page, not a route of the developer
+		`http.Handle("/posts/csv", web.Handler(queries))`:                                                       true,
+		`http.Handle("/posts/csv", ` + testGuard + `web.Handler(queries)))`:                                     false,
+		`http.Handle("/posts/board", board.Handler())`:                                                          false, // in shown
 	} {
 		t.Run(code, func(t *testing.T) {
-			app := ReadApp(writeApp(t, testLogin+code+"\n\t"+testServe, ""))
+			root := writeApp(t, testLogin+code+"\n\t"+testServe, "", `"testapp/internal/web"`)
+			writeFile(t, root, "internal/web/web.go", "package web\n")
+			app := ReadApp(root)
 			if app.Unknown() != nil {
 				t.Fatal(app.Unknown())
 			}
-			got := app.OwnRoutes("/posts", "/posts/", "/uploads/")
-			if named && (len(got) != 1 || !strings.HasSuffix(got[0], " (main.go:18)") || !strings.Contains(code, strings.TrimSuffix(got[0], " (main.go:18)"))) || !named && len(got) > 0 {
+			got := app.OwnRoutes(app.Pages("board"), "/posts", "/posts/", "/uploads/")
+			if named && (len(got) != 1 || !strings.HasSuffix(got[0], " (main.go:19)") || !strings.Contains(code, strings.TrimSuffix(got[0], " (main.go:19)"))) || !named && len(got) > 0 {
 				t.Errorf("got %q", got)
 			}
 		})
@@ -371,6 +375,26 @@ func TestAddRoute(t *testing.T) {
 				t.Errorf("the second time changed main.go, error %v", err)
 			}
 		})
+	}
+}
+
+// TestGenerateAuth_VariableAuth: a variable with the name auth changes nothing in an app
+// without a sign-in. lvt gen auth then prints its lines, because they do not build below it.
+func TestGenerateAuth_VariableAuth(t *testing.T) {
+	root := writeApp(t, testTodo+"auth := smtp()\n\t_ = auth\n\thttp.Handle(\"/posts\", posts.Handler(queries))\n\t"+testServe, "")
+	if err := os.RemoveAll(filepath.Join(root, "app", "auth")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, root, testMain, strings.Replace(readFile(t, root, testMain), "\t\"testapp/app/auth\"\n", "", 1))
+	if err := ReadApp(root).addRoute(RouteInfo{Path: "/notes", HandlerCall: "notes.Handler(queries)", ImportPath: "testapp/app/notes"}); err != nil {
+		t.Fatal(err)
+	}
+	before := readFile(t, root, testMain)
+	if err := GenerateAuth(root, &AuthConfig{ModuleName: "testapp", EnablePassword: true}); err != nil {
+		t.Fatal(err)
+	}
+	if after := readFile(t, root, testMain); after != before {
+		t.Errorf("lvt gen auth changed main.go:\n%s", after)
 	}
 }
 

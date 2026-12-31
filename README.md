@@ -635,14 +635,14 @@ lvt changes `main.go` only while it knows all routes of your app. If not, it cha
 
 ## When lvt Changes main.go
 
-lvt adds routes as long as they stand in `main.go` the way lvt writes them:
+lvt adds routes as long as the routes of the app stand in `main.go` the way lvt writes them:
 
 - **One mux and one server.** The mux is `http.DefaultServeMux` or one `http.NewServeMux()` in a variable of `main()`. You can put your own middleware around it.
 - **Each route is a line of its own in `main()`.** Its path is a constant text, and it is not in a loop, a condition or a different function.
 - **Only `main()` uses the mux.** You do not give it to a function or a package. `api.RegisterRoutes` is the exception.
 - **No other package has routes.** A router such as chi or gorilla/mux, a second mux, or an import of `net/http/pprof` with the default mux is too much. `pprof` adds its own pages to that mux.
 - **The sign-in is `app/auth`, and lvt can read all code of the app.** You can add checks to `RequireAuth` after its first lines.
-- **`main()` is in `main.go`, and has no variable with the name `http` or `auth`.** The routes need these two names.
+- **`main()` is in `main.go`.** In an app with a sign-in, it has no variable with the name `http` or `auth`, because the lines with `RequireAuth` need these names.
 
 You can change everything else: add routes for your own handlers, middleware, background jobs, functions and other packages.
 

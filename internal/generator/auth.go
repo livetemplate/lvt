@@ -366,6 +366,9 @@ func GenerateAuth(projectRoot string, authConfig *AuthConfig) error {
 			routes = append(routes, optional.route)
 		}
 	}
+	if app.unknown == nil {
+		app.unknown = app.readNames()
+	}
 	const link = "   For a link to the login, write in its template:\n     <a href=\"/auth\">Login</a>\n"
 	if app.addRoutes(routes...) {
 		// Put RequireAuth around the resources that the app has

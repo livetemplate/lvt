@@ -148,17 +148,20 @@ func (a *App) readMain() error {
 	if a.main == nil || a.main.Body == nil || a.fset.Position(a.main.Pos()).Filename != mainGo {
 		return fmt.Errorf("%s has no function main", a.rel(mainGo))
 	}
-	return a.readNames()
+	if a.signIn != nil {
+		return a.readNames()
+	}
+	return nil
 }
 
-// readNames looks for a variable of main() with the name of net/http or app/auth. A line with
-// RequireAuth does not build below it.
+// readNames looks for a variable of main() with the name of net/http or app/auth. In an app
+// with a sign-in, a line with RequireAuth does not build below it.
 func (a *App) readNames() (err error) {
 	login := cmp.Or(a.files[0].importName(a.authPath(), "auth"), "auth")
 	ast.Inspect(a.main.Body, func(n ast.Node) bool {
 		if id, ok := n.(*ast.Ident); ok && err == nil && (id.Name == a.HTTPName() || id.Name == login) {
 			if v, ok := a.info.Defs[id].(*types.Var); ok && !v.IsField() {
-				err = a.at(id, "has a variable "+id.Name+". Give it a different name, because the routes need this one")
+				err = a.at(id, "has a variable "+id.Name+". Give it a different name, because the lines with RequireAuth need this one")
 			}
 		}
 		return true
@@ -425,14 +428,14 @@ func (p Page) Guard() string {
 	return p.guard.Fun.(*ast.SelectorExpr).Sel.Name
 }
 
-// OwnRoutes are the routes of the developer that can answer in place of a route with one of
-// these paths, and have no RequireAuth in their line: "GET /posts/export.csv (main.go:41)".
-// The list can miss one, such as a route in a different module.
-func (a *App) OwnRoutes(paths ...string) (own []string) {
+// OwnRoutes are the routes that can answer in place of a route with one of these paths, and
+// have no RequireAuth in their line: "GET /posts/export.csv (main.go:41)". The pages in shown
+// are not in the list. It can miss a route, such as one in a different module.
+func (a *App) OwnRoutes(shown []Page, paths ...string) (own []string) {
 	for _, r := range a.routes {
 		of := func(page Page) bool { return page.route == r.call }
 		inside := func(path string) bool { return answersIn(r.path, path) }
-		if a.unknown == nil && !r.mine && !slices.ContainsFunc(a.pages, of) && slices.ContainsFunc(paths, inside) {
+		if a.unknown == nil && !r.mine && !slices.ContainsFunc(shown, of) && slices.ContainsFunc(paths, inside) {
 			own = append(own, fmt.Sprintf("%s (main.go:%d)", r.path, a.fset.Position(r.call.Pos()).Line))
 		}
 	}

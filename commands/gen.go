@@ -456,7 +456,7 @@ func printAround(app *generator.App, pages []generator.Page, more ...string) {
 		}
 	}
 	fmt.Println()
-	for _, route := range app.OwnRoutes(more...) {
+	for _, route := range app.OwnRoutes(pages, more...) {
 		fmt.Printf("⚠️  Your route %s has no RequireAuth.\n", route)
 	}
 	fmt.Println("Your own routes and middleware can still answer for a part of these addresses.")
