@@ -33,8 +33,8 @@ func (s *server) bindHooks() {
 		}
 		return e.Next()
 	})
-	// The broker sends nothing for a view, so a new record in a collection
-	// that a view reads reads the view again too.
+	// The broker sends nothing for a view or a manage rule, so a new record in
+	// a collection that one of them reads reads the list again too.
 	s.app.OnModelAfterCreateSuccess().BindFunc(func(e *core.ModelEvent) error {
 		if rec := recordOf(e.Model); rec != nil {
 			s.recheckViews(rec)
@@ -97,7 +97,8 @@ func (s *server) recheckRouted(rec *core.Record) {
 	})
 }
 
-// recheckViews reads again every open view that reads rec's collection.
+// recheckViews reads again every open list whose view or manage rule reads
+// rec's collection.
 func (s *server) recheckViews(rec *core.Record) {
 	s.live.each(&s.live.reads, rec.Collection().Id, (*liveClient).resyncAll)
 }

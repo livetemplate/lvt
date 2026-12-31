@@ -652,34 +652,41 @@ func TestLiveList_PagesJoinAndLeaveWhileRowsChange(t *testing.T) {
 	}
 }
 
-// TestLiveList_UserThatCannotBeReadIsSignedOut: a list that cannot read
-// its user as it opens shows the rows of a visitor, whatever the error,
-// and takes no other page. Once the user can be read again, a page that
-// opens gets the user's rows.
-func TestLiveList_UserThatCannotBeReadIsSignedOut(t *testing.T) {
-	a, s := listsApp(t, "@request.auth.id != ''")
+// TestLiveList_UserThatCannotBeRead: if the database does not answer for the
+// user as the list opens, the user stays signed in. The page shows no rows
+// until the list has read the user, which it does by itself. A user who lost
+// the right in the meantime gets no rows.
+func TestLiveList_UserThatCannotBeRead(t *testing.T) {
+	defer func(d time.Duration) { userRetry = d }(userRetry)
+	userRetry = 50 * time.Millisecond
+	a, s := listsApp(t, "@request.auth.id != '' && @request.auth.verified = false")
 	a.addTask(t, a.bob, "task", "a")
-	rename := func(from, to string) {
-		t.Helper()
-		if _, err := a.DB().NewQuery("ALTER TABLE `" + from + "` RENAME TO `" + to + "`").Execute(); err != nil {
-			t.Fatal(err)
-		}
-	}
 	for name, src := range userSources(a) {
-		alice := loadAlice(t, a)
-		rename("users", "users_away") // a read of the user now fails, and not with "no rows"
-		p := openSeat(t, s, src, alice)
-		p.waitTitles(t, "[]")
-		rename("users_away", "users")
-
-		again := openSeat(t, s, src, loadAlice(t, a))
-		again.waitTitles(t, "[task]")
-		if got := p.titles(); got != "[]" {
-			t.Errorf("%s: the page whose user could not be read shows %s", name, got)
+		for _, verified := range []bool{false, true} {
+			alice := loadAlice(t, a)
+			back := usersAway(t, a, "users") // a read of the user now fails, and not with "no rows"
+			p := openSeat(t, s, src, alice)
+			p.waitTitles(t, "[]")
+			time.Sleep(3 * userRetry)
+			if got := p.titles(); got != "[]" {
+				t.Errorf("%s: without the user, the page shows %s", name, got)
+			}
+			back()
+			want := "[task]"
+			if verified {
+				if _, err := a.DB().NewQuery("UPDATE users SET verified = true WHERE id = {:id}").Bind(dbx.Params{"id": alice.Id}).Execute(); err != nil {
+					t.Fatal(err)
+				}
+				want = "[]"
+				time.Sleep(3 * userRetry)
+			}
+			p.waitTitles(t, want)
+			if _, err := a.DB().NewQuery("UPDATE users SET verified = false").Execute(); err != nil {
+				t.Fatal(err)
+			}
+			p.leave()
+			wantLists(t, s, 0, name+": the page closed")
 		}
-		p.leave()
-		again.leave()
-		wantLists(t, s, 0, name+": both pages closed")
 	}
 }
 

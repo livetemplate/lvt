@@ -46,8 +46,8 @@ func (p *Page) SignInGuest(ctx *livetemplate.Context) (Records, error) {
 	if s.cfg.GuestCollection == "" {
 		return Records{}, errors.New("lvtpb: SignInGuest needs Config.GuestCollection")
 	}
-	if recs := p.As(ctx); recs.auth != nil {
-		return recs, nil
+	if recs := p.As(ctx); recs.auth != nil || recs.err != nil {
+		return recs, recs.err
 	}
 	if !ctx.IsHTTP() {
 		return Records{}, ErrGuestNeedsHTTP
@@ -55,6 +55,9 @@ func (p *Page) SignInGuest(ctx *livetemplate.Context) (Records, error) {
 	col, err := s.app.FindCachedCollectionByNameOrId(s.cfg.GuestCollection)
 	if err != nil {
 		return Records{}, fmt.Errorf("lvtpb: guest collection: %w", err)
+	}
+	if err := s.checkTransaction(); err != nil {
+		return Records{}, err
 	}
 	guest := core.NewRecord(col)
 	guest.SetRandomPassword()
@@ -70,7 +73,7 @@ func (p *Page) SignInGuest(ctx *livetemplate.Context) (Records, error) {
 	if err := ctx.SetCookie(s.authCookie(token, int(col.AuthToken.Duration))); err != nil {
 		return Records{}, err
 	}
-	return Records{s: s, auth: guest, from: ctx.ConnectRequest()}, nil
+	return Records{s: s, auth: guest, from: ctx.ConnectRequest(), wrote: p.showsWrites(ctx)}, nil
 }
 
 // ClaimLink adds a mark to the address, with the time, on each of its two
@@ -132,6 +135,8 @@ func (p *Page) ClaimLink(ctx *livetemplate.Context, holder string, claim func(gu
 
 	visitor := p.As(ctx)
 	switch me := visitor.auth; {
+	case visitor.err != nil:
+		return visitor.err
 	case me == nil:
 		if marked(claimMark) {
 			return nil

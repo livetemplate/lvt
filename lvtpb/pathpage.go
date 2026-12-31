@@ -262,7 +262,11 @@ func (s *server) missingRequired(p *Page, r *http.Request) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return s.requiredMissing(p, s.authRecord(id), p.pathParams(r))
+	auth, err := s.authRecord(id)
+	if err != nil {
+		return false, err
+	}
+	return s.requiredMissing(p, auth, p.pathParams(r))
 }
 
 // requiredMissing reports whether a Required query of the page finds no
@@ -302,7 +306,11 @@ func (s *server) actionGuard(p *Page) func(*livetemplate.Context) error {
 		if ctx.IsHTTP() {
 			return nil
 		}
-		missing, err := s.requiredMissing(p, s.pageUser(ctx), p.pathParams(ctx.ConnectRequest()))
+		auth, err := s.pageUser(ctx)
+		if err != nil {
+			return err
+		}
+		missing, err := s.requiredMissing(p, auth, p.pathParams(ctx.ConnectRequest()))
 		if err != nil { // fail closed: an error refuses the action, and the log says why
 			s.app.Logger().Warn("lvtpb: check the page's required queries", "error", err)
 			return livetemplate.ErrNotFound
