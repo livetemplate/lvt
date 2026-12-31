@@ -306,19 +306,26 @@ func GenResource(args []string) error {
 		fmt.Printf("  app/%s/%s.tmpl (modified)\n", parentResource, parentResource)
 		fmt.Println()
 		fmt.Println("No separate route — child is rendered on the parent's detail page.")
+		printRoutes(basePath, parentResource)
 	} else if compUsage.UseUpload {
+		signIn, err := generator.ReadSignIn(basePath)
 		fmt.Println("Manual route setup required (file uploads need storage):")
 		fmt.Println("  Add to main.go:")
-		fmt.Printf("    store := storage.NewLocalStore(\"uploads\", \"/uploads\")\n")
-		fmt.Printf("    http.Handle(\"/uploads/\", http.StripPrefix(\"/uploads/\", store.FileServer()))\n")
-		fmt.Printf("    http.Handle(\"/%s\", %s.Handler(queries, store))\n", resourceNameLower, resourceNameLower)
+		for _, line := range signIn.UploadRoutes(basePath, resourceNameLower, editMode == "page") {
+			fmt.Println("    " + line)
+		}
+		if err != nil {
+			fmt.Printf("  ⚠️  %v.\n", err)
+		}
+		if signIn != nil {
+			fmt.Println("  The page and its files are then behind the sign-in. For a public page, leave RequireAuth out.")
+		}
 		fmt.Println()
 		fmt.Println("  Add imports:")
 		fmt.Println("    \"github.com/livetemplate/lvt/pkg/storage\"")
 		fmt.Printf("    \"%s/app/%s\"\n", moduleName, resourceNameLower)
 	} else {
-		fmt.Println("Route auto-injected:")
-		fmt.Printf("  http.Handle(\"/%s\", %s.Handler(queries))\n", resourceNameLower, resourceNameLower)
+		printRoutes(basePath, resourceNameLower)
 	}
 	fmt.Println()
 	fmt.Println("Next steps:")
@@ -328,6 +335,55 @@ func GenResource(args []string) error {
 	fmt.Println()
 
 	return validationErr
+}
+
+// printRoutes shows the lines of main.go that serve the pages of a package. In an app
+// with a sign-in it also says who can open them, and which line changes that.
+func printRoutes(basePath, pkg string) {
+	signIn, err := generator.ReadSignIn(basePath)
+	routes := signIn.Routes(basePath, pkg)
+	if len(routes) == 0 {
+		fmt.Printf("⚠️  main.go has no route for %s. The line to write is above.\n", pkg)
+		return
+	}
+	fmt.Println("Routes in main.go:")
+	for _, route := range routes {
+		fmt.Println("  " + route.Line)
+	}
+	if signIn == nil {
+		return
+	}
+	for _, open := range []bool{false, true} {
+		var others []string
+		found := false
+		for _, route := range routes {
+			if route.Open == open {
+				found = true
+				if route.Other != "" {
+					others = append(others, "  "+route.Other)
+				}
+			}
+		}
+		if !found {
+			continue
+		}
+		fmt.Println()
+		if open {
+			fmt.Println("⚠️  Everyone can open this page, also without a login.")
+			if err != nil {
+				fmt.Printf("%v.\n", err)
+			}
+			fmt.Println("To put it behind the sign-in, write in main.go:")
+		} else {
+			fmt.Println("🔒 Only signed-in users can open this page.")
+			if others != nil {
+				fmt.Println("For a public page, remove RequireAuth in main.go:")
+			}
+		}
+		for _, line := range others {
+			fmt.Println(line)
+		}
+	}
 }
 
 func GenView(args []string) error {
@@ -436,8 +492,7 @@ func GenView(args []string) error {
 	fmt.Printf("  app/%s/%s.tmpl\n", viewNameLower, viewNameLower)
 	fmt.Printf("  app/%s/%s_test.go\n", viewNameLower, viewNameLower)
 	fmt.Println()
-	fmt.Println("Route auto-injected:")
-	fmt.Printf("  http.Handle(\"/%s\", %s.Handler())\n", viewNameLower, viewNameLower)
+	printRoutes(basePath, viewNameLower)
 	fmt.Println()
 	fmt.Println("Next steps:")
 	fmt.Printf("  1. Customize handler: app/%s/%s.go\n", viewNameLower, viewNameLower)

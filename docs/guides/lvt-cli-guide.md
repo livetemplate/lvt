@@ -148,7 +148,7 @@ lvt gen products name price quantity enabled created_at
 - `internal/app/{resource}/{resource}_ws_test.go` - WebSocket tests
 - Database migration file (timestamped)
 - SQL queries appended to `queries.sql`
-- Auto-injected route in `main.go`
+- Auto-injected route in `main.go`. In an app with a sign-in, the route is only for signed-in users
 
 **Features:**
 
@@ -212,7 +212,7 @@ lvt gen view dashboard
 - `internal/app/{view}/{view}.tmpl` - UI template
 - `internal/app/{view}/{view}_test.go` - E2E tests
 - `internal/app/{view}/{view}_ws_test.go` - WebSocket tests
-- Auto-injected route in `main.go`
+- Auto-injected route in `main.go`. The page is open to everyone, and lvt prints the line that protects it
 
 **Use cases:**
 
@@ -363,39 +363,10 @@ lvt migration up
 # 2. Generate sqlc code
 sqlc generate
 
-# 3. Wire routes in main.go (see internal/app/auth/auth.go for examples)
-
-# 4. Configure email sender (see internal/shared/email/email.go)
+# 3. Configure the email sender in app/auth/auth.go
 ```
 
-**Example main.go setup:**
-
-```go
-import (
-	"yourapp/internal/app/auth"
-	"yourapp/internal/shared/email"
-	"github.com/livetemplate/livetemplate"
-)
-
-// Create auth handler
-emailSender := email.NewConsoleEmailSender()
-authHandler := auth.NewUserHandler(db, emailSender, "http://localhost:8080")
-
-// Create template and register routes
-tmpl, err := livetemplate.New("auth", livetemplate.WithParseFiles("internal/app/auth/auth.tmpl"))
-if err != nil {
-	log.Fatal(err)
-}
-http.Handle("/auth", tmpl.Handle(authHandler, livetemplate.AsState(&auth.State{})))
-http.HandleFunc("/auth/logout", authHandler.HandleLogout)
-http.HandleFunc("/auth/magic", authHandler.HandleMagicLinkVerify)      // if magic-link enabled
-http.HandleFunc("/auth/reset", authHandler.HandleResetPassword)        // if password-reset enabled
-http.HandleFunc("/auth/confirm", authHandler.HandleConfirmEmail)       // if email-confirm enabled
-
-// Protected route example
-protectedHandler := authHandler.RequireAuth(http.HandlerFunc(myHandler))
-http.Handle("/dashboard", protectedHandler)
-```
+lvt adds the routes of the login to `main.go` and puts `RequireAuth` around each route with `<resource>.Handler(queries)`. For pages that you add later, see [Pages in an App with a Sign-in](../../README.md#pages-in-an-app-with-a-sign-in).
 
 **Customizing CSS Framework:**
 

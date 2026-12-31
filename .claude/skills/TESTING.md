@@ -237,7 +237,7 @@ How do I protect my /dashboard route?
 
 **Expected:**
 - Shows RequireAuth middleware
-- Example: auth.RequireAuth(queries, dashboardHandler)
+- Example: auth.NewUserController(queries, nil, "").RequireAuth(dashboard.Handler())
 - Explains session checking
 
 **Test 4 - Email setup:**

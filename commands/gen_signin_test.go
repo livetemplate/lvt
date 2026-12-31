@@ -1,0 +1,108 @@
+package commands
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// TestGen_SaysWhoCanOpenThePage reads what lvt gen prints in an app with a sign-in, and in
+// one without it.
+func TestGen_SaysWhoCanOpenThePage(t *testing.T) {
+	const (
+		login    = "🔒 Only signed-in users"
+		everyone = "⚠️  Everyone can"
+		guard    = `auth.NewUserController(queries, nil, "").RequireAuth(`
+	)
+	posts := []string{"resource", "posts", "title:string", "--edit-mode", "page"}
+	comments := []string{"resource", "comments", "text:string", "posts_id:references:posts", "--parent", "posts"}
+	files := []string{"resource", "photos", "title:string", "photo:image", "--edit-mode", "page"}
+	board, api := []string{"view", "board"}, []string{"api", "news", "title:string"}
+
+	t.Run("no sign-in", func(t *testing.T) {
+		newTestApp(t)
+		for _, args := range [][]string{posts, comments, files, board, api} {
+			out := printed(t, args)
+			for _, never := range []string{login, everyone, "RequireAuth"} {
+				if strings.Contains(out, never) {
+					t.Errorf("lvt gen %s says %q:\n%s", args[0], never, out)
+				}
+			}
+		}
+	})
+
+	t.Run("sign-in", func(t *testing.T) {
+		appDir := newTestApp(t)
+		genAuth(t, appDir, "users")
+		says := func(args []string, want ...string) {
+			t.Helper()
+			out := printed(t, args)
+			for _, line := range want {
+				if !strings.Contains(out, line) {
+					t.Errorf("lvt gen %s does not say %q:\n%s", strings.Join(args, " "), line, out)
+				}
+			}
+			for _, one := range []string{login, everyone} {
+				if strings.Contains(out, one) && !strings.Contains(strings.Join(want, "\n"), one) {
+					t.Errorf("lvt gen %s says %q:\n%s", strings.Join(args, " "), one, out)
+				}
+			}
+		}
+		says(posts, login,
+			`  http.Handle("/posts", `+guard+"posts.Handler(queries)))\n", `  http.Handle("/posts/", `+guard+"posts.Handler(queries)))\n",
+			"  http.Handle(\"/posts\", posts.Handler(queries))\n", "  http.Handle(\"/posts/\", posts.Handler(queries))\n")
+		says(comments, login, "parent's detail page")
+		says(files, `http.Handle("/uploads/", `+guard+`http.StripPrefix("/uploads/", store.FileServer())))`,
+			`http.Handle("/photos", `+guard+"photos.Handler(queries, store)))", `http.Handle("/photos/", `+guard+"photos.Handler(queries, store)))")
+		says(board, everyone, "  http.Handle(\"/board\", board.Handler())\n", `  http.Handle("/board", `+guard+"board.Handler()))\n")
+		says(api, everyone, "api.RegisterRoutes(")
+
+		// The developer makes the page of the parent public. A child on it is public too.
+		mainGo := filepath.Join(appDir, "cmd", "testapp", "main.go")
+		src := readTree(t, appDir)["cmd/testapp/main.go"]
+		src = strings.ReplaceAll(src, guard+"posts.Handler(queries))", "posts.Handler(queries)")
+		if err := os.WriteFile(mainGo, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		says([]string{"resource", "likes", "posts_id:references:posts", "--parent", "posts"}, everyone)
+
+		// lvt has no place for a route, and names the lines.
+		if err := os.WriteFile(mainGo, []byte(strings.Replace(src, "TODO: Add routes here", "", 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		says([]string{"resource", "notes", "title:string"}, "main.go has no route for notes", `http.Handle("/notes", `+guard+"notes.Handler(queries)))")
+		says([]string{"view", "help"}, everyone[len("⚠️  "):], "main.go has no route for help", `http.Handle("/help", help.Handler())`, `http.Handle("/help", `+guard+"help.Handler()))")
+
+		// lvt does not know how the developer makes the controller.
+		middleware := filepath.Join(appDir, "app", "auth", "middleware.go")
+		src = strings.ReplaceAll(readTree(t, appDir)["app/auth/middleware.go"], "RequireAuth(next", "RequireAuth(role string, next")
+		if err := os.WriteFile(middleware, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		const own = "authController is your controller from app/auth"
+		says([]string{"resource", "tasks", "title:string"}, own, "main.go has no route for tasks", `http.Handle("/tasks", authController.RequireAuth(tasks.Handler(queries)))`)
+		says([]string{"resource", "images", "title:string", "image:image"}, own, `http.Handle("/images", authController.RequireAuth(images.Handler(queries, store)))`)
+	})
+}
+
+// printed runs lvt gen and returns what it prints.
+func printed(t *testing.T, args []string) string {
+	t.Helper()
+	file, err := os.Create(filepath.Join(t.TempDir(), "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	stdout := os.Stdout
+	os.Stdout = file
+	defer func() { os.Stdout = stdout }()
+	if err := Gen(args); err != nil {
+		t.Fatalf("lvt gen %s: %v", args[0], err)
+	}
+	out, err := os.ReadFile(file.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}

@@ -171,7 +171,8 @@ func Auth(args []string) error {
 			fmt.Println("Enter your selection:")
 			fmt.Println("  - Numbers separated by commas (e.g., 1,2,3)")
 			fmt.Println("  - 'all' to protect all resources")
-			fmt.Println("  - 'none' to skip (you can protect resources later)")
+			fmt.Println("  - 'none' to change nothing more (a route with RequireAuth in main.go keeps it)")
+			fmt.Println("A resource that you add later is behind the login from the start.")
 			fmt.Println()
 			fmt.Print("Your choice: ")
 

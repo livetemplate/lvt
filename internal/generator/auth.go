@@ -697,18 +697,8 @@ func ProtectResources(projectRoot, structName string, resources []ResourceEntry)
 
 	mainContent := string(content)
 
-	// Detect whether main.go uses explicit mux or default mux.
-	// The identifier "mux" is used by all generated templates (main.go.tmpl),
-	// so this detection is reliable for generated code. User-renamed variables
-	// (e.g., "router") would need manual route wrapping.
-	handleFunc := "http.Handle"
-	muxPatterns := []string{"mux.Handle(", "mux := http.NewServeMux()"}
-	for _, p := range muxPatterns {
-		if strings.Contains(mainContent, p) {
-			handleFunc = "mux.Handle"
-			break
-		}
-	}
+	// A mux with another name than "mux" would need manual route wrapping.
+	handleFunc := handleFunc(mainContent)
 
 	// Add auth controller creation if not present
 	// Check for both := and = declarations, and a constructor call

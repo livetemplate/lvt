@@ -108,9 +108,8 @@ http.Handle("/auth/register", authHandler.HandleRegister())
 http.Handle("/auth/login", authHandler.HandleLogin())
 http.Handle("/auth/logout", authHandler.HandleLogout())
 
-// Protect existing routes
-http.Handle("/posts", auth.RequireAuth(queries, posts.Handler(queries)))
-http.Handle("/dashboard", auth.RequireAuth(queries, dashboard.Handler()))
+// lvt puts the resources behind the login. Protect each view that is not public
+http.Handle("/dashboard", auth.NewUserController(queries, nil, "").RequireAuth(dashboard.Handler()))
 ```
 
 ### Step 2: Add Deployment Configuration
@@ -295,7 +294,7 @@ fly deploy
 - [ ] Ask user about auth requirements
 - [ ] Use lvt:gen-auth to add authentication
 - [ ] Wire auth routes in main.go
-- [ ] Protect existing routes with RequireAuth
+- [ ] Protect the views that are not public with RequireAuth, and add a check of your own to each API
 - [ ] Ask user about deployment target
 - [ ] Use lvt:deploy to generate deployment config
 - [ ] Create .env.example with all variables

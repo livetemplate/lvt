@@ -169,6 +169,8 @@ lvt gen auth  # Do this first
 lvt gen resource posts user_id:references:users  # Then reference users
 ```
 
+A resource that you add after `lvt gen auth` is only for signed-in users. For a public page, remove `RequireAuth` from its lines in `main.go`. A page from `lvt gen view` and the endpoints from `lvt gen api` are open to everyone.
+
 ### 5. Validate Templates Before Deployment
 
 ```bash

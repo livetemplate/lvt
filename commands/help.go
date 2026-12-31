@@ -97,6 +97,9 @@ func printGenResourceHelp() {
 	fmt.Println("  lvt gen resource users name email age:int")
 	fmt.Println("  lvt gen resource comments post_id:references:posts author text --parent posts")
 	fmt.Println()
+	fmt.Println("In an app with 'lvt gen auth', only signed-in users can open the new pages.")
+	fmt.Println("For a public page, remove RequireAuth from its lines in main.go.")
+	fmt.Println()
 	fmt.Println("Run 'lvt --help' for full documentation.")
 }
 
@@ -114,6 +117,9 @@ func printGenViewHelp() {
 	fmt.Println("Examples:")
 	fmt.Println("  lvt gen view dashboard")
 	fmt.Println("  lvt gen view counter")
+	fmt.Println()
+	fmt.Println("Everyone can open the new page. In an app with 'lvt gen auth', this command")
+	fmt.Println("prints the line for main.go that puts the page behind the login.")
 	fmt.Println()
 	fmt.Println("Run 'lvt --help' for full documentation.")
 }

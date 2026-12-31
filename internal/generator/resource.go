@@ -294,6 +294,8 @@ func generateStandaloneResource(basePath, resourceDir, resourceNameLower, tableN
 		return fmt.Errorf("failed to read schema template: %w", err)
 	}
 
+	signIn, signInErr := ReadSignIn(basePath)
+
 	// Generate handler
 	if err := generateFile(string(handlerTmpl), data, filepath.Join(resourceDir, resourceNameLower+".go"), kit); err != nil {
 		return fmt.Errorf("failed to generate handler: %w", err)
@@ -345,48 +347,16 @@ func generateStandaloneResource(basePath, resourceDir, resourceNameLower, tableN
 	if err := generateFile(string(testTmpl), data, testPath, kit); err != nil {
 		return fmt.Errorf("failed to generate test: %w", err)
 	}
-	if data.WithAuthz { // only a user can add an item
-		authConfig, err := usersAuthConfig(basePath)
-		if err == nil {
-			err = updateTestFileForAuth(testPath, authConfig)
-		}
-		if err != nil {
+	if signIn != nil {
+		if err := updateTestFileForAuth(testPath, &signIn.config); err != nil {
 			fmt.Printf("⚠️  Could not make the resource test sign in: %v\n", err)
 		}
 	}
 
-	// Inject router registration into main.go
-	// When file uploads are used, skip auto-injection because the handler
-	// requires a storage.Store parameter that must be declared in main.go first.
-	mainGoPath := findMainGo(basePath)
-	if mainGoPath != "" && !data.Components.UseUpload {
-		handlerCall := resourceNameLower + ".Handler(queries)"
-
-		routes := []RouteInfo{
-			{
-				Path:        "/" + resourceNameLower,
-				PackageName: resourceNameLower,
-				HandlerCall: handlerCall,
-				ImportPath:  moduleName + "/app/" + resourceNameLower,
-			},
-		}
-
-		if editMode == "page" {
-			routes = append(routes, RouteInfo{
-				Path:        "/" + resourceNameLower + "/",
-				PackageName: resourceNameLower,
-				HandlerCall: handlerCall,
-				ImportPath:  moduleName + "/app/" + resourceNameLower,
-			})
-		}
-
-		for _, route := range routes {
-			if err := InjectRoute(mainGoPath, route); err != nil {
-				fmt.Printf("⚠️  Could not auto-inject route %s: %v\n", route.Path, err)
-				fmt.Printf("   Please add manually: http.Handle(\"%s\", %s)\n",
-					route.Path, handlerCall)
-			}
-		}
+	// A handler with file uploads needs a storage.Store, which main.go does not
+	// have. "lvt gen resource" prints the lines of UploadRoutes for it.
+	if !data.Components.UseUpload {
+		addRoutes(basePath, signInErr, resourceRoutes(resourceNameLower, moduleName, "(queries)", editMode == "page", signIn)...)
 	}
 
 	// Register resource for home page

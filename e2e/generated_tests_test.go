@@ -15,7 +15,8 @@ import (
 )
 
 // TestGeneratedTestsPassAfterAuth runs the tests that lvt writes for a resource,
-// a view and an API, in an app where "lvt gen auth" then protects the resource.
+// a view and an API, in an app where "lvt gen auth" then protects the resource. The app
+// then gets a resource with detail pages and a view, which sign in too.
 func TestGeneratedTestsPassAfterAuth(t *testing.T) {
 	for name, tt := range map[string]struct {
 		module string // default: the name of the app
@@ -32,6 +33,8 @@ func TestGeneratedTestsPassAfterAuth(t *testing.T) {
 				{"gen", "view", "counter"},
 				{"gen", "api", "news", "name:string"},
 				tt.auth,
+				{"gen", "resource", "notes", "title:string", "--edit-mode", "page"},
+				{"gen", "view", "board"},
 				{"migration", "up"},
 			} {
 				require.NoError(t, runLvtCommand(t, appDir, args...))
@@ -40,7 +43,7 @@ func TestGeneratedTestsPassAfterAuth(t *testing.T) {
 			runSqlc(t, appDir)
 			database := filepath.Join(appDir, "app.db")
 			require.NoError(t, os.Remove(database))
-			out, err := goTest(t, appDir, "./app/posts", "./app/counter", "./app/api")
+			out, err := goTest(t, appDir, "./app/posts", "./app/counter", "./app/api", "./app/notes", "./app/board")
 			require.NoError(t, err, "%s", out)
 			require.NoFileExists(t, database, "the tests use the database of the app")
 		})

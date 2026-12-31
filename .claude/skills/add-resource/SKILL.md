@@ -205,6 +205,7 @@ Then WAIT for user response before running commands.
   - List files created
   - List files updated
   - Show the generated route
+  - In an app with a sign-in, say that only signed-in users can open the page, and show the line for a public page that lvt prints
   - Provide next steps (run app, test functionality)
 
 ## Type Inference Reference

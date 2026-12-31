@@ -13,10 +13,16 @@ import (
 
 // RouteInfo contains information about a route to be injected
 type RouteInfo struct {
-	Path        string // e.g., "/users"
-	PackageName string // e.g., "users"
-	HandlerCall string // e.g., "users.Handler(queries)"
-	ImportPath  string // e.g., "myapp/app/users"
+	Path        string  // e.g., "/users"
+	PackageName string  // e.g., "users"
+	HandlerCall string  // e.g., "users.Handler(queries)"
+	ImportPath  string  // e.g., "myapp/app/users"
+	SignIn      *SignIn // the route is only for signed-in users; nil: for everyone
+}
+
+// Line is the line of main.go for the route. add is the function of handleFunc.
+func (r RouteInfo) Line(add string) string {
+	return fmt.Sprintf("%s(%q, %s)", add, r.Path, r.SignIn.Protect(r.HandlerCall))
 }
 
 // InjectRoute adds an http.Handle route and import to main.go
@@ -38,11 +44,7 @@ func InjectRoute(mainGoPath string, route RouteInfo) error {
 	}
 
 	// Detect whether main.go uses explicit mux (mux.Handle) or default mux (http.Handle)
-	fullContent := strings.Join(lines, "\n")
-	handlePrefix := "http.Handle"
-	if strings.Contains(fullContent, "mux.Handle(") || strings.Contains(fullContent, "mux := http.NewServeMux()") {
-		handlePrefix = "mux.Handle"
-	}
+	handlePrefix := handleFunc(strings.Join(lines, "\n"))
 
 	// Check if route already exists (check for the pattern, but ignore comments).
 	// The call can stand in a middleware, for example RequireAuth.
@@ -140,12 +142,11 @@ func InjectRoute(mainGoPath string, route RouteInfo) error {
 	}
 
 	if routeInsertIndex == -1 {
-		return fmt.Errorf("could not find appropriate location to inject route")
+		return fmt.Errorf("main.go has no line \"TODO: Add routes here\"")
 	}
 
 	// Insert route (with proper indentation)
-	routeLine := fmt.Sprintf("\t%s(\"%s\", %s)", handlePrefix, route.Path, route.HandlerCall)
-	lines = insertLine(lines, routeInsertIndex, routeLine)
+	lines = insertLine(lines, routeInsertIndex, "\t"+route.Line(handlePrefix))
 
 	// Write back
 	output := strings.Join(lines, "\n") + "\n"
@@ -247,19 +248,6 @@ func updateTestFileForAuth(testPath string, authConfig *AuthConfig) error {
 		return fmt.Errorf("the test does not parse after the change: %w", err)
 	}
 	return os.WriteFile(testPath, formatted, 0644)
-}
-
-// usersAuthConfig reads from app/auth how a user of the table users signs in.
-func usersAuthConfig(projectRoot string) (*AuthConfig, error) {
-	src, err := os.ReadFile(filepath.Join(projectRoot, "app", "auth", "auth.go"))
-	if err != nil {
-		return nil, err
-	}
-	return &AuthConfig{
-		TableName:          "users",
-		EnablePassword:     bytes.Contains(src, []byte("func PasswordLoginHandler(")),
-		EnableEmailConfirm: bytes.Contains(src, []byte("func ConfirmEmailHandler(")),
-	}, nil
 }
 
 // signInTemplate is the function that a resource test signs in with. It goes the
@@ -367,10 +355,7 @@ func WrapExistingRoutesWithAuth(mainGoPath string, structName string) error {
 	lines := strings.Split(mainContent, "\n")
 
 	// Detect mux vs http.Handle prefix
-	wrapHandlePrefix := "http.Handle"
-	if strings.Contains(mainContent, "mux.Handle(") || strings.Contains(mainContent, "mux := http.NewServeMux()") {
-		wrapHandlePrefix = "mux.Handle"
-	}
+	wrapHandlePrefix := handleFunc(mainContent)
 
 	// Routes to exclude from protection
 	excludedPaths := map[string]bool{

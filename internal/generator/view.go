@@ -91,27 +91,24 @@ func GenerateView(basePath, moduleName, viewName string, kitName, cssFramework s
 		return err
 	}
 
-	// Generate consolidated test file (E2E + WebSocket)
-	if err := generateFile(string(testTmpl), data, filepath.Join(viewDir, viewNameLower+"_test.go"), kit); err != nil {
+	// Generate consolidated test file (E2E + WebSocket). In an app with a sign-in the
+	// test signs in, so that it also passes if the developer protects the page.
+	testPath := filepath.Join(viewDir, viewNameLower+"_test.go")
+	if err := generateFile(string(testTmpl), data, testPath, kit); err != nil {
 		return fmt.Errorf("failed to generate test: %w", err)
 	}
-
-	// Inject router registration into main.go
-	mainGoPath := findMainGo(basePath)
-	if mainGoPath != "" {
-		route := RouteInfo{
-			Path:        "/" + viewNameLower,
-			PackageName: viewNameLower,
-			HandlerCall: viewNameLower + ".Handler()",
-			ImportPath:  moduleName + "/app/" + viewNameLower,
-		}
-		if err := InjectRoute(mainGoPath, route); err != nil {
-			// Log warning but don't fail - user can add route manually
-			fmt.Printf("⚠️  Could not auto-inject route: %v\n", err)
-			fmt.Printf("   Please add manually: http.Handle(\"/%s\", %s.Handler())\n",
-				viewNameLower, viewNameLower)
+	if signIn, _ := ReadSignIn(basePath); signIn != nil {
+		if err := updateTestFileForAuth(testPath, &signIn.config); err != nil {
+			fmt.Printf("⚠️  Could not make the view test sign in: %v\n", err)
 		}
 	}
+
+	addRoutes(basePath, nil, RouteInfo{
+		Path:        "/" + viewNameLower,
+		PackageName: viewNameLower,
+		HandlerCall: viewNameLower + ".Handler()",
+		ImportPath:  moduleName + "/app/" + viewNameLower,
+	})
 
 	// Register view for home page
 	if err := RegisterResource(basePath, data.ViewName, "/"+viewNameLower, "view"); err != nil {

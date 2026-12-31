@@ -23,7 +23,8 @@ func Test[[.ViewName]]WebSocket(t *testing.T) {
 		Package: "[[.MainPackage]]",
 		Env:     []string{"DATABASE_PATH=" + filepath.Join(t.TempDir(), "test.db")},
 	})
-	httpURL := server.URL + "/[[.ViewNameLower]]"
+	serverURL, serverLogs := server.URL, server.Logs
+	httpURL := serverURL + "/[[.ViewNameLower]]"
 	wsURL := strings.Replace(httpURL, "http", "ws", 1)
 
 	// Test HTTP endpoint
@@ -42,9 +43,10 @@ func Test[[.ViewName]]WebSocket(t *testing.T) {
 	})
 
 	// Connect to WebSocket
-	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	dialer := websocket.Dialer{}
+	conn, _, err := dialer.Dial(wsURL, nil)
 	if err != nil {
-		t.Fatalf("Failed to connect to WebSocket: %v", err)
+		t.Fatalf("Failed to connect to WebSocket: %v\nServer logs:\n%s", err, serverLogs.String())
 	}
 	defer conn.Close()
 

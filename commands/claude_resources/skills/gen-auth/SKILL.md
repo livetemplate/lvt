@@ -202,11 +202,10 @@ Then WAIT for user response before running commands.
   - For simple kit: `go build`
   - If build fails, diagnose and fix issues
 
-- [ ] **Step 11:** Guide user on wiring auth routes
-  - Explain that routes are NOT auto-injected (by design)
-  - Show example code for registering auth routes in main.go
-  - Explain that user needs to decide which routes to expose
-  - Provide clear code examples from app/auth/auth.go comments
+- [ ] **Step 11:** Show the user which pages need a login
+  - Read the routes in main.go. A line with RequireAuth needs a login
+  - Name each page and each API that is open to everyone
+  - Show how to protect a page (see Routes and Protected Pages)
 
 - [ ] **Step 12:** Guide user on configuring email sender
   - Explain that email interface needs implementation
@@ -217,8 +216,7 @@ Then WAIT for user response before running commands.
 - [ ] **Step 13:** Provide user with success summary
   - List files created
   - List files updated
-  - Show next steps (wire routes, configure email, run tests)
-  - Provide example code for route wiring
+  - Show next steps (configure email, run tests)
   - Explain how to protect routes with middleware
 
 ## Authentication Features
@@ -332,73 +330,31 @@ Then WAIT for user response before running commands.
 - GET /auth/sessions - List all sessions
 - POST /auth/sessions/revoke - Revoke session
 
-## Wiring Auth Routes
+## Routes and Protected Pages
 
-**IMPORTANT:** Routes are NOT auto-injected. You must manually wire them in main.go.
+`lvt gen auth` adds the routes of the login to main.go, for example `/auth` and `/auth/logout`. It also puts `RequireAuth` around each route with `<resource>.Handler(queries)`.
 
-**Why manual wiring?**
-- Gives you control over which auth features to expose
-- Allows custom route prefixes
-- Enables middleware customization
-- Prevents accidental exposure of features you don't want
-
-**Example wiring (all features):**
+A resource that you add later with `lvt gen resource` is behind the login too:
 
 ```go
-// In main.go, after database initialization
-
-import (
-    "myapp/app/auth"
-    "myapp/shared/email"
-)
-
-// Configure email sender (required for magic links, email confirm, password reset)
-emailSender := &email.ConsoleEmailSender{} // For development
-// emailSender := email.NewSMTPSender(...) // For production
-
-// Create auth handler
-authHandler := auth.New(queries, emailSender)
-
-// Register all auth routes
-http.Handle("/auth/register", authHandler.HandleRegister())
-http.Handle("/auth/login", authHandler.HandleLogin())
-http.Handle("/auth/logout", authHandler.HandleLogout())
-
-// Magic links (if enabled)
-http.Handle("/auth/magic-link/request", authHandler.HandleMagicLinkRequest())
-http.Handle("/auth/magic-link/verify", authHandler.HandleMagicLinkVerify())
-
-// Email confirmation (if enabled)
-http.Handle("/auth/confirm/send", authHandler.HandleConfirmationSend())
-http.Handle("/auth/confirm/verify", authHandler.HandleConfirmationVerify())
-
-// Password reset (if enabled)
-http.Handle("/auth/password/reset/request", authHandler.HandlePasswordResetRequest())
-http.Handle("/auth/password/reset/verify", authHandler.HandlePasswordResetVerify())
-
-// Sessions UI (if enabled)
-http.Handle("/auth/sessions", authHandler.HandleSessions())
-http.Handle("/auth/sessions/revoke", authHandler.HandleSessionRevoke())
-
-// Protect routes with middleware
-http.Handle("/dashboard", auth.RequireAuth(queries, dashboardHandler))
-http.Handle("/profile", auth.RequireAuth(queries, profileHandler))
+http.Handle("/posts", auth.NewUserController(queries, nil, "").RequireAuth(posts.Handler(queries)))
 ```
 
-**Example wiring (password-only, no email features):**
+For a public page, remove `RequireAuth`. A resource with `--edit-mode page` has two lines, so change both:
 
 ```go
-// If you used: lvt gen auth --no-magic-link --no-email-confirm --no-password-reset
-
-authHandler := auth.New(queries, nil) // No email sender needed
-
-http.Handle("/auth/register", authHandler.HandleRegister())
-http.Handle("/auth/login", authHandler.HandleLogin())
-http.Handle("/auth/logout", authHandler.HandleLogout())
-
-// Protect routes
-http.Handle("/dashboard", auth.RequireAuth(queries, dashboardHandler))
+http.Handle("/posts", posts.Handler(queries))
 ```
+
+A page from `lvt gen view` is open to everyone. To protect it, write the line that the command prints:
+
+```go
+http.Handle("/dashboard", auth.NewUserController(queries, nil, "").RequireAuth(dashboard.Handler()))
+```
+
+The endpoints from `lvt gen api` are open to everyone. Do not use `RequireAuth` for them, because it answers with the login page. Ask the user how the callers identify themselves.
+
+If the auth struct has a different name, the function has it too: `lvt gen auth Admin admin_users` gives `auth.NewAdminController`.
 
 ## Email Configuration
 
@@ -587,14 +543,11 @@ go build ./cmd/myapp
 
 ### Issue 4: Auth routes return 404
 
-**Why it's wrong:** Forgot to wire auth routes in main.go
+**Why it's wrong:** main.go has no auth routes. lvt adds them only if main.go has the line `TODO: Add routes here`
 
-**Fix:**
+**Fix:** Write the lines that `lvt gen auth` printed, or the main one:
 ```go
-// In main.go, add auth route wiring (see "Wiring Auth Routes" section)
-authHandler := auth.New(queries, emailSender)
-http.Handle("/auth/login", authHandler.HandleLogin())
-// ... etc
+http.Handle("/auth", auth.Handler(queries))
 ```
 
 ### Issue 5: "email sender not configured"
@@ -692,7 +645,7 @@ After successful auth generation, provide:
 📝 Files updated:
   - database/queries.sql
 
-⚠️  IMPORTANT: Auth routes are NOT auto-injected
+🔒 Each route with RequireAuth in main.go needs a login. A resource that you add later needs it too.
 
 🚀 Next steps:
   1. Run migrations:
@@ -701,11 +654,9 @@ After successful auth generation, provide:
   2. Generate sqlc code:
      cd database && go run github.com/sqlc-dev/sqlc/cmd/sqlc generate && cd ../..
 
-  3. Wire auth routes in main.go (see skill for examples)
+  3. Configure email sender (see shared/email/email.go)
 
-  4. Configure email sender (see shared/email/email.go)
-
-  5. Run E2E tests:
+  4. Run E2E tests:
      go test ./app/auth -run TestAuthE2E -v
 
 💡 Tip: Check app/auth/auth.go for complete usage examples!
@@ -717,31 +668,31 @@ After successful auth generation, provide:
 - User: "Add authentication to my app"
 - Command: `lvt gen auth`
 - Features: Password, magic links, email confirm, password reset, sessions UI, CSRF
-- Next: Wire all routes, configure email sender
+- Next: Configure email sender
 
 **Scenario 2: Simple password-only auth**
 - User: "Add password login, skip magic links and email"
 - Command: `lvt gen auth --no-magic-link --no-email-confirm --no-password-reset`
 - Features: Password auth only, sessions, CSRF
-- Next: Wire basic routes (register, login, logout), no email needed
+- Next: Run the migration, no email needed
 
 **Scenario 3: Passwordless (magic link only)**
 - User: "I want magic link authentication only"
 - Command: `lvt gen auth --no-password`
 - Features: Magic links, email confirm, sessions, CSRF
-- Next: Wire magic link routes, configure email sender
+- Next: Configure email sender
 
 **Scenario 4: Custom struct/table names**
 - User: "Add auth for admins instead of users"
 - Command: `lvt gen auth Admin admin_users`
 - Features: All features but with AdminController and admin_users table
-- Next: Same wiring, but use Admin instead of User in code
+- Next: Use Admin instead of User in code
 
 **Scenario 5: Auth for multi-tenant app**
 - User: "Add auth for accounts table"
 - Command: `lvt gen auth Account accounts`
 - Features: All features with Account struct
-- Next: Wire routes, potentially add tenant isolation logic
+- Next: Potentially add tenant isolation logic
 
 ## Validation Criteria
 
@@ -803,7 +754,7 @@ ALTER TABLE users ADD COLUMN avatar_url TEXT;
 
 ## Notes
 
-- Auth routes are intentionally NOT auto-injected for security and flexibility
+- lvt adds the auth routes to main.go
 - Email sender must be configured for magic links, email confirm, and password reset
 - CSRF protection is enabled by default - include token in all forms
 - Sessions are stored in database (not cookies) for security

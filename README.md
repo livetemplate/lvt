@@ -604,10 +604,9 @@ lvt migration up
 
 # 2. Generate sqlc code
 sqlc generate
-
-# 3. Update main.go to register auth handler
-# (Implementation in Phase 2)
 ```
+
+lvt adds the routes of the login to `main.go` and puts `RequireAuth` around each route with `<resource>.Handler(queries)`. For a resource that you add later, see [Pages in an App with a Sign-in](#pages-in-an-app-with-a-sign-in).
 
 ## Router Auto-Update
 
@@ -629,6 +628,32 @@ When you generate a resource or view, `lvt` automatically:
 3. **Maintains idempotency** - Running the same command twice won't duplicate routes
 
 This eliminates the manual step of wiring up routes, making the development workflow smoother. Routes are inserted in the order you generate them, right after the TODO marker.
+
+## Pages in an App with a Sign-in
+
+In an app with `lvt gen auth`, a resource that you add is only for signed-in users. A visitor gets the login page at each of its addresses, also at `/posts/<id>`:
+
+```go
+http.Handle("/posts", auth.NewUserController(queries, nil, "").RequireAuth(posts.Handler(queries)))
+```
+
+For a public page, remove `RequireAuth`. `lvt gen resource` prints this line too:
+
+```go
+http.Handle("/posts", posts.Handler(queries))
+```
+
+A resource with `--edit-mode page` has two lines, for `/posts` and for `/posts/`. Change both.
+
+| Command | Who can open the page |
+|---------|-----------------------|
+| `lvt gen resource` | signed-in users |
+| `lvt gen resource` with a file or image | signed-in users, with the lines that lvt prints. They also protect the files in `/uploads/` |
+| `lvt gen resource --parent posts` | everyone who can open the page of the parent |
+| `lvt gen view` | everyone. lvt prints the line that protects the page |
+| `lvt gen api` | everyone. Add your own check, because `RequireAuth` answers with the login page |
+
+If lvt cannot protect a new resource, it adds no route and prints the lines for `main.go`. This happens if you changed the parameters of `RequireAuth` or of `NewUserController` in `app/auth`, or if `main.go` has no line `TODO: Add routes here`.
 
 ## Restart of an App
 
