@@ -1,11 +1,9 @@
 package commands
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 
 	"github.com/livetemplate/lvt/internal/config"
@@ -126,10 +124,9 @@ func Auth(args []string) error {
 	fmt.Println("  - github.com/livetemplate/lvt/pkg/password (bcrypt utilities)")
 	fmt.Println("  - github.com/livetemplate/lvt/pkg/email    (email sender interface)")
 
-	// Post-generation validation (before interactive prompts).
-	// Unlike gen.go which defers the error to show the full file listing,
-	// auth returns immediately on validation failure because the interactive
-	// resource-protection prompts below depend on a healthy app state.
+	printPages(wd)
+
+	// Post-generation validation. gen.go defers this error to show the full file listing.
 	var validationResultJSON string
 	if !skipValidation {
 		validationResult, validationErr := runPostGenValidation(wd)
@@ -141,86 +138,6 @@ func Auth(args []string) error {
 			})
 			capture.Complete(false, validationResultJSON)
 			return validationErr
-		}
-	}
-
-	// Check for existing resources to protect
-	resources, err := generator.ReadResources(wd)
-	if err != nil {
-		fmt.Printf("⚠️  Could not read resources: %v\n", err)
-	} else if len(resources) > 0 {
-		// Filter out auth and home from protectable resources
-		var protectableResources []generator.ResourceEntry
-		for _, r := range resources {
-			if r.Name != "Auth" && r.Name != "Home" && r.Type == "resource" {
-				protectableResources = append(protectableResources, r)
-			}
-		}
-
-		if len(protectableResources) > 0 {
-			fmt.Println("\n🔒 Resource Protection")
-			fmt.Println("Would you like to protect any resources with authentication?")
-			fmt.Println("(Users will need to log in to access protected resources)")
-			fmt.Println()
-
-			// Show available resources
-			for i, r := range protectableResources {
-				fmt.Printf("  %d. %s (%s)\n", i+1, r.Name, r.Path)
-			}
-			fmt.Println()
-			fmt.Println("Enter your selection:")
-			fmt.Println("  - Numbers separated by commas (e.g., 1,2,3)")
-			fmt.Println("  - 'all' to protect all resources")
-			fmt.Println("  - 'none' to change nothing more (a route with RequireAuth in main.go keeps it)")
-			fmt.Println("A resource that you add later is behind the login from the start.")
-			fmt.Println()
-			fmt.Print("Your choice: ")
-
-			reader := bufio.NewReader(os.Stdin)
-			choice, err := reader.ReadString('\n')
-			if err != nil {
-				fmt.Printf("⚠️  Could not read input: %v\n", err)
-			} else {
-				choice = strings.TrimSpace(strings.ToLower(choice))
-
-				var selectedResources []generator.ResourceEntry
-
-				if choice == "all" {
-					selectedResources = protectableResources
-				} else if choice != "none" && choice != "" {
-					// Parse comma-separated numbers, preventing duplicates
-					parts := strings.Split(choice, ",")
-					seen := make(map[int]bool)
-					for _, part := range parts {
-						part = strings.TrimSpace(part)
-						if num, err := strconv.Atoi(part); err == nil {
-							if num >= 1 && num <= len(protectableResources) {
-								if !seen[num] {
-									seen[num] = true
-									selectedResources = append(selectedResources, protectableResources[num-1])
-								}
-							} else {
-								fmt.Printf("⚠️  Invalid selection: %d (out of range)\n", num)
-							}
-						} else {
-							fmt.Printf("⚠️  Invalid selection: %s (not a number)\n", part)
-						}
-					}
-				}
-
-				if len(selectedResources) > 0 {
-					fmt.Printf("\nProtecting %d resource(s)...\n", len(selectedResources))
-					if err := generator.ProtectResources(wd, structName, selectedResources); err != nil {
-						fmt.Printf("⚠️  Could not protect resources: %v\n", err)
-						fmt.Println("   You can manually wrap routes with authController.RequireAuth()")
-					} else {
-						fmt.Println("✅ Resources protected!")
-						for _, r := range selectedResources {
-							fmt.Printf("   - %s (%s)\n", r.Name, r.Path)
-						}
-					}
-				}
-			}
 		}
 	}
 
@@ -236,6 +153,24 @@ func Auth(args []string) error {
 
 	capture.Complete(true, validationResultJSON)
 	return nil
+}
+
+// printPages says who can open each page of an app with a new sign-in.
+func printPages(root string) {
+	app := generator.ReadApp(root)
+	printAccess(app, app.Pages(""))
+	resources, err := generator.ReadResources(root)
+	if err != nil {
+		fmt.Printf("⚠️  Could not read resources: %v\n", err)
+	}
+	for _, r := range resources {
+		if r.Type == "resource" && len(app.Pages(strings.ToLower(r.Name))) == 0 {
+			fmt.Printf("\n⚠️  lvt finds no route for %s in main.go. If the app has one, look who can open it.\n", r.Path)
+		}
+	}
+	if app.SignInNote() == "" {
+		fmt.Println("\nA resource that you add later is behind the sign-in from the start.")
+	}
 }
 
 // startsWithDash checks if a string starts with a dash (flag indicator)

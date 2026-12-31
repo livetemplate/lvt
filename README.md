@@ -606,7 +606,7 @@ lvt migration up
 sqlc generate
 ```
 
-lvt adds the routes of the login to `main.go` and puts `RequireAuth` around each route with `<resource>.Handler(queries)`. For a resource that you add later, see [Pages in an App with a Sign-in](#pages-in-an-app-with-a-sign-in).
+lvt adds the routes of the login to `main.go`. It puts `RequireAuth` around the routes of all resources and of their files in `/uploads/`. Then it prints who can open each page. The home page, a page from `lvt gen view` and an API stay open. For a resource that you add later, see [Pages in an App with a Sign-in](#pages-in-an-app-with-a-sign-in).
 
 ## Router Auto-Update
 
@@ -653,7 +653,15 @@ A resource with `--edit-mode page` has two lines, for `/posts` and for `/posts/`
 | `lvt gen view` | everyone. lvt prints the line that protects the page |
 | `lvt gen api` | everyone. Add your own check, because `RequireAuth` answers with the login page |
 
-If lvt cannot protect a new resource, it adds no route and prints the lines for `main.go`. This happens if you changed the parameters of `RequireAuth` or of `NewUserController` in `app/auth`, or if `main.go` has no line `TODO: Add routes here`.
+If lvt cannot protect a new resource, it adds no route and prints the lines for `main.go`. This happens in these cases:
+
+- `main.go` has no line `TODO: Add routes here`, or no variable `queries` before this line.
+- lvt cannot tell which mux the app serves.
+- You changed the parameters of `RequireAuth` or of `NewUserController`.
+
+The sign-in can be in any package of the app. If you write it by hand, name its function `RequireAuth(next http.Handler) http.Handler` and import the package in `main.go`. The generated test of a resource then needs your login.
+
+For a page behind a check of your own, lvt says that it cannot tell who can open it.
 
 ## Restart of an App
 

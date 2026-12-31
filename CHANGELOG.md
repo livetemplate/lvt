@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **A resource that you add to an app with a sign-in is only for signed-in users.** `lvt gen resource` puts `RequireAuth` around all routes of the resource, and its generated test signs in. For a public page, remove `RequireAuth` from the lines in `main.go`. lvt prints both versions. The lines that it prints for a resource with files also protect the files. If lvt cannot protect a route in a changed app, it adds none and prints the lines to write. Your existing routes do not change. See [Pages in an App with a Sign-in](README.md#pages-in-an-app-with-a-sign-in).
+  - The sign-in can be in any package of the app, and `RequireAuth` can be a method or a function.
+  - lvt adds a route only to a mux that the app serves. If it cannot tell which one that is, it prints the line. Before, it could add the route to a mux that nobody serves.
   - In an app with a sign-in, `lvt gen view` prints the line that protects the page, and `lvt gen api` says that its endpoints need a check of your own.
 - **A restart lets running actions end.** An app got SIGTERM and stopped its HTTP server, which does not wait for WebSockets. So a deploy cut each open page and each action that ran. Now a new app closes its pages first, waits up to 30 seconds for their actions, and gives each page the close code 1001. In the kit `simple` it waits up to 10 seconds. It calls `livetemplate.Shutdown` for this. The HTTP server then has 5 seconds more, so a form that comes near the end can finish.
   - lvtpb does the same when PocketBase ends, before the analytics, the backup and the database close. The app needs no change. PocketBase waited 1 second. After all pages are closed, lvtpb answers a new form with 503, so that new forms do not hold up the end. Give your host a limit of 70 seconds, because the last copy of the backup can need 20 of them. If your app has LiveTemplate pages beside lvtpb, close them in a hook of your own. The docs of the package `lvtpb` have it.
@@ -28,7 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **`lvt gen auth` also puts `RequireAuth` around a page that has your own middleware.** If lvt finds no route that it can change, it names the page and stops with an error.
+- **`lvt gen auth` puts all resources behind the sign-in.** This includes a resource with files, its files in `/uploads/`, and a page with your own middleware. lvt then prints who can open each page. For a public page, remove `RequireAuth` from its line in `main.go`.
+  - lvt asks no question about the resources any more, because each answer gave the same result. A script that sends an answer still works.
+  - `main.go` gets no variable `authController`. If your own code needs one, make it with `auth.NewUserController(queries, nil, "")`.
+- **`lvt gen api` adds the import for its routes in the kit `single` too.** Before, the app did not build.
 - **lvtpb: a page's write in a transaction gives an error at once.** `Create`, `Update`, `Delete` and `SignInGuest` cannot be a part of `app.RunInTransaction`. In it, write with the app that the function gets. Call the write of the page before the transaction or after it. The server log says so.
 - **lvtpb: a page shows a hidden email only to a person who may manage its user.** An open page now follows the records that the manage rule reads. If a manage rule reads the headers, the query or the body of a request, a page shows only the own hidden email of the visitor, because a page has no such request.
 - **lvtpb: a database that does not answer signs nobody out.** The open pages stay signed in, and an action says "The server cannot answer now. Try again in a moment." A live list shows its rows again as soon as it can read its user. A page load gives an error for this time, and works later. `Records.Me` is nil during this time, and each call of the `Records` gives the error.

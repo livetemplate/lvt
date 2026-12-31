@@ -2,6 +2,7 @@ package generator
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -294,7 +295,7 @@ func generateStandaloneResource(basePath, resourceDir, resourceNameLower, tableN
 		return fmt.Errorf("failed to read schema template: %w", err)
 	}
 
-	signIn, signInErr := ReadSignIn(basePath)
+	app := ReadApp(basePath)
 
 	// Generate handler
 	if err := generateFile(string(handlerTmpl), data, filepath.Join(resourceDir, resourceNameLower+".go"), kit); err != nil {
@@ -347,16 +348,12 @@ func generateStandaloneResource(basePath, resourceDir, resourceNameLower, tableN
 	if err := generateFile(string(testTmpl), data, testPath, kit); err != nil {
 		return fmt.Errorf("failed to generate test: %w", err)
 	}
-	if signIn != nil {
-		if err := updateTestFileForAuth(testPath, &signIn.config); err != nil {
-			fmt.Printf("⚠️  Could not make the resource test sign in: %v\n", err)
-		}
-	}
+	app.signInTest(testPath, true)
 
 	// A handler with file uploads needs a storage.Store, which main.go does not
 	// have. "lvt gen resource" prints the lines of UploadRoutes for it.
 	if !data.Components.UseUpload {
-		addRoutes(basePath, signInErr, resourceRoutes(resourceNameLower, moduleName, "(queries)", editMode == "page", signIn)...)
+		app.addRoutes(resourceRoutes(resourceNameLower, moduleName, "(queries)", editMode == "page", app.HasSignIn())...)
 	}
 
 	// Register resource for home page
@@ -573,24 +570,28 @@ func appendToFile(tmplStr string, data interface{}, outPath, separator string, k
 }
 
 // findMainGo finds the main.go file in cmd/* directory
+// findMainGo finds cmd/*/main.go. If the app has more, it is the one with a place for routes.
 func findMainGo(basePath string) string {
-	// Try to find cmd/*/main.go
 	cmdDir := filepath.Join(basePath, "cmd")
 	entries, err := os.ReadDir(cmdDir)
 	if err != nil {
 		return ""
 	}
 
+	first := ""
 	for _, entry := range entries {
-		if entry.IsDir() {
-			mainGoPath := filepath.Join(cmdDir, entry.Name(), "main.go")
-			if _, err := os.Stat(mainGoPath); err == nil {
-				return mainGoPath
-			}
+		mainGoPath := filepath.Join(cmdDir, entry.Name(), "main.go")
+		src, err := os.ReadFile(mainGoPath)
+		if err != nil {
+			continue
 		}
+		if bytes.Contains(src, []byte("TODO: Add routes here")) {
+			return mainGoPath
+		}
+		first = cmp.Or(first, mainGoPath)
 	}
 
-	return ""
+	return first
 }
 
 // mainPackage returns the package of the app's main.go, relative to its root.

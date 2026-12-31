@@ -49,12 +49,12 @@ func TestGen_SaysWhoCanOpenThePage(t *testing.T) {
 				}
 			}
 		}
-		says(posts, login+" can open /posts/ and /posts.\n",
+		says(posts, login+" can open /posts and /posts/.\n",
 			`  http.Handle("/posts", `+guard+"posts.Handler(queries)))\n", `  http.Handle("/posts/", `+guard+"posts.Handler(queries)))\n",
 			"  http.Handle(\"/posts\", posts.Handler(queries))\n", "  http.Handle(\"/posts/\", posts.Handler(queries))\n")
 		says(comments, login, "parent's detail page")
 		says([]string{"resource", "albums", "title:string", "cover:image", "--edit-mode", "page"})
-		says([]string{"resource", "songs", "albums_id:references:albums", "--parent", "albums"}, "main.go has no route for albums, so nobody can open the page yet")
+		says([]string{"resource", "songs", "albums_id:references:albums", "--parent", "albums"}, "lvt finds no route for albums in main.go")
 		says(files, `http.Handle("/uploads/", `+guard+`http.StripPrefix("/uploads/", store.FileServer())))`,
 			`http.Handle("/photos", `+guard+"photos.Handler(queries, store)))", `http.Handle("/photos/", `+guard+"photos.Handler(queries, store)))")
 		says(board, everyone, "  http.Handle(\"/board\", board.Handler())\n", `  http.Handle("/board", `+guard+"board.Handler()))\n")
@@ -88,10 +88,47 @@ func TestGen_SaysWhoCanOpenThePage(t *testing.T) {
 		if err := os.WriteFile(middleware, []byte(src), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		const own = "authController is your controller from app/auth"
+		const own = "authController is your controller"
 		says([]string{"resource", "tasks", "title:string"}, own, "main.go has no route for tasks", `http.Handle("/tasks", authController.RequireAuth(tasks.Handler(queries)))`)
 		says([]string{"resource", "images", "title:string", "image:image"}, own, `http.Handle("/images", authController.RequireAuth(images.Handler(queries, store)))`)
 	})
+}
+
+// TestAuth_SaysWhoCanOpenThePages: the answer that a script gives to lvt gen auth changes
+// nothing. All resources are behind the sign-in, and lvt names each page that is not.
+func TestAuth_SaysWhoCanOpenThePages(t *testing.T) {
+	var mains []string
+	for _, answer := range []string{"", "all\n", "none\n", "1\n"} {
+		appDir := newTestApp(t)
+		for _, args := range [][]string{
+			{"resource", "posts", "title:string", "--edit-mode", "page"}, {"resource", "tags", "name:string"},
+			{"resource", "photos", "title:string", "photo:image"}, {"view", "board"},
+		} {
+			printed(t, args)
+		}
+		stdin := filepath.Join(t.TempDir(), "in")
+		if err := os.WriteFile(stdin, []byte(answer), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		in, err := os.Open(stdin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := os.Stdin
+		os.Stdin = in
+		out := printed(t, []string{"auth", "--skip-validation"})
+		os.Stdin = before
+		in.Close()
+		for _, line := range []string{"🔒 Only signed-in users can open /posts, /posts/ and /tags.\n", "⚠️  Everyone can open / and /board, also", "lvt finds no route for /photos in main.go"} {
+			if !strings.Contains(out, line) {
+				t.Errorf("the answer %q: lvt gen auth does not say %q:\n%s", answer, line, out)
+			}
+		}
+		mains = append(mains, readTree(t, appDir)["cmd/testapp/main.go"])
+		if mains[0] != mains[len(mains)-1] {
+			t.Errorf("the answer %q changes main.go", answer)
+		}
+	}
 }
 
 // printed runs lvt gen and returns what it prints.

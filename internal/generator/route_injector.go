@@ -1,169 +1,396 @@
 package generator
 
 import (
-	"bufio"
 	"bytes"
+	"cmp"
+	"errors"
 	"fmt"
+	"go/ast"
 	"go/format"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/template"
 )
 
 // RouteInfo contains information about a route to be injected
 type RouteInfo struct {
-	Path        string  // e.g., "/users"
-	PackageName string  // e.g., "users"
-	HandlerCall string  // e.g., "users.Handler(queries)"
-	ImportPath  string  // e.g., "myapp/app/users"
-	SignIn      *SignIn // the route is only for signed-in users; nil: for everyone
+	Path        string // e.g., "/users"
+	HandlerCall string // e.g., "users.Handler(queries)"
+	ImportPath  string // e.g., "myapp/app/users"
+	Protected   bool   // only signed-in users can open it
 }
 
-// Line is the line of main.go for the route. add is the function of handleFunc.
-func (r RouteInfo) Line(add string) string {
-	return fmt.Sprintf("%s(%q, %s)", add, r.Path, r.SignIn.Protect(r.HandlerCall))
+// Line is the line of main.go for the route. mux is the name that has the function Handle,
+// and guard puts a handler behind the sign-in.
+func (r RouteInfo) Line(mux, guard string) string {
+	handler := r.HandlerCall
+	if r.Protected {
+		handler = guard + "(" + handler + ")"
+	}
+	return fmt.Sprintf("%s.Handle(%q, %s)", mux, r.Path, handler)
 }
 
-// InjectRoute adds an http.Handle route and import to main.go
-func InjectRoute(mainGoPath string, route RouteInfo) error {
-	// Read the file
-	file, err := os.Open(mainGoPath)
-	if err != nil {
-		return fmt.Errorf("failed to open main.go: %w", err)
+var (
+	errNoPlace   = errors.New("main.go has no line \"TODO: Add routes here\" in a function")
+	errNoMux     = errors.New("lvt cannot tell which mux the app serves")
+	errNoQueries = errors.New("main.go has no variable queries from database.InitDB before this place")
+)
+
+// place is where lvt adds lines to package main: after the comment "TODO: Add routes here".
+type place struct {
+	file   *goFile
+	pos    token.Pos // of the comment
+	offset int       // of the next line after it
+	indent string
+	mux    string // the name of the mux that the app serves: http for the default one
+	muxID  ast.Node
+}
+
+func (a *App) place() (*place, error) {
+	if a.err != nil {
+		return nil, a.err
 	}
-	defer file.Close()
-
-	var lines []string
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		lines = append(lines, scanner.Text())
-	}
-	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("failed to read main.go: %w", err)
-	}
-
-	// Detect whether main.go uses explicit mux (mux.Handle) or default mux (http.Handle)
-	handlePrefix := handleFunc(strings.Join(lines, "\n"))
-
-	// Check if route already exists (check for the pattern, but ignore comments).
-	// The call can stand in a middleware, for example RequireAuth.
-	routePattern := fmt.Sprintf(`%s("%s", `, handlePrefix, route.Path)
-	for _, line := range lines {
-		trimmedLine := strings.TrimSpace(line)
-		// Skip comments
-		if strings.HasPrefix(trimmedLine, "//") {
-			continue
-		}
-		if strings.Contains(line, routePattern) && strings.Contains(line, route.HandlerCall) {
-			// Route already exists, don't add again
-			return nil
-		}
-	}
-
-	// Add import if not present
-	importLine := fmt.Sprintf(`	"%s"`, route.ImportPath)
-	importExists := false
-	importInsertIndex := -1
-	inImportBlock := false
-
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-
-		// Track if we're in an import block
-		if strings.HasPrefix(trimmed, "import (") {
-			inImportBlock = true
-		}
-		if inImportBlock && trimmed == ")" {
-			inImportBlock = false
-		}
-
-		// Check if import exists (only within import block)
-		if inImportBlock && strings.Contains(line, `"`+route.ImportPath+`"`) {
-			importExists = true
-		}
-
-		// Find where to insert import (after database import, within import block)
-		if inImportBlock && strings.Contains(line, "/database\"") {
-			importInsertIndex = i + 1
+	for _, file := range a.files {
+		for _, group := range file.ast.Comments {
+			at := slices.IndexFunc(group.List, func(c *ast.Comment) bool { return strings.Contains(c.Text, "TODO: Add routes here") })
+			inFunc := slices.ContainsFunc(file.ast.Decls, func(d ast.Decl) bool {
+				fn, ok := d.(*ast.FuncDecl)
+				return ok && fn.Body != nil && fn.Body.Pos() < group.Pos() && group.End() < fn.Body.End()
+			})
+			if at < 0 || !inFunc {
+				continue
+			}
+			p := &place{file: file, pos: group.List[at].Pos(), offset: a.offset(group.End())}
+			if next := bytes.IndexByte(file.src[p.offset:], '\n'); next >= 0 {
+				p.offset += next + 1
+			}
+			start := a.offset(p.pos)
+			lineStart := bytes.LastIndexByte(file.src[:start], '\n') + 1
+			line := file.src[lineStart:start]
+			p.indent = string(line[:len(line)-len(bytes.TrimLeft(line, " \t"))])
+			return p, a.chooseMux(p)
 		}
 	}
+	return nil, errNoPlace
+}
 
-	if !importExists && importInsertIndex != -1 {
-		// Insert import
-		lines = insertLine(lines, importInsertIndex, importLine)
-	} else if !importExists {
-		// Fallback: if no /database import found, add at end of import block
-		for i, line := range lines {
-			if strings.TrimSpace(line) == ")" && i > 0 {
-				// Check if previous lines are imports
-				prevLine := strings.TrimSpace(lines[i-1])
-				if strings.Contains(prevLine, `"`) || strings.Contains(prevLine, "import") {
-					// Insert before the )
-					lines = insertLine(lines, i, importLine)
-					break
-				}
+// nameAt is the name of a package at a place of a file. lvt can import a package that the
+// file does not have. It is "" if the name has a different meaning there.
+func (a *App) nameAt(file *goFile, at token.Pos, importPath, realName string) string {
+	name := cmp.Or(file.importName(importPath, realName), realName)
+	switch obj := a.lookup(name, at).(type) {
+	case nil:
+		return name
+	case *types.PkgName:
+		if obj.Imported().Path() == importPath {
+			return name
+		}
+	}
+	return ""
+}
+
+func (a *App) offset(pos token.Pos) int { return a.fset.Position(pos).Offset }
+
+// chooseMux finds the name of a mux that the app serves and that the code at p can use.
+// If there are more, it takes the one with the pages.
+func (a *App) chooseMux(p *place) error {
+	names, order := map[ast.Node]string{}, []ast.Node{}
+	add := func(mux ast.Node, name string) {
+		if mux != nil && a.served[mux] && names[mux] == "" {
+			names[mux] = name
+			order = append(order, mux)
+		}
+	}
+	for scope := a.pkg.Scope().Innermost(p.pos); scope != nil; scope = scope.Parent() {
+		for _, name := range scope.Names() {
+			obj := a.lookup(name, p.pos)
+			if values := a.values[obj]; obj != nil && obj.Parent() == scope && len(values) == 1 && values[0] != nil {
+				add(a.muxOf(values[0]), name)
 			}
 		}
 	}
-
-	// Check if we need to enable the queries variable
-	// This happens when adding the first resource to a fresh app
-	// Only enable if the handler being added actually uses queries
-	//
-	// Note: HandlerCall is generated by our code and follows a strict pattern:
-	//   - Resources: "packageName.Handler(queries)" - requires database
-	//   - Views: "packageName.Handler()" - no database
-	// We check for the suffix "(queries)" to reliably detect resource handlers
-	needsQueries := strings.HasSuffix(route.HandlerCall, "(queries)")
-
-	for i, line := range lines {
-		if needsQueries && strings.Contains(line, "_, err := database.InitDB(dbPath)") {
-			// Replace _ with queries to enable it
-			lines[i] = strings.Replace(line, "_, err := database.InitDB(dbPath)", "queries, err := database.InitDB(dbPath)", 1)
-			break
-		}
+	if name := a.nameAt(p.file, p.pos, "net/http", "http"); name != "" {
+		add(defaultMux, name)
 	}
-
-	// Find where to insert route (after TODO comment)
-	routeInsertIndex := -1
-	for i, line := range lines {
-		// Look for TODO comment about adding routes
-		if strings.Contains(line, "TODO: Add routes here") {
-			// Insert after the example comment
-			for j := i + 1; j < len(lines); j++ {
-				if strings.TrimSpace(lines[j]) == "" || !strings.HasPrefix(strings.TrimSpace(lines[j]), "//") {
-					routeInsertIndex = j
-					break
-				}
-			}
-			break
-		}
+	if len(order) > 1 {
+		order = slices.DeleteFunc(order, func(mux ast.Node) bool { return !a.pageMuxes[mux] })
 	}
-
-	if routeInsertIndex == -1 {
-		return fmt.Errorf("main.go has no line \"TODO: Add routes here\"")
+	if len(order) != 1 {
+		return errNoMux
 	}
-
-	// Insert route (with proper indentation)
-	lines = insertLine(lines, routeInsertIndex, "\t"+route.Line(handlePrefix))
-
-	// Write back
-	output := strings.Join(lines, "\n") + "\n"
-	if err := os.WriteFile(mainGoPath, []byte(output), 0644); err != nil {
-		return fmt.Errorf("failed to write main.go: %w", err)
-	}
-
+	p.muxID, p.mux = order[0], names[order[0]]
 	return nil
 }
 
-// insertLine inserts a line at the given index
-func insertLine(lines []string, index int, line string) []string {
-	result := make([]string, 0, len(lines)+1)
-	result = append(result, lines[:index]...)
-	result = append(result, line)
-	result = append(result, lines[index:]...)
-	return result
+// initDB finds "_, err := database.InitDB(…)", whose first name a resource needs.
+func (a *App) initDB(at token.Pos) *ast.Ident {
+	var found *ast.Ident
+	a.inspect(func(n ast.Node) {
+		assign, ok := n.(*ast.AssignStmt)
+		if !ok || len(assign.Lhs) != 2 || len(assign.Rhs) != 1 || assign.Tok != token.DEFINE || assign.End() > at {
+			return
+		}
+		call, ok := assign.Rhs[0].(*ast.CallExpr)
+		if !ok {
+			return
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if name, _ := assign.Lhs[0].(*ast.Ident); ok && sel.Sel.Name == "InitDB" && name != nil && name.Name == "_" {
+			if scope := a.pkg.Scope().Innermost(assign.Pos()); scope != nil && scope.Contains(at) {
+				found = name
+			}
+		}
+	})
+	return found
+}
+
+// edit replaces the bytes from start to end.
+type edit struct {
+	start, end int
+	text       string
+}
+
+// applyEdits changes src, whose first byte has the offset base.
+func applyEdits(src []byte, base int, edits []edit) []byte {
+	edits = slices.Clone(edits)
+	slices.SortStableFunc(edits, func(x, y edit) int { return x.start - y.start })
+	var out []byte
+	at := base
+	for _, e := range edits {
+		out = append(out, src[at-base:e.start-base]...)
+		out = append(out, e.text...)
+		at = e.end
+	}
+	return append(out, src[at-base:]...)
+}
+
+// write changes files of package main, if the results are Go code, and reads the app again.
+func (a *App) write(edits map[*goFile][]edit) error {
+	changed := map[string][]byte{}
+	for file, list := range edits {
+		src := applyEdits(file.src, 0, list)
+		if _, err := parser.ParseFile(token.NewFileSet(), file.path, src, parser.SkipObjectResolution); err != nil {
+			return fmt.Errorf("lvt cannot change %s: %w", filepath.Base(file.path), err)
+		}
+		changed[file.path] = src
+	}
+	for name, src := range changed {
+		if err := os.WriteFile(name, src, 0o644); err != nil {
+			return err
+		}
+	}
+	*a = *ReadApp(a.root)
+	return a.err
+}
+
+// importEdit adds an import to a file. It gives no edit if the file has it.
+func (a *App) importEdit(file *goFile, importPath string) ([]edit, error) {
+	if file.importName(importPath, "imported") != "" {
+		return nil, nil
+	}
+	var after *ast.ImportSpec // the import of the database, or else the last one
+	for _, spec := range file.ast.Imports {
+		if after == nil || !strings.HasSuffix(after.Path.Value, `/database"`) {
+			after = spec
+		}
+	}
+	if after == nil {
+		return nil, fmt.Errorf("%s has no imports", filepath.Base(file.path))
+	}
+	line := fmt.Sprintf("\n\t%q", importPath)
+	for _, decl := range file.ast.Decls {
+		if gen, ok := decl.(*ast.GenDecl); ok && gen.Tok == token.IMPORT && !gen.Lparen.IsValid() && gen.Pos() <= after.Pos() && after.End() <= gen.End() {
+			line = fmt.Sprintf("\nimport %q", importPath)
+		}
+	}
+	at := a.offset(after.End())
+	if next := bytes.IndexByte(file.src[at:], '\n'); next >= 0 {
+		at += next // after a comment on this line
+	}
+	return []edit{{at, at, line}}, nil
+}
+
+// needs gives a file its imports for new code at a place, and the variable queries.
+func (a *App) needs(file *goFile, at token.Pos, code string, imports ...string) ([]edit, error) {
+	var edits []edit
+	for _, importPath := range imports {
+		add, err := a.importEdit(file, importPath)
+		if err != nil {
+			return nil, err
+		}
+		edits = append(edits, add...)
+	}
+	if !strings.Contains(code, "queries") {
+		return edits, nil
+	}
+	if _, ok := a.lookup("queries", at).(*types.Var); ok {
+		return edits, nil
+	}
+	if name := a.initDB(at); name != nil {
+		return append(edits, edit{a.offset(name.Pos()), a.offset(name.End()), "queries"}), nil
+	}
+	return nil, errNoQueries
+}
+
+// addLine adds a line at the place.
+func (a *App) addLine(p *place, line string, imports ...string) error {
+	edits, err := a.needs(p.file, p.pos, line, imports...)
+	if err != nil {
+		return err
+	}
+	return a.write(map[*goFile][]edit{p.file: append(edits, edit{p.offset, p.offset, p.indent + line + "\n"})})
+}
+
+// addRoute adds a route to main.go. A route that main.go has stays as it is.
+func (a *App) addRoute(route RouteInfo) error {
+	p, err := a.place()
+	if err != nil {
+		return err
+	}
+	guard := ""
+	if route.Protected {
+		if guard, err = a.guardAt(p.file, p.pos); err != nil {
+			return err
+		}
+	}
+	if there, ok := a.paths[p.muxID][route.Path]; ok {
+		call, _, _ := strings.Cut(route.HandlerCall, "(")
+		if strings.Contains(there.file.text(a.fset, there.call), call+"(") {
+			return nil
+		}
+		return fmt.Errorf("main.go has a different handler for %s", route.Path)
+	}
+	if name := path.Base(route.ImportPath); a.nameAt(p.file, p.pos, route.ImportPath, name) != name {
+		return fmt.Errorf("%s has a different meaning for the name %s", filepath.Base(p.file.path), name)
+	}
+	imports := []string{route.ImportPath}
+	if p.muxID == defaultMux {
+		imports = append(imports, "net/http")
+	}
+	if route.Protected && !a.signIn.main {
+		imports = append(imports, a.signIn.path)
+	}
+	return a.addLine(p, route.Line(p.mux, guard), imports...)
+}
+
+// addRoutes adds the routes of a page to main.go. If lvt cannot do it, it prints the lines
+// that the developer has to write.
+func (a *App) addRoutes(routes ...RouteInfo) {
+	for i, route := range routes {
+		if err := a.addRoute(route); err != nil {
+			a.printLines(err, routes[i:])
+			return
+		}
+	}
+}
+
+func (a *App) printLines(err error, routes []RouteInfo) {
+	var paths, lines, protected []string
+	for _, route := range routes {
+		paths = append(paths, route.Path)
+		lines = append(lines, "     "+a.lineToPrint(route))
+		route.Protected = a.HasSignIn()
+		protected = append(protected, "     "+a.lineToPrint(route))
+	}
+	if errors.Is(err, a.noSign) {
+		err = errors.New("lvt cannot protect it")
+	}
+	fmt.Printf("⚠️  lvt added no route for %s: %v.\n", strings.Join(paths, " and "), err)
+	fmt.Printf("   Import %q and write in main.go:\n%s\n", routes[0].ImportPath, strings.Join(lines, "\n"))
+	if a.HasSignIn() && !routes[0].Protected {
+		fmt.Printf("   Everyone can then open this page. To put it behind the sign-in, write:\n%s\n", strings.Join(protected, "\n"))
+	}
+	if note := a.SignInNote(); note != "" {
+		fmt.Printf("   %s.\n", note)
+	}
+}
+
+// lineToPrint is the line for a route that the developer writes.
+func (a *App) lineToPrint(route RouteInfo) string {
+	mux, guard := "http", ""
+	switch p, err := a.place(); {
+	case err == nil:
+		mux = p.mux
+	case errors.Is(err, errNoMux):
+		mux = "mux"
+	default: // as the routes that main.go has
+		for _, page := range a.pages {
+			if page.mux != nil && a.pageMuxes[page.mux] {
+				mux = page.file.text(a.fset, page.route.Fun.(*ast.SelectorExpr).X)
+			}
+		}
+	}
+	if route.Protected {
+		guard = a.guardToPrint()
+	}
+	return route.Line(mux, guard)
+}
+
+// otherAccess changes the route of a page from open to protected, or back. It returns nil
+// if lvt cannot do this in the line of the route.
+func (a *App) otherAccess(page Page) []edit {
+	if page.guard != nil {
+		arg := page.guard.Args[0]
+		return []edit{{a.offset(page.guard.Pos()), a.offset(arg.Pos()), ""}, {a.offset(arg.End()), a.offset(page.guard.End()), ""}}
+	}
+	if a.signIn == nil || page.API || page.route == nil || page.Access == SignedIn {
+		return nil
+	}
+	return a.protect(page, a.guardToPrint())
+}
+
+func (a *App) protect(page Page, guard string) []edit {
+	open, end := guard+"(", ")"
+	var edits []edit
+	if name := page.route.Fun.(*ast.SelectorExpr).Sel; name.Name == "HandleFunc" {
+		edits = append(edits, edit{a.offset(name.Pos()), a.offset(name.End()), "Handle"})
+		open, end = open+cmp.Or(page.file.importName("net/http", "http"), "http")+".HandlerFunc(", "))"
+	}
+	from, to := a.offset(page.handler.Pos()), a.offset(page.handler.End())
+	return append(edits, edit{from, from, open}, edit{to, to, end})
+}
+
+// isResource reports whether a page has data of the app. The home page and a health check
+// stay open.
+func (p Page) isResource() bool {
+	return p.args > 0 && !strings.HasSuffix(p.pkg, "/app/home") && p.Path != "/" && !strings.HasPrefix(p.Path, "/health")
+}
+
+// protectPages puts all resources of the app and their uploads behind the sign-in, if lvt
+// can change the route. All other pages stay as they are.
+func (a *App) protectPages() error {
+	edits, done := map[*goFile][]edit{}, map[*ast.CallExpr]bool{}
+	for _, page := range a.pages {
+		if page.route == nil || page.Access == SignedIn || page.API || done[page.route] || !page.store && !page.isResource() {
+			continue
+		}
+		guard, err := a.guardAt(page.file, page.route.Pos())
+		if err != nil {
+			continue
+		}
+		var imports []string
+		if !a.signIn.main {
+			imports = append(imports, a.signIn.path)
+		}
+		needs, err := a.needs(page.file, page.route.Pos(), guard, imports...)
+		if err != nil {
+			continue
+		}
+		for _, e := range needs {
+			if !slices.Contains(edits[page.file], e) { // from a different page
+				edits[page.file] = append(edits[page.file], e)
+			}
+		}
+		done[page.route] = true
+		edits[page.file] = append(edits[page.file], a.protect(page, guard)...)
+	}
+	return a.write(edits)
 }
 
 // UpdateResourceTestsForAuth updates existing resource test files to include authentication.
@@ -317,230 +544,25 @@ func signIn(t *testing.T, serverURL string, serverLogs fmt.Stringer) http.Cookie
 }
 `))
 
-// WrapExistingRoutesWithAuth finds existing resource routes in main.go and wraps them
-// with RequireAuth middleware. It also adds the authController initialization.
-//
-// The structName parameter specifies the auth struct name (e.g., "User", "Account", "Admin")
-// which is used to generate the correct controller constructor call.
-//
-// Before:
-//
-//	http.Handle("/posts", posts.Handler(queries))
-//
-// After:
-//
-//	// Protected routes - require authentication
-//	baseURL := "http://localhost:8080"
-//	if envURL := os.Getenv("BASE_URL"); envURL != "" {
-//	    baseURL = envURL
-//	}
-//	authController := auth.NewUserController(queries, nil, baseURL)
-//	http.Handle("/posts", authController.RequireAuth(posts.Handler(queries)))
-func WrapExistingRoutesWithAuth(mainGoPath string, structName string) error {
-	content, err := os.ReadFile(mainGoPath)
+// InjectAPIRegistration adds api.RegisterRoutes(mux, queries) and its import to main.go.
+func InjectAPIRegistration(projectRoot, importPath string) error {
+	a := ReadApp(projectRoot)
+	for _, page := range a.pages {
+		if page.API && page.pkg == importPath {
+			return nil
+		}
+	}
+	p, err := a.place()
 	if err != nil {
-		return fmt.Errorf("failed to read main.go: %w", err)
+		return err
 	}
-
-	mainContent := string(content)
-
-	// Check if already wrapped (idempotent)
-	if strings.Contains(withoutComments(mainContent), "authController.RequireAuth(") {
-		return nil // Already wrapped
+	mux := p.mux
+	if p.muxID == defaultMux {
+		mux += ".DefaultServeMux"
 	}
-
-	// Find resource routes that need wrapping
-	// Pattern: http.Handle("/something", something.Handler(queries)) or mux.Handle(...)
-	// Exclude: auth routes, home route, health route
-	lines := strings.Split(mainContent, "\n")
-
-	// Detect mux vs http.Handle prefix
-	wrapHandlePrefix := handleFunc(mainContent)
-
-	// Routes to exclude from protection
-	excludedPaths := map[string]bool{
-		"/":                       true,
-		"/auth":                   true,
-		"/auth/login":             true,
-		"/auth/logout":            true,
-		"/auth/magic":             true,
-		"/auth/reset":             true,
-		"/auth/confirm":           true,
-		"/health":                 true,
-		"/health/live":            true,
-		"/health/ready":           true,
-		"/livetemplate-client.js": true,
+	name := a.nameAt(p.file, p.pos, importPath, "api")
+	if name == "" {
+		return fmt.Errorf("%s has a different meaning for the name api", filepath.Base(p.file.path))
 	}
-
-	// Find routes that need wrapping
-	handleMatchPrefix := wrapHandlePrefix + "(\""
-	var routesToWrap []int
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-
-		// Skip comments
-		if strings.HasPrefix(trimmed, "//") {
-			continue
-		}
-
-		// Match http.Handle("/path", handler.Handler(queries)) or mux.Handle(...)
-		if strings.HasPrefix(trimmed, handleMatchPrefix) && strings.Contains(line, ".Handler(queries)") {
-			// Extract the path
-			start := strings.Index(trimmed, "\"") + 1
-			end := strings.Index(trimmed[start:], "\"")
-			if end == -1 {
-				continue
-			}
-			path := trimmed[start : start+end]
-
-			// Skip excluded paths
-			if excludedPaths[path] {
-				continue
-			}
-
-			routesToWrap = append(routesToWrap, i)
-		}
-	}
-
-	if len(routesToWrap) == 0 {
-		return nil // No routes to wrap
-	}
-
-	// Find where to insert the authController initialization
-	// Should be just before the first route to wrap
-	firstRouteIndex := routesToWrap[0]
-
-	// Insert authController initialization before the first protected route
-	authControllerInit := []string{
-		"",
-		"\t// Protected routes - require authentication",
-		"\tbaseURL := \"http://localhost:8080\"",
-		"\tif envURL := os.Getenv(\"BASE_URL\"); envURL != \"\" {",
-		"\t\tbaseURL = envURL",
-		"\t}",
-		fmt.Sprintf("\tauthController := auth.New%sController(queries, nil, baseURL)", structName),
-	}
-
-	// Build new lines array
-	var newLines []string
-
-	for i, line := range lines {
-		// Insert auth controller init before first protected route
-		if i == firstRouteIndex {
-			newLines = append(newLines, authControllerInit...)
-		}
-
-		// Check if this line is a route to wrap
-		isRouteToWrap := false
-		for _, idx := range routesToWrap {
-			if i == idx {
-				isRouteToWrap = true
-				break
-			}
-		}
-
-		if isRouteToWrap {
-			// Wrap the route with RequireAuth
-			// Original: http.Handle("/posts", posts.Handler(queries))
-			// New: http.Handle("/posts", authController.RequireAuth(posts.Handler(queries)))
-			trimmed := strings.TrimSpace(line)
-
-			// Find the handler call
-			// Pattern: http.Handle("/path", handler.Handler(queries)) or mux.Handle(...)
-			wrHandlePrefix := handleMatchPrefix
-			handleStart := strings.Index(trimmed, wrHandlePrefix)
-			if handleStart == -1 {
-				newLines = append(newLines, line)
-				continue
-			}
-
-			// Find the closing of the path
-			pathStart := handleStart + len(wrHandlePrefix)
-			pathEnd := strings.Index(trimmed[pathStart:], "\"")
-			if pathEnd == -1 {
-				newLines = append(newLines, line)
-				continue
-			}
-
-			// Get the path
-			path := trimmed[pathStart : pathStart+pathEnd]
-
-			// Find the handler part: ", handler.Handler(queries))"
-			handlerStart := pathStart + pathEnd + 3 // skip '", '
-			handlerEnd := len(trimmed) - 1          // remove trailing )
-
-			if handlerStart >= handlerEnd {
-				newLines = append(newLines, line)
-				continue
-			}
-
-			handler := trimmed[handlerStart:handlerEnd]
-
-			// Build the wrapped line
-			wrappedLine := fmt.Sprintf("\t%s(\"%s\", authController.RequireAuth(%s))", wrapHandlePrefix, path, handler)
-			newLines = append(newLines, wrappedLine)
-		} else {
-			newLines = append(newLines, line)
-		}
-	}
-
-	// Write back
-	output := strings.Join(newLines, "\n")
-	if err := os.WriteFile(mainGoPath, []byte(output), 0644); err != nil {
-		return fmt.Errorf("failed to write main.go: %w", err)
-	}
-
-	return nil
-}
-
-// InjectAPIRegistration adds api.RegisterRoutes(http.DefaultServeMux, queries)
-// and the api package import to main.go.
-func InjectAPIRegistration(mainGoPath, importPath string) error {
-	data, err := os.ReadFile(mainGoPath)
-	if err != nil {
-		return fmt.Errorf("failed to read main.go: %w", err)
-	}
-
-	content := string(data)
-
-	// Check if already injected
-	if strings.Contains(content, "api.RegisterRoutes") {
-		return nil
-	}
-
-	// Add import
-	importLine := fmt.Sprintf("\t\"%s\"", importPath)
-	if !strings.Contains(content, importLine) {
-		// Find the import block and add the import. strings.Replace is a no-op
-		// when the marker isn't present, so the explicit Contains guard is
-		// redundant.
-		importMarker := "\"golang.org/x/time/rate\""
-		content = strings.Replace(content, importMarker, importLine+"\n\n\t"+importMarker, 1)
-	}
-
-	// Enable queries variable if needed (no-op when the pattern is absent).
-	content = strings.Replace(content, "_, err := database.InitDB(dbPath)", "queries, err := database.InitDB(dbPath)", 1)
-
-	// Add RegisterRoutes call at the TODO marker
-	todoMarker := "// TODO: Add routes here"
-	if idx := strings.Index(content, todoMarker); idx >= 0 {
-		// Find the end of the TODO line
-		lineEnd := strings.Index(content[idx:], "\n")
-		if lineEnd < 0 {
-			lineEnd = len(content) - idx
-		}
-		// Skip the Example comment line too
-		nextLineStart := idx + lineEnd + 1
-		if nextLineStart < len(content) && strings.Contains(content[nextLineStart:nextLineStart+80], "Example:") {
-			exampleEnd := strings.Index(content[nextLineStart:], "\n")
-			if exampleEnd >= 0 {
-				nextLineStart += exampleEnd + 1
-			}
-		}
-		insertPoint := nextLineStart
-		registrationLine := "\tapi.RegisterRoutes(http.DefaultServeMux, queries)\n"
-		content = content[:insertPoint] + registrationLine + content[insertPoint:]
-	}
-
-	return os.WriteFile(mainGoPath, []byte(content), 0644)
+	return a.addLine(p, fmt.Sprintf("%s.RegisterRoutes(%s, queries)", name, mux), importPath)
 }

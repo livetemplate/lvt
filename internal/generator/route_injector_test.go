@@ -60,7 +60,10 @@ func getDBPath() string {
 }
 `
 
-	mainGoPath := filepath.Join(tmpDir, "main.go")
+	mainGoPath := filepath.Join(tmpDir, "cmd", "testapp", "main.go")
+	if err := os.MkdirAll(filepath.Dir(mainGoPath), 0755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(mainGoPath, []byte(mainGoContent), 0644); err != nil {
 		t.Fatalf("Failed to write test main.go: %v", err)
 	}
@@ -68,13 +71,12 @@ func getDBPath() string {
 	// Test injecting a route
 	route := RouteInfo{
 		Path:        "/users",
-		PackageName: "users",
 		HandlerCall: "users.Handler(queries)",
 		ImportPath:  "testapp/app/users",
 	}
 
-	if err := InjectRoute(mainGoPath, route); err != nil {
-		t.Fatalf("InjectRoute failed: %v", err)
+	if err := ReadApp(tmpDir).addRoute(route); err != nil {
+		t.Fatalf("addRoute failed: %v", err)
 	}
 
 	// Read result
@@ -175,7 +177,10 @@ func getDBPath() string {
 }
 `
 
-	mainGoPath := filepath.Join(tmpDir, "main.go")
+	mainGoPath := filepath.Join(tmpDir, "cmd", "testapp", "main.go")
+	if err := os.MkdirAll(filepath.Dir(mainGoPath), 0755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(mainGoPath, []byte(mainGoContent), 0644); err != nil {
 		t.Fatalf("Failed to write test main.go: %v", err)
 	}
@@ -183,13 +188,12 @@ func getDBPath() string {
 	// Try to inject the same route again
 	route := RouteInfo{
 		Path:        "/users",
-		PackageName: "users",
 		HandlerCall: "users.Handler(queries)",
 		ImportPath:  "testapp/app/users",
 	}
 
-	if err := InjectRoute(mainGoPath, route); err != nil {
-		t.Fatalf("InjectRoute failed: %v", err)
+	if err := ReadApp(tmpDir).addRoute(route); err != nil {
+		t.Fatalf("addRoute failed: %v", err)
 	}
 
 	// Read result
@@ -267,7 +271,10 @@ func getDBPath() string {
 }
 `
 
-	mainGoPath := filepath.Join(tmpDir, "main.go")
+	mainGoPath := filepath.Join(tmpDir, "cmd", "testapp", "main.go")
+	if err := os.MkdirAll(filepath.Dir(mainGoPath), 0755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(mainGoPath, []byte(mainGoContent), 0644); err != nil {
 		t.Fatalf("Failed to write test main.go: %v", err)
 	}
@@ -275,13 +282,12 @@ func getDBPath() string {
 	// Test injecting a view route (no queries parameter)
 	route := RouteInfo{
 		Path:        "/counter",
-		PackageName: "counter",
 		HandlerCall: "counter.Handler()",
 		ImportPath:  "testapp/app/counter",
 	}
 
-	if err := InjectRoute(mainGoPath, route); err != nil {
-		t.Fatalf("InjectRoute failed: %v", err)
+	if err := ReadApp(tmpDir).addRoute(route); err != nil {
+		t.Fatalf("addRoute failed: %v", err)
 	}
 
 	result, err := os.ReadFile(mainGoPath)
@@ -357,127 +363,5 @@ func TestPostsWebSocket(t *testing.T) {
 		if got := strings.Count(first, want); got != n {
 			t.Errorf("%s: %d times, want %d, in:\n%s", want, got, n, first)
 		}
-	}
-}
-
-// TestInjectRoute_InMiddleware: the sign-in goes around the middleware of the app, and a
-// second run changes nothing.
-func TestInjectRoute_InMiddleware(t *testing.T) {
-	const before = `package main
-
-import (
-	"net/http"
-
-	"testapp/database"
-)
-
-func main() {
-	_, err := database.InitDB(dbPath)
-
-	// TODO: Add routes here
-}
-`
-	root := t.TempDir()
-	mainGo := filepath.Join(root, "cmd", "testapp", "main.go")
-	if err := os.MkdirAll(filepath.Dir(mainGo), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	write := func(src string) {
-		t.Helper()
-		if err := os.WriteFile(mainGo, []byte(src), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	read := func() string {
-		t.Helper()
-		src, err := os.ReadFile(mainGo)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(src)
-	}
-	inject := func() {
-		t.Helper()
-		for path, call := range map[string]string{
-			"/posts": "posts.Handler(queries)", "/items": "items.Handler(queries)", "/board": "board.Handler()",
-			"/auth": "auth.Handler(queries)",
-		} {
-			if err := InjectRoute(mainGo, RouteInfo{Path: path, HandlerCall: call, ImportPath: "testapp/app/x"}); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	protect := func(name string) {
-		t.Helper()
-		if err := ProtectResources(root, "User", []ResourceEntry{{Name: name, Path: "/" + strings.ToLower(name), Type: "resource"}}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	want := func(lines ...string) {
-		t.Helper()
-		for _, line := range lines {
-			if n := strings.Count(read(), "\t"+line+"\n"); n != 1 {
-				t.Errorf("main.go has %d times %s\n%s", n, line, read())
-			}
-		}
-	}
-	write(before)
-	inject()
-	write(strings.Replace(read(), "posts.Handler(queries)", "slow(limit(posts.Handler(queries)))", 1))
-	mine := read()
-
-	protect("Posts")
-	protect("Items")
-	want(`http.Handle("/posts", authController.RequireAuth(slow(limit(posts.Handler(queries)))))`,
-		`http.Handle("/items", authController.RequireAuth(items.Handler(queries)))`,
-		`http.Handle("/board", board.Handler())`)
-	once := read()
-	inject()
-	protect("Posts")
-	protect("Items")
-	if again := read(); again != once {
-		t.Errorf("a second run changed main.go:\n%s", again)
-	}
-
-	// lvt cannot change this route, and must say so.
-	write(strings.Replace(mine, "slow(limit(posts.Handler(queries)))", "postsPage", 1))
-	err := ProtectResources(root, "User", []ResourceEntry{{Name: "Posts", Path: "/posts", Type: "resource"}, {Name: "Items", Path: "/items", Type: "resource"}})
-	if err == nil || !strings.HasSuffix(err.Error(), " /posts") {
-		t.Errorf("protect gave %v, want an error with /posts only", err)
-	}
-	want(`http.Handle("/items", authController.RequireAuth(items.Handler(queries)))`)
-
-	wrapAll := func() {
-		t.Helper()
-		if err := WrapExistingRoutesWithAuth(mainGo, "User"); err != nil {
-			t.Fatal(err)
-		}
-		want(`http.Handle("/posts", authController.RequireAuth(slow(limit(posts.Handler(queries)))))`,
-			`http.Handle("/items", authController.RequireAuth(items.Handler(queries)))`)
-	}
-	write(mine)
-	wrapAll()
-
-	// A comment is not a route, and protects nothing.
-	comment := func(line string) string { return strings.Replace(mine, "\t// TODO", "\t// "+line+"\n\t// TODO", 1) }
-	open, protected := `http.Handle("/items", items.Handler(queries))`, `http.Handle("/items", authController.RequireAuth(items.Handler(queries)))`
-	for _, line := range []string{open, protected} {
-		write(comment(line))
-		wrapAll()
-		write(comment(line))
-		protect("Items")
-		want("// "+line, protected)
-
-		write(strings.Replace(comment(line), "\t"+open, "\thttp.Handle(\"/items\", itemsPage)", 1))
-		if err := ProtectResources(root, "User", []ResourceEntry{{Name: "Items", Path: "/items", Type: "resource"}}); err == nil {
-			t.Errorf("no error, but only a comment has the route:\n%s", read())
-		}
-	}
-
-	// A resource with detail pages has two routes. An older lvt protected only the first.
-	for _, first := range []string{open, protected} {
-		write(strings.Replace(comment("detail pages"), "\t"+open, "\t"+first+"\n\thttp.Handle(\"/items/\", items.Handler(queries))", 1))
-		protect("Items")
-		want(protected, `http.Handle("/items/", authController.RequireAuth(items.Handler(queries)))`)
 	}
 }

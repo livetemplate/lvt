@@ -339,78 +339,32 @@ func GenerateAuth(projectRoot string, authConfig *AuthConfig) error {
 		}
 	}
 
-	// Inject auth routes into main.go
-	mainGoPath := findMainGo(projectRoot)
-	if mainGoPath != "" {
-		// Main auth route (LiveTemplate handler)
+	// Add the routes of the sign-in to main.go
+	if findMainGo(projectRoot) != "" {
+		importPath := authConfig.ModuleName + "/app/auth"
 		routes := []RouteInfo{
-			{
-				Path:        "/auth",
-				PackageName: "auth",
-				HandlerCall: "auth.Handler(queries)",
-				ImportPath:  authConfig.ModuleName + "/app/auth",
-			},
-			{
-				Path:        "/auth/logout",
-				PackageName: "auth",
-				HandlerCall: "auth.LogoutHandler(queries)",
-				ImportPath:  authConfig.ModuleName + "/app/auth",
-			},
+			{Path: "/auth", HandlerCall: "auth.Handler(queries)", ImportPath: importPath},
+			{Path: "/auth/logout", HandlerCall: "auth.LogoutHandler(queries)", ImportPath: importPath},
 		}
-
-		// Add magic link route if enabled
-		if authConfig.EnableMagicLink {
-			routes = append(routes, RouteInfo{
-				Path:        "/auth/magic",
-				PackageName: "auth",
-				HandlerCall: "auth.MagicLinkHandler(queries)",
-				ImportPath:  authConfig.ModuleName + "/app/auth",
-			})
-		}
-
-		// Add password reset route if enabled
-		if authConfig.EnablePasswordReset {
-			routes = append(routes, RouteInfo{
-				Path:        "/auth/reset",
-				PackageName: "auth",
-				HandlerCall: "auth.ResetPasswordHandler(queries)",
-				ImportPath:  authConfig.ModuleName + "/app/auth",
-			})
-		}
-
-		// Add email confirmation route if enabled
-		if authConfig.EnableEmailConfirm {
-			routes = append(routes, RouteInfo{
-				Path:        "/auth/confirm",
-				PackageName: "auth",
-				HandlerCall: "auth.ConfirmEmailHandler(queries)",
-				ImportPath:  authConfig.ModuleName + "/app/auth",
-			})
-		}
-
-		// Add password login route if password auth is enabled
-		// This enables HTTP form-based login (needed for tests)
-		if authConfig.EnablePassword {
-			routes = append(routes, RouteInfo{
-				Path:        "/auth/login",
-				PackageName: "auth",
-				HandlerCall: "auth.PasswordLoginHandler(queries)",
-				ImportPath:  authConfig.ModuleName + "/app/auth",
-			})
-		}
-
-		for _, route := range routes {
-			if err := InjectRoute(mainGoPath, route); err != nil {
-				// Log warning but don't fail - user can add route manually
-				fmt.Printf("⚠️  Could not auto-inject route %s: %v\n", route.Path, err)
-				fmt.Printf("   Please add manually: %s\n", route.HandlerCall)
+		for _, optional := range []struct {
+			enabled bool
+			route   RouteInfo
+		}{
+			{authConfig.EnableMagicLink, RouteInfo{Path: "/auth/magic", HandlerCall: "auth.MagicLinkHandler(queries)", ImportPath: importPath}},
+			{authConfig.EnablePasswordReset, RouteInfo{Path: "/auth/reset", HandlerCall: "auth.ResetPasswordHandler(queries)", ImportPath: importPath}},
+			{authConfig.EnableEmailConfirm, RouteInfo{Path: "/auth/confirm", HandlerCall: "auth.ConfirmEmailHandler(queries)", ImportPath: importPath}},
+			{authConfig.EnablePassword, RouteInfo{Path: "/auth/login", HandlerCall: "auth.PasswordLoginHandler(queries)", ImportPath: importPath}},
+		} {
+			if optional.enabled {
+				routes = append(routes, optional.route)
 			}
 		}
+		app := ReadApp(projectRoot)
+		app.addRoutes(routes...)
 
-		// Wrap existing resource routes with RequireAuth middleware
-		if err := WrapExistingRoutesWithAuth(mainGoPath, authConfig.StructName); err != nil {
-			fmt.Printf("⚠️  Could not wrap existing routes with auth: %v\n", err)
-			fmt.Println("   You may need to manually wrap protected routes with authController.RequireAuth()")
+		// Put the resources that the app has behind the sign-in
+		if err := app.protectPages(); err != nil {
+			fmt.Printf("⚠️  Could not put the pages of the app behind the sign-in: %v\n", err)
 		}
 
 		// Update existing resource tests to include authentication
@@ -673,138 +627,3 @@ func updateHomeTemplate(projectRoot string, authConfig *AuthConfig) error {
 
 	return nil
 }
-
-// ProtectResources wraps the specified resource handlers with RequireAuth middleware in main.go.
-//
-// This function modifies main.go to:
-// 1. Add an auth controller if not present
-// 2. Wrap selected resource handlers with authController.RequireAuth()
-//
-// Example transformation:
-//
-//	Before: http.Handle("/posts", posts.Handler(queries))
-//	After:  http.Handle("/posts", authController.RequireAuth(posts.Handler(queries)))
-func ProtectResources(projectRoot, structName string, resources []ResourceEntry) error {
-	mainGoPath := findMainGo(projectRoot)
-	if mainGoPath == "" {
-		return fmt.Errorf("could not find main.go")
-	}
-
-	content, err := os.ReadFile(mainGoPath)
-	if err != nil {
-		return fmt.Errorf("failed to read main.go: %w", err)
-	}
-
-	mainContent := string(content)
-
-	// A mux with another name than "mux" would need manual route wrapping.
-	handleFunc := handleFunc(mainContent)
-
-	// Add auth controller creation if not present
-	// Check for both := and = declarations, and a constructor call
-	authControllerDeclRe := regexp.MustCompile(`authController\s*(?::=|=)`)
-	if code := withoutComments(mainContent); !authControllerDeclRe.MatchString(code) && !strings.Contains(code, "auth.New"+structName+"Controller") {
-		// Add email import if not present
-		emailImport := `"github.com/livetemplate/lvt/pkg/email"`
-		if !strings.Contains(mainContent, emailImport) {
-			// Find the import block end
-			importStart := strings.Index(mainContent, "import (")
-			if importStart == -1 {
-				return fmt.Errorf("could not find import block in main.go - expected 'import (' format")
-			}
-			importEndRel := strings.Index(mainContent[importStart:], "\n)")
-			if importEndRel == -1 {
-				return fmt.Errorf("could not find end of import block in main.go")
-			}
-			insertPos := importStart + importEndRel
-			mainContent = mainContent[:insertPos] + "\n\n\t" + emailImport + mainContent[insertPos:]
-		}
-
-		// Find where to insert the auth controller - after the auth routes
-		// Look for the last auth route to insert after
-		authRoutePatterns := []string{
-			handleFunc + `("/auth"`,
-			handleFunc + `("/auth/logout"`,
-			handleFunc + `("/auth/magic"`,
-			handleFunc + `("/auth/reset"`,
-			handleFunc + `("/auth/confirm"`,
-		}
-
-		var lastAuthRouteEnd int
-		for _, pattern := range authRoutePatterns {
-			if idx := strings.LastIndex(mainContent, pattern); idx > lastAuthRouteEnd {
-				// Find the end of this line
-				lineEnd := strings.Index(mainContent[idx:], "\n")
-				if lineEnd != -1 {
-					lastAuthRouteEnd = idx + lineEnd
-				}
-			}
-		}
-
-		// Ensure we don't generate code that references a missing authController
-		if lastAuthRouteEnd == 0 {
-			return fmt.Errorf("no auth routes found in main.go - ensure auth was generated before protecting resources")
-		}
-
-		// Determine how to get the port - use getPort() if available, otherwise hardcode
-		var baseURLCode string
-		if strings.Contains(mainContent, "func getPort()") {
-			baseURLCode = `baseURL := "http://localhost:" + getPort()`
-		} else {
-			baseURLCode = `baseURL := "http://localhost:8080" // Update port if using different value`
-		}
-
-		authControllerCode := fmt.Sprintf(`
-
-	// Create auth controller for protecting routes
-	// Console email sender prints magic links to server logs (for development)
-	emailSender := email.NewConsoleEmailSender()
-	%s
-	authController := auth.New%sController(queries, emailSender, baseURL)
-`, baseURLCode, structName)
-		mainContent = mainContent[:lastAuthRouteEnd+1] + authControllerCode + mainContent[lastAuthRouteEnd+1:]
-	}
-
-	// Wrap each selected resource handler with RequireAuth
-	var open []string
-	for _, resource := range resources {
-		handler := regexp.QuoteMeta(strings.ToLower(resource.Name)) + `\.Handler\(queries\)`
-
-		// Pattern to match: http.Handle("/path", packagename.Handler(queries)) or mux.Handle(...)
-		// The app can have its own middleware around the handler. A resource with
-		// detail pages also has the route "/path/". A comment matches first, so that
-		// a route in it does not count.
-		found := false
-		route := regexp.MustCompile(fmt.Sprintf(`//.*|(%s\("%s/?"\s*,\s*)(.*\b%s\)*)\)`, regexp.QuoteMeta(handleFunc), regexp.QuoteMeta(resource.Path), handler))
-		mainContent = route.ReplaceAllStringFunc(mainContent, func(match string) string {
-			if strings.HasPrefix(match, "//") {
-				return match
-			}
-			found = found || strings.Contains(match, `"`+resource.Path+`"`)
-			if strings.Contains(match, ".RequireAuth(") {
-				return match
-			}
-			return route.ReplaceAllString(match, "${1}authController.RequireAuth($2))")
-		})
-
-		// The protected handler can also stand outside of the route.
-		wrapped := regexp.MustCompile(`\w+\.RequireAuth\(.*\b` + handler)
-		if !found && !wrapped.MatchString(withoutComments(mainContent)) {
-			open = append(open, resource.Path)
-		}
-	}
-
-	if err := os.WriteFile(mainGoPath, []byte(mainContent), 0644); err != nil {
-		return fmt.Errorf("failed to write main.go: %w", err)
-	}
-	if len(open) > 0 {
-		return fmt.Errorf("main.go has no route that lvt can protect for %s", strings.Join(open, ", "))
-	}
-
-	return nil
-}
-
-var commentLine = regexp.MustCompile(`(?m)^\s*//.*$`)
-
-// withoutComments removes the lines of src that are a comment.
-func withoutComments(src string) string { return commentLine.ReplaceAllString(src, "") }

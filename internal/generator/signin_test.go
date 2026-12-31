@@ -28,9 +28,10 @@ func TestGenerateResource_SignIn(t *testing.T) {
 		}
 	}
 	for name, tt := range map[string]struct {
-		auth *AuthConfig // nil: the app has no sign-in
-		edit func(t *testing.T, root string)
-		want []string // the routes of the resource. None: main.go does not change
+		auth    *AuthConfig // nil: the app has no sign-in
+		edit    func(t *testing.T, root string)
+		noLogin bool     // the test of the resource cannot sign in
+		want    []string // the routes of the resource. None: main.go does not change
 	}{
 		"as generated":  {auth: &AuthConfig{}, want: []string{list, detail}},
 		"another table": {auth: &AuthConfig{StructName: "Admin", TableName: "admin_users"}, want: []string{strings.Replace(list, "NewUser", "NewAdmin", 1), strings.Replace(detail, "NewUser", "NewAdmin", 1)}},
@@ -43,7 +44,11 @@ func TestGenerateResource_SignIn(t *testing.T) {
 		},
 		"a mux of its own": {
 			auth: &AuthConfig{},
-			edit: replace(mainGo, "http.Handle(", "mux.Handle("),
+			edit: func(t *testing.T, root string) {
+				replace(mainGo, "http.Handle(", "mux.Handle(")(t, root)
+				replace(mainGo, "\t// TODO", "\tmux := http.NewServeMux()\n\t// TODO")(t, root)
+				replace(mainGo, `":8080", nil`, `":8080", mux`)(t, root)
+			},
 			want: []string{"mux" + strings.TrimPrefix(list, "http"), "mux" + strings.TrimPrefix(detail, "http")},
 		},
 		"another import name": {
@@ -65,7 +70,7 @@ func TestGenerateResource_SignIn(t *testing.T) {
 		"a changed constructor":    {auth: &AuthConfig{}, edit: replace(authGo, "baseURL string) *UserController", "baseURL string, trial bool) *UserController")},
 		"a changed RequireAuth":    {auth: &AuthConfig{}, edit: replace("app/auth/middleware.go", "RequireAuth(next", "RequireAuth(role string, next")},
 		"RequireAuth has gone":     {auth: &AuthConfig{}, edit: replace("app/auth/middleware.go", "RequireAuth(", "Guard(")},
-		"files that do not read": {auth: &AuthConfig{}, edit: func(t *testing.T, root string) {
+		"files that do not read": {auth: &AuthConfig{}, noLogin: true, edit: func(t *testing.T, root string) {
 			replace(authGo, "package auth", "package")(t, root)
 			replace("app/auth/middleware.go", "package auth", "package")(t, root)
 		}},
@@ -103,10 +108,10 @@ func TestGenerateResource_SignIn(t *testing.T) {
 				}
 			}
 			signsIn := strings.Contains(readFile(t, root, "app/posts/posts_test.go"), "Jar: signIn(")
-			if signsIn != (tt.auth != nil) {
+			if signsIn != (tt.auth != nil && !tt.noLogin) {
 				t.Errorf("the test of the resource signs in: %v", signsIn)
 			}
-			if tt.auth != nil && !strings.Contains(readFile(t, root, "app/posts/posts_test.go"), `"`+tt.auth.TableName+`_token"`) {
+			if signsIn && !strings.Contains(readFile(t, root, "app/posts/posts_test.go"), `"`+tt.auth.TableName+`_token"`) {
 				t.Errorf("the test does not look for the cookie of %s", tt.auth.TableName)
 			}
 		})

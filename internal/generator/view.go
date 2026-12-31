@@ -97,15 +97,11 @@ func GenerateView(basePath, moduleName, viewName string, kitName, cssFramework s
 	if err := generateFile(string(testTmpl), data, testPath, kit); err != nil {
 		return fmt.Errorf("failed to generate test: %w", err)
 	}
-	if signIn, _ := ReadSignIn(basePath); signIn != nil {
-		if err := updateTestFileForAuth(testPath, &signIn.config); err != nil {
-			fmt.Printf("⚠️  Could not make the view test sign in: %v\n", err)
-		}
-	}
+	app := ReadApp(basePath)
+	app.signInTest(testPath, false)
 
-	addRoutes(basePath, nil, RouteInfo{
+	app.addRoutes(RouteInfo{
 		Path:        "/" + viewNameLower,
-		PackageName: viewNameLower,
 		HandlerCall: viewNameLower + ".Handler()",
 		ImportPath:  moduleName + "/app/" + viewNameLower,
 	})

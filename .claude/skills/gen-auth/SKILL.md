@@ -203,7 +203,7 @@ Then WAIT for user response before running commands.
   - If build fails, diagnose and fix issues
 
 - [ ] **Step 11:** Show the user which pages need a login
-  - Read the routes in main.go. A line with RequireAuth needs a login
+  - Read what `lvt gen auth` printed. It names the pages behind the login and the open ones
   - Name each page and each API that is open to everyone
   - Show how to protect a page (see Routes and Protected Pages)
 
@@ -332,7 +332,7 @@ Then WAIT for user response before running commands.
 
 ## Routes and Protected Pages
 
-`lvt gen auth` adds the routes of the login to main.go, for example `/auth` and `/auth/logout`. It also puts `RequireAuth` around each route with `<resource>.Handler(queries)`.
+`lvt gen auth` adds the routes of the login to main.go, for example `/auth` and `/auth/logout`. It also puts `RequireAuth` around the routes of all resources and of their files in `/uploads/`. It asks nothing, and prints who can open each page.
 
 A resource that you add later with `lvt gen resource` is behind the login too:
 

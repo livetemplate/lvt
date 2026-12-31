@@ -33,45 +33,16 @@ func TestResourceAfterSignIn(t *testing.T) {
 	board := gen("view", "board")
 
 	// The developer writes what lvt prints for the uploads and for the view.
-	_, lines, _ := strings.Cut(photos, "Add to main.go:\n")
-	lines, rest, _ := strings.Cut(lines, "  The page")
-	_, imports, _ := strings.Cut(rest, "Add imports:\n")
-	imports, _, _ = strings.Cut(imports, "\n\n")
+	writeUploadRoutes(t, mainGo, photos)
 	_, guarded, _ := strings.Cut(board, "write in main.go:\n")
 	guarded, _, _ = strings.Cut(guarded, "\n")
-	replaceInFile(t, mainGo,
-		"import (\n", "import (\n"+imports+"\n",
-		"\t// TODO: Add routes here", lines+"\t// TODO: Add routes here",
-		`http.Handle("/board", board.Handler())`, guarded)
+	replaceInFile(t, mainGo, `http.Handle("/board", board.Handler())`, guarded)
 	require.NoError(t, runLvtCommand(t, appDir, "migration", "up"))
 
 	server := startApp(t, appDir)
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	pages := []string{"/posts", "/posts/", "/posts/1", "/posts/1/edit", "/photos", "/photos/", "/photos/1", "/uploads/photo.png", "/board"}
-	for _, page := range pages {
-		for method, ask := range map[string]func() (*http.Response, error){
-			"GET": func() (*http.Response, error) { return client.Get(server.URL + page) },
-			"POST": func() (*http.Response, error) {
-				return client.PostForm(server.URL+page, url.Values{"lvt-action": {"add"}, "title": {"by a visitor"}})
-			},
-			"WebSocket": func() (*http.Response, error) {
-				conn, resp, err := websocket.DefaultDialer.Dial(strings.Replace(server.URL, "http", "ws", 1)+page, nil)
-				if err == nil {
-					conn.Close()
-				}
-				if resp != nil {
-					err = nil
-				}
-				return resp, err
-			},
-		} {
-			resp, err := ask()
-			require.NoError(t, err, "%s %s", method, page)
-			resp.Body.Close()
-			require.Equal(t, http.StatusSeeOther, resp.StatusCode, "%s %s", method, page)
-			require.Equal(t, "/auth", resp.Header.Get("Location"), "%s %s", method, page)
-		}
-	}
+	onlySignedIn(t, server.URL, pages...)
 	out, err := goTest(t, appDir, "./app/posts", "./app/photos", "./app/board")
 	require.NoError(t, err, "%s", out)
 
@@ -91,5 +62,67 @@ func TestResourceAfterSignIn(t *testing.T) {
 		require.NoError(t, err)
 		resp.Body.Close()
 		require.Equal(t, want, resp.StatusCode, page)
+	}
+}
+
+// TestSignInAfterResources adds a sign-in to an app that has a page with files and one
+// without. A visitor gets the login page for each of them, also for a file.
+func TestSignInAfterResources(t *testing.T) {
+	appDir := createTestApp(t, t.TempDir(), "laterapp", nil)
+	gen := func(args ...string) string {
+		t.Helper()
+		printed, err := runLvtCommandWithOutput(t, appDir, append([]string{"gen"}, args...)...)
+		require.NoError(t, err, "%s", printed)
+		return printed
+	}
+	gen("resource", "posts", "title:string")
+	writeUploadRoutes(t, filepath.Join(appDir, "cmd", "laterapp", "main.go"), gen("resource", "photos", "title:string", "photo:image", "--edit-mode", "page"))
+	require.Contains(t, gen("auth"), "Only signed-in users can open /photos, /photos/, /posts and /uploads/.")
+	require.NoError(t, runLvtCommand(t, appDir, "migration", "up"))
+
+	server := startApp(t, appDir)
+	onlySignedIn(t, server.URL, "/posts", "/photos", "/photos/", "/photos/1", "/uploads/photo.png")
+	out, err := goTest(t, appDir, "./app/posts", "./app/photos")
+	require.NoError(t, err, "%s", out)
+}
+
+// writeUploadRoutes writes the lines that lvt prints for a resource with files into main.go.
+func writeUploadRoutes(t *testing.T, mainGo, printed string) {
+	t.Helper()
+	_, lines, found := strings.Cut(printed, "Add to main.go:\n")
+	require.True(t, found, "%s", printed)
+	lines, imports, _ := strings.Cut(lines, "  Add imports:\n")
+	lines, _, _ = strings.Cut(strings.TrimRight(lines, "\n")+"\n", "  The page")
+	imports, _, _ = strings.Cut(imports, "\n\n")
+	replaceInFile(t, mainGo, "import (\n", "import (\n"+imports+"\n", "\t// TODO: Add routes here", lines+"\t// TODO: Add routes here")
+}
+
+// onlySignedIn asks for each page as a visitor, who gets the login page.
+func onlySignedIn(t *testing.T, server string, pages ...string) {
+	t.Helper()
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for _, page := range pages {
+		for method, ask := range map[string]func() (*http.Response, error){
+			"GET": func() (*http.Response, error) { return client.Get(server + page) },
+			"POST": func() (*http.Response, error) {
+				return client.PostForm(server+page, url.Values{"lvt-action": {"add"}, "title": {"by a visitor"}})
+			},
+			"WebSocket": func() (*http.Response, error) {
+				conn, resp, err := websocket.DefaultDialer.Dial(strings.Replace(server, "http", "ws", 1)+page, nil)
+				if err == nil {
+					conn.Close()
+				}
+				if resp != nil {
+					err = nil
+				}
+				return resp, err
+			},
+		} {
+			resp, err := ask()
+			require.NoError(t, err, "%s %s", method, page)
+			resp.Body.Close()
+			require.Equal(t, http.StatusSeeOther, resp.StatusCode, "%s %s", method, page)
+			require.Equal(t, "/auth", resp.Header.Get("Location"), "%s %s", method, page)
+		}
 	}
 }

@@ -198,11 +198,10 @@ func GenerateAPI(basePath, moduleName, resourceName string, fields []parser.Fiel
 	}
 
 	// Inject API route registration into main.go
-	mainGoPath := findMainGo(basePath)
-	if mainGoPath != "" {
-		if err := InjectAPIRegistration(mainGoPath, moduleName+"/app/api"); err != nil {
-			fmt.Printf("⚠️  Could not auto-inject API routes: %v\n", err)
-			fmt.Printf("   Add manually: api.RegisterRoutes(http.DefaultServeMux, queries)\n")
+	if findMainGo(basePath) != "" {
+		if err := InjectAPIRegistration(basePath, moduleName+"/app/api"); err != nil {
+			fmt.Printf("⚠️  lvt added no route for the API: %v.\n", err)
+			fmt.Printf("   Import %q and write in main.go: api.RegisterRoutes(http.DefaultServeMux, queries)\n", moduleName+"/app/api")
 		}
 	}
 
