@@ -16,8 +16,8 @@ spec:
       labels:
         app: {{ .ProjectName }}
     spec:
-      # Longer than main.go needs: 30 seconds for running actions, and 30 more
-      # for background jobs.
+      # Longer than main.go needs: 35 seconds for running actions and forms, and
+      # 30 more for background jobs.
       terminationGracePeriodSeconds: 70
       containers:
       - name: app

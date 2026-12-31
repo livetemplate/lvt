@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase"
@@ -219,10 +220,9 @@ type server struct {
 
 	mu       sync.Mutex
 	handlers map[string]livetemplate.LiveHandler
-	// closing is true from the start of shutdownPages. forms counts the forms and
-	// actions over HTTP that came before.
-	closing bool
-	forms   sync.WaitGroup
+	closing  bool         // from the start of shutdownPages
+	noForms  atomic.Bool  // all pages are closed
+	forms    atomic.Int32 // the actions over HTTP that run
 	// notFoundPage is not-found.tmpl in the layout.
 	notFoundPage *livetemplate.Template
 
