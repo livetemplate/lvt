@@ -184,6 +184,7 @@ func (w *world) want(t testing.TB, want map[string]string) {
 // pattern of its address, and nothing else does.
 func TestCount_Requests(t *testing.T) {
 	none := map[string]string{}
+	const session = "livetemplate-id=anon-1" // of the page with the link
 	site := func(numbers string) map[string]string { return map[string]string{"SHOP 2027-01-15": numbers} }
 	own := func(numbers string) map[string]string { return map[string]string{"2027-01-15": numbers} }
 	for _, c := range []struct {
@@ -213,12 +214,20 @@ func TestCount_Requests(t *testing.T) {
 		{"a file", func(w *world) int { return w.open("/bakery/menu", "Accept", "image/webp,*/*") }, 0, none},
 		{"the API", func(w *world) int { return w.open("/api/health") }, 200, none},
 		{"a press on a link of the page", func(w *world) int {
-			return w.open("/bakery/menu?via=poster", "Sec-Purpose", "prefetch", "Sec-Speculation-Tags", `"lvt"`, "Sec-Fetch-Site", "none")
+			return w.open("/bakery/menu?via=poster", "Sec-Purpose", "prefetch", "Sec-Speculation-Tags", `"lvt"`, "Sec-Fetch-Site", "none", "Cookie", session)
+		}, 200, site(`1 {"/{shop}/menu":1} {} {}`)},
+		{"a press that core refuses, and then the click", func(w *world) int {
+			if code := w.open("/bakery/menu", "Sec-Purpose", "prefetch", "Sec-Speculation-Tags", `"lvt"`, "Cookie", session+"; lvt-flash=done%3DSaved"); code != 503 {
+				return code
+			}
+			return w.open("/bakery/menu", "Cookie", session)
 		}, 200, site(`1 {"/{shop}/menu":1} {} {}`)},
 		{"a page that a rule of the app loads ahead of time", func(w *world) int {
-			return w.open("/bakery/menu", "Sec-Purpose", "prefetch", "Sec-Speculation-Tags", "null")
+			return w.open("/bakery/menu", "Sec-Purpose", "prefetch", "Sec-Speculation-Tags", "null", "Cookie", session)
 		}, 200, none},
-		{"a page loaded ahead of time", func(w *world) int { return w.open("/bakery/menu", "Sec-Purpose", "prefetch;prerender") }, 200, none},
+		{"a page loaded ahead of time", func(w *world) int {
+			return w.open("/bakery/menu", "Sec-Purpose", "prefetch;prerender", "Cookie", session)
+		}, 200, none},
 		{"a link preview", func(w *world) int { return w.open("/bakery/menu", "User-Agent", "WhatsApp/2.23.20.0") }, 200, none},
 		{"a search engine", func(w *world) int {
 			return w.open("/bakery/menu", "User-Agent", "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)")
