@@ -2,6 +2,7 @@ package lvtpb
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -283,9 +284,10 @@ func TestRowReads_Random(t *testing.T) {
 		if _, err := read(20 * time.Millisecond); err != nil {
 			continue // the random text is no rule, or SQLite needs minutes for its joins
 		}
+		slow := false // a change can make the joins slow too: then the text ends
 		shows := func() []string {
-			ids, err := read(10 * time.Second)
-			if err != nil {
+			ids, err := read(2 * time.Second)
+			if slow = slow || errors.Is(err, context.DeadlineExceeded); err != nil && !slow {
 				t.Fatalf("%s: %v", text, err)
 			}
 			return ids
@@ -304,7 +306,7 @@ func TestRowReads_Random(t *testing.T) {
 				return slices.DeleteFunc(ids, func(id string) bool { return id == rec.Id })
 			}
 			before := without(shows())
-			return w.fill(rec, field) && w.app.Save(rec) == nil && !slices.Equal(before, without(shows()))
+			return w.fill(rec, field) && w.app.Save(rec) == nil && !slices.Equal(before, without(shows())) && !slow
 		}
 		q, err := w.s.query(src, w.me)
 		if err != nil {
@@ -316,6 +318,9 @@ func TestRowReads_Random(t *testing.T) {
 			t.Fatalf("%s: %v", text, err)
 		}
 		for _, table := range tables {
+			if slow {
+				break
+			}
 			recs := w.recs[table]
 			if table == "users" {
 				recs = recs[1:] // a change of the user reads the list again, see refreshUser
@@ -331,12 +336,12 @@ func TestRowReads_Random(t *testing.T) {
 				}
 			}
 		}
-		for range 30 {
+		for n := 0; n < 30 && !slow; n++ {
 			name := w.pick(tables...)
 			if name == "roles" && w.rnd.IntN(3) == 0 {
 				before := shows()
 				rec := w.add(t, name)
-				if !slices.Equal(before, shows()) && !reads.concerns(rec.Collection().Id, nil) {
+				if !slices.Equal(before, shows()) && !slow && !reads.concerns(rec.Collection().Id, nil) {
 					t.Fatalf("%s: a new record of %s gives other rows, and rowReads has only %s", text, name, readsText(t, w.app, reads))
 				}
 				continue

@@ -3,6 +3,7 @@ package lvtpb
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -198,6 +199,16 @@ func TestNumber_Update(t *testing.T) {
 	})
 	if left := s.stock(t); err != nil || left != 2.25 {
 		t.Errorf("a part of a number: %v left, %v", left, err)
+	}
+	// strconv.ParseFloat reads these from a form.
+	for _, by := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		err := s.do(t, func(ctx *livetemplate.Context) error {
+			_, err := notes.Update(ctx, s.cup.Id, part.Add(by), part.AtLeast(0))
+			return err
+		})
+		if left := s.stock(t); err == nil || left != 2.25 {
+			t.Errorf("Add(%v): %v left, %v", by, left, err)
+		}
 	}
 }
 
