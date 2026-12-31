@@ -656,7 +656,9 @@ func updateHomeTemplate(projectRoot string, authConfig *AuthConfig) error {
     {{if .IsLoggedIn}}
       <a href="/dashboard" class="px-4 py-2 bg-emerald-600 text-white rounded hover:bg-emerald-700">Dashboard</a>
       <span class="text-gray-600">{{.UserEmail}}</span>
-      <a href="/auth/logout" class="px-4 py-2 bg-red-600 text-white rounded hover:bg-red-700">Logout</a>
+      <form method="POST" action="/auth/logout" lvt-form:no-intercept>
+        <button class="px-4 py-2 bg-red-600 text-white rounded hover:bg-red-700">Logout</button>
+      </form>
     {{else}}
       <a href="/dashboard" class="px-4 py-2 bg-gray-500 text-white rounded hover:bg-gray-600">Dashboard (protected)</a>
       <a href="/auth" class="px-4 py-2 bg-indigo-600 text-white rounded hover:bg-indigo-700">Login</a>

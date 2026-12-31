@@ -433,8 +433,8 @@ func main() {
 		t.Error("home.tmpl should have IsLoggedIn conditional")
 	}
 
-	if !strings.Contains(homeTmplStr, "/auth/logout") {
-		t.Error("home.tmpl should have logout link")
+	if !strings.Contains(homeTmplStr, `<form method="POST" action="/auth/logout"`) || strings.Contains(homeTmplStr, `href="/auth/logout"`) {
+		t.Error("home.tmpl should have a form for the logout, and no link")
 	}
 
 	if !strings.Contains(homeTmplStr, "/auth") {

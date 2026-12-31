@@ -94,6 +94,9 @@ func TestClearLiveTemplateSession(t *testing.T) {
 	if c.MaxAge != -1 {
 		t.Errorf("expected MaxAge -1, got %d", c.MaxAge)
 	}
+	if got := w.Header().Get("Clear-Site-Data"); got != `"prefetchCache"` {
+		t.Errorf("Clear-Site-Data is %q", got)
+	}
 }
 
 func TestSetSession(t *testing.T) {

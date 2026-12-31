@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The generated "Logout" is a form with `method="POST"`, and not a link.** With the next client, the browser can fetch the page of a link before the click. The client leaves out an address with `logout`, so an app that you generated before still works. The route `/auth/logout` still takes GET too. To change your app, put this in the place of the link in `home.tmpl`:
+
+  ```html
+  <form method="POST" action="/auth/logout" lvt-form:no-intercept>
+    <button>Logout</button>
+  </form>
+  ```
+
+  With `gorilla/csrf`, the form also needs the token of the page.
+- **`cookie.ClearLiveTemplateSession` also tells the browser to forget the pages that it fetched before.** It sends the header `Clear-Site-Data: "prefetchCache"`. So after the logout of a generated app, no tab shows such a page of the old user.
 - **lvtpb: "Show more" is in the address.** `.MoreURL.<list>` is a link that shows the next page of a list with a `PageSize`, for example `?shown.recent=40`. The number of rows stays after a reload, after a break of the connection and in Back. The link also works without JavaScript:
 
   ```html

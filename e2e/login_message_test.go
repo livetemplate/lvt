@@ -87,8 +87,8 @@ func TestLoginMessageShowsOnce(t *testing.T) {
 	}
 
 	tab.run(t, "log out",
-		chromedp.Click(`a[href="/auth/logout"]`, chromedp.ByQuery),
-		waitFor(`document.querySelector('a[href="/auth/logout"]') === null`, 5*time.Second),
+		chromedp.Click(`form[action="/auth/logout"] button`, chromedp.ByQuery),
+		waitFor(`document.querySelector('form[action="/auth/logout"]') === null`, 5*time.Second),
 		waitForWebSocketReady(5*time.Second),
 	)
 	require.Eventually(t, func() bool { return len(tab.ws.FindMessages("Welcome")) > 1 }, 5*time.Second, 50*time.Millisecond, "the home page did not connect after the logout%s", tab.dump())
