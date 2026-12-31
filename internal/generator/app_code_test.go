@@ -296,6 +296,26 @@ func TestReadApp_OwnSignInFirst(t *testing.T) {
 	}
 }
 
+// TestGenerateAuth_LinkedFolder: the folder app can be a link.
+func TestGenerateAuth_LinkedFolder(t *testing.T) {
+	root := writeApp(t, "\thttp.Handle(\"/posts\", posts.Handler(queries))\n\t// TODO: Add routes here\n\thttp.ListenAndServe(\":8080\", nil)", "")
+	if err := os.RemoveAll(filepath.Join(root, "app", "auth")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(root, "app"), filepath.Join(root, "pages")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("pages", filepath.Join(root, "app")); err != nil {
+		t.Skip(err)
+	}
+	if err := GenerateAuth(root, &AuthConfig{ModuleName: "testapp", EnablePassword: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := readFile(t, root, "cmd/testapp/main.go"), `http.Handle("/posts", auth.NewUserController(queries, nil, "").RequireAuth(posts.Handler(queries)))`; !strings.Contains(got, want) {
+		t.Errorf("main.go has no %s:\n%s", want, got)
+	}
+}
+
 // TestGenerateAuth_Pages: lvt gen auth puts all resources and their files behind the
 // sign-in. It changes no other line, and a second look finds nothing to change.
 func TestGenerateAuth_Pages(t *testing.T) {

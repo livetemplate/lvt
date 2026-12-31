@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"go/types"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -49,41 +50,48 @@ func (a *App) findSignIn() (*SignIn, error) {
 		}
 		unread = append(unread, a.rel(at))
 	}
-	_ = filepath.WalkDir(a.root, func(dir string, d fs.DirEntry, err error) error {
-		if err != nil {
-			skip(dir, err)
-			return fs.SkipDir
-		}
-		if !d.IsDir() {
-			return nil
-		}
-		if dir != a.root {
-			if notOfApp(dir) {
-				return fs.SkipDir
+	imports, seen := map[string]string{filepath.Join(a.root, "app", "auth"): ""}, map[string]bool{}
+	for _, file := range a.files {
+		for _, spec := range file.ast.Imports {
+			if p, err := strconv.Unquote(spec.Path.Value); err == nil && a.localDir(p) != "" {
+				imports[a.localDir(p)] = p
 			}
 		}
+	}
+	read := func(dir string) {
+		if seen[dir] {
+			return
+		}
+		seen[dir] = true
 		s, err := readSignIn(dir)
 		if err != nil {
 			skip(dir, err)
 		}
 		if s == nil {
-			return nil
+			return
 		}
+		s.path = imports[dir]
 		all = append(all, s)
-		if s.main = len(a.files) > 0 && dir == filepath.Dir(a.files[0].path); s.main {
+		if s.main = len(a.files) > 0 && dir == filepath.Dir(a.files[0].path); s.main || s.path != "" {
 			used = append(used, s)
+		}
+	}
+	_ = filepath.WalkDir(a.root, func(dir string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			skip(dir, err)
+			return fs.SkipDir
+		case !d.IsDir():
 			return nil
+		case dir != a.root && notOfApp(dir):
+			return fs.SkipDir
 		}
-		for _, file := range a.files {
-			for _, spec := range file.ast.Imports {
-				if p, err := strconv.Unquote(spec.Path.Value); err == nil && a.localDir(p) == dir && s.path == "" {
-					s.path = p
-					used = append(used, s)
-				}
-			}
-		}
+		read(dir)
 		return nil
 	})
+	for _, dir := range slices.Sorted(maps.Keys(imports)) { // also behind a link, which WalkDir does not follow
+		read(dir)
+	}
 	a.unread = strings.Join(unread, " and ")
 	if len(all) == 0 {
 		if unread != nil {
