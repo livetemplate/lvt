@@ -248,7 +248,7 @@ func (p *Page) ShowMore(st State, ctx *livetemplate.Context) (State, error) {
 // checkLiveRule refuses a rule that reads the request's headers, query or
 // body. A live page has no request (livetemplate#587), so such a rule would
 // see empty values and could show records the REST API hides. kind names
-// the rule in the error: "list" or "view".
+// the rule in the error: "list", "view" or "manage".
 func checkLiveRule(col *core.Collection, kind string, rule *string) error {
 	if rule == nil {
 		return nil
@@ -348,6 +348,7 @@ func (s *server) enrich(recs []*core.Record, auth *core.Record, expand []string)
 	if err := apis.EnrichRecords(e, recs, expand...); err != nil {
 		return nil, err
 	}
+	hideEmails(recs, auth)
 	rows := make([]Row, 0, len(recs))
 	for _, rec := range recs {
 		row, err := toRow(rec)
@@ -357,6 +358,26 @@ func (s *server) enrich(recs []*core.Record, auth *core.Record, expand []string)
 		rows = append(rows, row)
 	}
 	return rows, nil
+}
+
+// hideEmails takes back the emails that a manage rule shows to auth, if the
+// rule reads the request. A page has no request, so the rule saw empty values.
+// The records are all from one collection.
+func hideEmails(recs []*core.Record, auth *core.Record) {
+	if len(recs) == 0 || auth != nil && auth.IsSuperuser() {
+		return
+	}
+	col := recs[0].Collection()
+	hide := col.IsAuth() && checkLiveRule(col, "manage", col.ManageRule) != nil
+	for _, rec := range recs {
+		own := auth != nil && userKey(auth) == userKey(rec)
+		if hide && !own {
+			rec.IgnoreEmailVisibility(false)
+		}
+		for name := range rec.Expand() {
+			hideEmails(rec.ExpandedAll(name), auth)
+		}
+	}
 }
 
 // authRow is the signed-in user as .Auth: their own record, email included.
@@ -412,10 +433,14 @@ func (s *server) subscribe(c *liveClient) func(context.Context) (<-chan wakeup, 
 		for _, col := range related {
 			c.relatedCols[col.Id] = true
 		}
+		// A manage rule shows the emails that a user hides. A change to a
+		// record that decides it reads the list again.
+		if c.sourceCols, err = s.manageSources(append(related, c.src.col), c.auth); err != nil {
+			return nil, err
+		}
 		// PocketBase sends no event for a view, so a change to a record in
 		// a collection that the view reads reads the view again.
 		if c.src.col.IsView() {
-			c.sourceCols = map[string]bool{}
 			sources, err := s.viewSources(c.src.col)
 			if err != nil {
 				return nil, err
@@ -449,16 +474,50 @@ func (s *server) subscribe(c *liveClient) func(context.Context) (<-chan wakeup, 
 	}
 }
 
-// viewSources returns the collections that view's query reads. SQLite's
-// EXPLAIN of a read of the view opens each table it reads, by root page;
-// sqlite_master names the table of each root page, also for an index.
+// manageSources returns the ids of the collections that the manage rules of
+// cols read for auth. A change to a record reads its own row again anyway, so
+// the collection of the rule counts only if the rule reads other records of it.
+func (s *server) manageSources(cols []*core.Collection, auth *core.Record) (map[string]bool, error) {
+	found := map[string]bool{}
+	for _, col := range cols {
+		if !col.IsAuth() || col.ManageRule == nil || *col.ManageRule == "" {
+			continue
+		}
+		q := s.app.RecordQuery(col)
+		if _, err := s.narrow(q, source{col: col}, requestInfo(auth), col.ManageRule); err != nil {
+			continue // PocketBase shows no email for a rule that it cannot read
+		}
+		query := q.Build()
+		readsOthers := strings.Contains(query.SQL(), "JOIN "+s.app.DB().QuoteSimpleTableName(col.Name))
+		sources, err := s.sourcesOf(query)
+		if err != nil {
+			return nil, err
+		}
+		for _, src := range sources {
+			if src.Id != col.Id || readsOthers {
+				found[src.Id] = true
+			}
+		}
+	}
+	return found, nil
+}
+
+// viewSources returns the collections that view's query reads.
 func (s *server) viewSources(view *core.Collection) ([]*core.Collection, error) {
+	return s.sourcesOf(s.app.ConcurrentDB().NewQuery("SELECT * FROM {{" + view.Name + "}}"))
+}
+
+// sourcesOf returns the collections that q reads. SQLite's EXPLAIN opens each
+// table that a query reads, by root page; sqlite_master names the table of each
+// root page, also for an index.
+func (s *server) sourcesOf(q *dbx.Query) ([]*core.Collection, error) {
 	var ops []struct {
 		Opcode string `db:"opcode"`
 		P2     int    `db:"p2"`
 	}
-	if err := s.app.DB().NewQuery("EXPLAIN SELECT * FROM {{" + view.Name + "}}").All(&ops); err != nil {
-		return nil, fmt.Errorf("lvtpb: find the tables of view %q: %w", view.Name, err)
+	db := s.app.ConcurrentDB()
+	if err := db.NewQuery("EXPLAIN " + q.SQL()).Bind(q.Params()).All(&ops); err != nil {
+		return nil, fmt.Errorf("lvtpb: find the tables of a query: %w", err)
 	}
 	var pages []any
 	for _, op := range ops {
@@ -468,9 +527,9 @@ func (s *server) viewSources(view *core.Collection) ([]*core.Collection, error) 
 	}
 	var tables []string
 	if len(pages) > 0 {
-		if err := s.app.DB().Select("tbl_name").Distinct(true).From("sqlite_master").
+		if err := db.Select("tbl_name").Distinct(true).From("sqlite_master").
 			Where(dbx.In("rootpage", pages...)).Column(&tables); err != nil {
-			return nil, fmt.Errorf("lvtpb: find the tables of view %q: %w", view.Name, err)
+			return nil, fmt.Errorf("lvtpb: find the tables of a query: %w", err)
 		}
 	}
 	var out []*core.Collection
@@ -581,7 +640,7 @@ type liveClient struct {
 	relatedCols                  map[string]bool // collections the expand paths reach; set by subscribe
 	routed                       bool            // the hooks, not the broker, tell of new and changed records; set by subscribe
 	must                         []equalTerm     // for a routed list: what the filter requires of a row; set by subscribe
-	sourceCols                   map[string]bool // for a view: the collections its query reads; set by subscribe
+	sourceCols                   map[string]bool // the collections that a view or a manage rule reads; set by subscribe
 
 	kick     chan wakeup // holds at most one wake-up; the ids wait in pending
 	mu       sync.Mutex

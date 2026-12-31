@@ -16,7 +16,7 @@ type liveClients struct {
 	mu      sync.RWMutex
 	shows   clientSets // by the collection of the list's rows
 	expands clientSets // by a collection that the list's expand paths reach
-	reads   clientSets // for a view: by a collection that its query reads
+	reads   clientSets // by a collection that its view or a manage rule reads
 	users   clientSets // the lists of a signed-in user, by userKey
 	signins clientSets // the lists of signed-in users, by auth collection
 }
