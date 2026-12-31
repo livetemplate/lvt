@@ -112,10 +112,11 @@ func asksForPage(r *http.Request) bool {
 		!aheadOfTime(h) && !isbot.Is(isbot.UserAgent(h.Get("User-Agent")))
 }
 
-// aheadOfTime says whether an older browser loads the page in case it is needed.
-// A new one sends Sec-Purpose, and then LiveTemplate answers 503, which is no view.
+// aheadOfTime says whether the browser loads the page in case it is needed.
+// LiveTemplate refuses most of these requests, but not those of a frame in a
+// page that the browser prerenders, and not those of an older browser.
 func aheadOfTime(h http.Header) bool {
-	for _, name := range []string{"Purpose", "X-Purpose", "X-Moz"} {
+	for _, name := range []string{"Sec-Purpose", "Purpose", "X-Purpose", "X-Moz"} {
 		if v := strings.ToLower(h.Get(name)); strings.Contains(v, "prefetch") || strings.Contains(v, "preview") {
 			return true
 		}

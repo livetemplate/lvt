@@ -216,6 +216,9 @@ func TestCount_Requests(t *testing.T) {
 		{"a page rendered ahead of time", func(w *world) int {
 			return w.open("/bakery/menu", "Sec-Purpose", "prefetch;prerender", "Sec-Fetch-Dest", "document")
 		}, 503, none},
+		{"a frame in a page rendered ahead of time", func(w *world) int {
+			return w.open("/bakery/menu", "Sec-Purpose", "prefetch;prerender", "Sec-Fetch-Dest", "iframe")
+		}, 200, none},
 		{"a page loaded ahead of time that leads on to the order", func(w *world) int { return w.open("/bakery/queue?via=poster&known=1", "Sec-Purpose", "prefetch") }, 503, none},
 		{"a page loaded ahead of time, and then opened", func(w *world) int {
 			w.open("/bakery/menu", "Sec-Purpose", "prefetch")
