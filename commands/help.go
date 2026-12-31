@@ -98,7 +98,8 @@ func printGenResourceHelp() {
 	fmt.Println("  lvt gen resource comments post_id:references:posts author text --parent posts")
 	fmt.Println()
 	fmt.Println("In an app with 'lvt gen auth', only signed-in users can open the new pages.")
-	fmt.Println("For a public page, remove RequireAuth from its lines in main.go.")
+	fmt.Println("For a public page, remove RequireAuth from its lines in main.go. If lvt does not")
+	fmt.Println("know all routes of the app, it prints the lines for main.go, and you add them.")
 	fmt.Println()
 	fmt.Println("Run 'lvt --help' for full documentation.")
 }

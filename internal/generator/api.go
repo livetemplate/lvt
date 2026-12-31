@@ -198,19 +198,7 @@ func GenerateAPI(basePath, moduleName, resourceName string, fields []parser.Fiel
 	}
 
 	// Inject API route registration into main.go
-	if err := InjectAPIRegistration(basePath, moduleName+"/app/api"); err != nil {
-		app := ReadApp(basePath)
-		fmt.Printf("⚠️  lvt added no route for the API: %v.\n", err)
-		fmt.Printf("   Import %q and write in main.go:\n", moduleName+"/app/api")
-		if app.router { // it is not an *http.ServeMux
-			fmt.Printf("     apiMux := http.NewServeMux()\n     api.RegisterRoutes(apiMux, queries)\n     %s.Handle(\"/api/\", apiMux)\n", app.MuxName())
-		} else {
-			fmt.Printf("     api.RegisterRoutes(%s, queries)\n", app.APIMux())
-		}
-		if note := app.QueriesNote("queries"); note != "" {
-			fmt.Printf("   %s.\n", note)
-		}
-	}
+	InjectAPIRegistration(basePath, moduleName+"/app/api")
 
 	// Register resource for home page
 	if err := RegisterResource(basePath, data.ResourceName, "/api/v1/"+resourceNameLower, "api"); err != nil {

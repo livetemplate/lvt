@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -309,7 +308,9 @@ func GenResource(args []string) error {
 		fmt.Println()
 		fmt.Println("No separate route — child is rendered on the parent's detail page.")
 		app := generator.ReadApp(basePath)
-		if pages := app.Pages(parentResource); len(pages) > 0 {
+		if pages := app.Pages(parentResource); app.Unknown() != nil {
+			fmt.Printf("⚠️  lvt cannot tell who can open this page. It does not know all routes of this app, because %v.\n", app.Unknown())
+		} else if len(pages) > 0 {
 			printRoutes(app, pages)
 		} else {
 			fmt.Printf("⚠️  lvt finds no route for %s in main.go.\n", parentResource)
@@ -317,41 +318,37 @@ func GenResource(args []string) error {
 	} else if compUsage.UseUpload {
 		app := generator.ReadApp(basePath)
 		fmt.Println("Manual route setup required (file uploads need storage):")
+		if app.Unknown() != nil {
+			fmt.Printf("⚠️  lvt does not know all routes of this app, because %v.\n", app.Unknown())
+		}
 		fmt.Println("  Add to main.go:")
 		lines := app.UploadRoutes(resourceNameLower, editMode == "page")
 		for _, line := range lines {
 			fmt.Println("    " + line)
 		}
-		note, uploads := app.SignInNote(), app.Uploads()
-		if app.HasUploads() {
-			fmt.Println()
-			fmt.Println("  main.go has a route for /uploads/ already, so there is no line for it.")
-			if len(uploads) == 0 {
-				fmt.Println("⚠️  lvt cannot tell who can open the files.")
+		fmt.Println()
+		if app.Unknown() != nil {
+			fmt.Println("  If the app has a route for /uploads/ already, leave this line out.")
+		} else {
+			uploads := app.Uploads()
+			if app.HasUploads() {
+				fmt.Println("  main.go has a route for /uploads/ already, so there is no line for it.")
+			} else if app.HasSignIn() && len(uploads) == 0 {
+				fmt.Printf("  With these lines, only signed-in users can open /%s and /uploads/. For a public page, leave RequireAuth out.\n", resourceNameLower)
 			}
-		} else if app.HasSignIn() {
-			fmt.Println("  The page and its files are then behind the sign-in. For a public page, leave RequireAuth out.")
-		} else if app.SaysAccess() {
-			fmt.Println("  The page and its files are then open for everyone.")
-		}
-		if len(uploads) > 0 && (app.HasUploads() || app.SaysAccess()) { // also a route for a part of the files
-			printAccess(app, uploads)
-			fmt.Println()
-			if slices.ContainsFunc(uploads, func(page generator.Page) bool { return page.Access != generator.SignedIn }) {
-				note = "" // printAccess has it
+			if app.HasSignIn() && len(uploads) > 0 { // also a route for a part of the files
+				printAccess(uploads)
+				fmt.Println()
 			}
 		}
-		if note != "" {
-			fmt.Printf("  ⚠️  %s.\n", note)
-		} else if from := app.SignInPackage(); from != "" {
-			fmt.Printf("  %s.\n", from)
-		}
-		if note := app.QueriesNote(lines...); note != "" {
-			fmt.Printf("\n  %s.\n", note)
+		for _, note := range app.Notes(lines...) {
+			fmt.Println("  " + note)
 		}
 		fmt.Println()
 		fmt.Println("  Add imports:")
-		fmt.Println("    \"github.com/livetemplate/lvt/pkg/storage\"")
+		if !app.HasStore() {
+			fmt.Println("    \"github.com/livetemplate/lvt/pkg/storage\"")
+		}
 		fmt.Printf("    \"%s/app/%s\"\n", moduleName, resourceNameLower)
 	} else {
 		printNewPage(basePath, resourceNameLower)
@@ -366,18 +363,19 @@ func GenResource(args []string) error {
 	return validationErr
 }
 
-// printNewPage shows the routes of a page that lvt has just made.
+// printNewPage shows the routes of a page that lvt has just made. If lvt could not add them,
+// it has printed the lines to write.
 func printNewPage(basePath, pkg string) {
 	app := generator.ReadApp(basePath)
 	if pages := app.Pages(pkg); len(pages) > 0 {
 		printRoutes(app, pages)
-		return
+	} else if app.Unknown() == nil {
+		fmt.Printf("⚠️  main.go has no route for %s, so nobody can open the page yet.\n", pkg)
 	}
-	fmt.Printf("⚠️  main.go has no route for %s, so nobody can open the page yet.\n", pkg)
 }
 
 // printRoutes shows the lines of main.go that serve pages. In an app with a sign-in it
-// also says who can open them, which line changes that, and where RequireAuth is from.
+// also says who can open them, and which line changes that.
 func printRoutes(app *generator.App, pages []generator.Page) {
 	fmt.Println("Routes in main.go:")
 	printed := map[string]bool{}
@@ -387,17 +385,13 @@ func printRoutes(app *generator.App, pages []generator.Page) {
 		}
 		printed[page.Line] = true
 	}
-	if !app.SaysAccess() {
-		return
-	}
-	printAccess(app, pages)
-	if from := app.SignInPackage(); from != "" {
-		fmt.Printf("\n%s.\n", from)
+	if app.HasSignIn() {
+		printAccess(pages)
 	}
 }
 
 // printAccess says who can open each page.
-func printAccess(app *generator.App, pages []generator.Page) {
+func printAccess(pages []generator.Page) {
 	for _, access := range []generator.Access{generator.SignedIn, generator.Everyone, generator.Unclear} {
 		var paths, lines, others []string
 		add := func(list *[]string, text string) {
@@ -410,7 +404,7 @@ func printAccess(app *generator.App, pages []generator.Page) {
 			if page.Access != access {
 				continue
 			}
-			add(&paths, cmp.Or(page.Path, "this page"))
+			add(&paths, page.Path)
 			add(&lines, "  "+page.Line)
 			if page.Other != "" {
 				add(&others, "  "+page.Other)
@@ -438,9 +432,6 @@ func printAccess(app *generator.App, pages []generator.Page) {
 			fmt.Println(strings.Join(lines, "\n"))
 		}
 		if access != generator.SignedIn {
-			if note := app.SignInNote(); note != "" {
-				fmt.Printf("%s.\n", note)
-			}
 			if others != nil {
 				fmt.Println("To put it behind the sign-in, write in main.go:")
 			}

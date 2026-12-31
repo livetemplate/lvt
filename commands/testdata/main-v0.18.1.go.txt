@@ -1,0 +1,558 @@
+package main
+
+import (
+	"github.com/livetemplate/lvt/pkg/storage"
+	"testapp/app/photos"
+	"bufio"
+	"container/list"
+	"context"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"testapp/app/home"
+	"testapp/database"
+	"testapp/app/tags"
+	"testapp/app/auth"
+	"testapp/app/board"
+	"testapp/app/posts"
+
+		"testapp/app/api"
+
+	"golang.org/x/time/rate"
+)
+
+func main() {
+	// Set up structured logging
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
+		Level: getLogLevel(),
+	}))
+	slog.SetDefault(logger)
+
+	slog.Info("testapp starting...",
+		"environment", os.Getenv("APP_ENV"),
+		"port", getPort())
+
+	// Initialize database
+	dbPath := getDBPath()
+	queries, err := database.InitDB(dbPath)
+	if err != nil {
+		slog.Error("Failed to initialize database", "error", err)
+		os.Exit(1)
+	}
+	defer database.CloseDB()
+
+	// Register routes on the default mux (http.DefaultServeMux)
+	// Note: Resource/view routes are added via code generation using http.Handle()
+
+	// Health endpoints (K8s-compatible)
+	http.HandleFunc("/health/live", healthLiveHandler)
+	http.HandleFunc("/health/ready", healthReadyHandler)
+
+	// Home page
+	http.Handle("/", home.Handler(queries))
+
+	// Serve LiveTemplate client library
+	http.HandleFunc("/livetemplate-client.js", serveClientLibrary)
+
+	// Application context for background goroutines (rate limiter cleanup, etc.)
+	appCtx, appCancel := context.WithCancel(context.Background())
+	defer appCancel()
+
+    store := storage.NewLocalStore("uploads", "/uploads")
+    http.Handle("/uploads/", http.StripPrefix("/uploads/", store.FileServer()))
+    http.Handle("/photos", photos.Handler(queries, store))
+	// TODO: Add routes here (added automatically by `lvt gen`)
+	// Example: http.Handle("/users", users.Handler(queries))
+	// Auth rate limiter: prevents brute force on login/register/reset endpoints
+	// Default: 0.1 rps (6 req/min) with burst of 5 per IP
+	http.Handle("/tags", tags.Handler(queries))
+	authDeny := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "60")
+		if strings.Contains(r.Header.Get("Accept"), "application/json") {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			w.Write([]byte(`{"error":"rate limit exceeded"}`))
+			return
+		}
+		http.Redirect(w, r, "/auth?error=rate_limited", http.StatusSeeOther)
+	}
+	authRL := newRateLimiter(appCtx,
+		getEnvFloat("RATE_LIMIT_AUTH_RPS", 0.1),
+		getEnvInt("RATE_LIMIT_AUTH_BURST", 5),
+		getEnvInt("RATE_LIMIT_MAX_IPS", 10000),
+		authDeny)
+
+	http.Handle("/auth/login", auth.PasswordLoginHandler(queries, authRL))
+	http.Handle("/auth/confirm", auth.ConfirmEmailHandler(queries))
+	http.Handle("/auth/reset", auth.ResetPasswordHandler(queries, authRL))
+	http.Handle("/auth/magic", auth.MagicLinkHandler(queries, authRL))
+	http.Handle("/auth/logout", auth.LogoutHandler(queries))
+	http.Handle("/auth", auth.Handler(queries, authRL))
+	api.RegisterRoutes(http.DefaultServeMux, queries)
+	http.Handle("/board", board.Handler())
+
+	// Protected routes - require authentication
+	baseURL := "http://localhost:8080"
+	if envURL := os.Getenv("BASE_URL"); envURL != "" {
+		baseURL = envURL
+	}
+	authController := auth.NewUserController(queries, nil, baseURL)
+	http.Handle("/posts/", authController.RequireAuth(posts.Handler(queries)))
+	http.Handle("/posts", authController.RequireAuth(posts.Handler(queries)))
+
+	// Global rate limiter: prevents general abuse (configurable via env vars)
+	globalRL := newRateLimiter(appCtx,
+		getEnvFloat("RATE_LIMIT_RPS", 100),
+		getEnvInt("RATE_LIMIT_BURST", 200),
+		getEnvInt("RATE_LIMIT_MAX_IPS", 10000),
+		nil)
+
+	// Compose middleware pipeline.
+	// Customize by reordering or adding middleware to the chain.
+	handler := chainMiddleware(http.DefaultServeMux,
+		globalRL,
+		securityHeadersMiddleware,
+		recoveryMiddleware,
+		loggingMiddleware,
+	)
+
+	// Create server with production-ready settings
+	srv := &http.Server{
+		Addr:         ":" + getPort(),
+		Handler:      handler,
+		ReadTimeout:  15 * time.Second,
+		WriteTimeout: 15 * time.Second,
+		IdleTimeout:  60 * time.Second,
+	}
+
+	// Start server in goroutine
+	go func() {
+		slog.Info("Server listening", "address", srv.Addr)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			slog.Error("Server error", "error", err)
+			os.Exit(1)
+		}
+	}()
+
+	// Graceful shutdown on signal
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	<-quit
+
+	slog.Info("Shutting down server...")
+
+	// Give outstanding requests time to complete
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	if err := srv.Shutdown(ctx); err != nil {
+		slog.Error("Server forced to shutdown", "error", err)
+		os.Exit(1)
+	}
+
+	slog.Info("Server exited cleanly")
+}
+
+// healthLiveHandler returns 200 if the process is running (K8s liveness probe).
+func healthLiveHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	w.Write([]byte(`{"status":"healthy"}`))
+}
+
+// healthReadyHandler returns 200 if the app is ready to serve traffic (K8s readiness probe).
+func healthReadyHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	w.Write([]byte(`{"status":"healthy"}`))
+}
+
+// getPort returns the port from PORT env var, defaulting to 8080
+func getPort() string {
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+	return port
+}
+
+// getLogLevel returns the log level from LOG_LEVEL env var
+func getLogLevel() slog.Level {
+	level := os.Getenv("LOG_LEVEL")
+	switch level {
+	case "debug":
+		return slog.LevelDebug
+	case "info":
+		return slog.LevelInfo
+	case "warn":
+		return slog.LevelWarn
+	case "error":
+		return slog.LevelError
+	default:
+		return slog.LevelInfo
+	}
+}
+
+// getDBPath returns database path, using :memory: in test mode
+func getDBPath() string {
+	if os.Getenv("TEST_MODE") == "1" {
+		return ":memory:"
+	}
+	// Use DATABASE_PATH env var if set, otherwise default
+	path := os.Getenv("DATABASE_PATH")
+	if path == "" {
+		path = "app.db"
+	}
+	return path
+}
+
+// loggingMiddleware logs all HTTP requests with structured logging.
+// Features: request ID propagation, sensitive data redaction, slow request detection.
+func loggingMiddleware(next http.Handler) http.Handler {
+	slowThresholdMs := getEnvInt("SLOW_REQUEST_THRESHOLD_MS", 1000)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+
+		// Request ID: use incoming X-Request-ID or generate one
+		requestID := r.Header.Get("X-Request-ID")
+		if requestID == "" {
+			requestID = fmt.Sprintf("%d", time.Now().UnixNano())
+		}
+		w.Header().Set("X-Request-ID", requestID)
+
+		// Create a response writer wrapper to capture status code
+		rw := &responseWriter{ResponseWriter: w, statusCode: http.StatusOK}
+
+		next.ServeHTTP(rw, r)
+
+		duration := time.Since(start)
+		durationMs := duration.Milliseconds()
+
+		// Redact sensitive query parameters
+		path := r.URL.Path
+		query := redactSensitiveParams(r.URL.RawQuery)
+
+		attrs := []any{
+			"method", r.Method,
+			"path", path,
+			"status", rw.statusCode,
+			"duration_ms", durationMs,
+			"remote_addr", r.RemoteAddr,
+			"request_id", requestID,
+		}
+
+		if query != "" {
+			attrs = append(attrs, "query", query)
+		}
+
+		if durationMs >= int64(slowThresholdMs) {
+			slog.Warn("Slow HTTP request", attrs...)
+		} else {
+			slog.Info("HTTP request", attrs...)
+		}
+	})
+}
+
+// redactSensitiveParams replaces values of sensitive query/form parameters with "[REDACTED]".
+func redactSensitiveParams(rawQuery string) string {
+	if rawQuery == "" {
+		return ""
+	}
+	sensitiveKeys := map[string]bool{
+		"password": true, "token": true, "secret": true,
+		"api_key": true, "access_token": true, "refresh_token": true,
+	}
+	parts := strings.Split(rawQuery, "&")
+	for i, part := range parts {
+		if eqIdx := strings.IndexByte(part, '='); eqIdx >= 0 {
+			key := strings.ToLower(part[:eqIdx])
+			if sensitiveKeys[key] {
+				parts[i] = part[:eqIdx+1] + "[REDACTED]"
+			}
+		}
+	}
+	return strings.Join(parts, "&")
+}
+
+// responseWriter wraps http.ResponseWriter to capture the status code
+// and implements http.Hijacker for WebSocket support
+type responseWriter struct {
+	http.ResponseWriter
+	statusCode int
+}
+
+func (rw *responseWriter) WriteHeader(code int) {
+	rw.statusCode = code
+	rw.ResponseWriter.WriteHeader(code)
+}
+
+// Hijack implements http.Hijacker to support WebSocket upgrades
+func (rw *responseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	hijacker, ok := rw.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, fmt.Errorf("responseWriter does not implement http.Hijacker")
+	}
+	return hijacker.Hijack()
+}
+
+// recoveryMiddleware recovers from panics and logs them
+func recoveryMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if err := recover(); err != nil {
+				slog.Error("Panic recovered",
+					"error", err,
+					"method", r.Method,
+					"path", r.URL.Path,
+					"remote_addr", r.RemoteAddr)
+
+				// Return 500 error
+				http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+// securityHeadersMiddleware adds security headers to all responses
+func securityHeadersMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Prevent MIME type sniffing
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+
+		// Enable XSS protection
+		w.Header().Set("X-XSS-Protection", "1; mode=block")
+
+		// Prevent clickjacking
+		w.Header().Set("X-Frame-Options", "DENY")
+
+		// Force HTTPS in production
+		if os.Getenv("APP_ENV") == "production" {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
+
+		// Content Security Policy (adjust as needed)
+		// This is a basic CSP - customize based on your needs
+		w.Header().Set("Content-Security-Policy",
+			"default-src 'self'; "+
+				"script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://unpkg.com; "+
+				"style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "+
+				"img-src 'self' data: https:; "+
+				"font-src 'self' data: https://cdn.jsdelivr.net; "+
+				"connect-src 'self' ws: wss: https://cdn.jsdelivr.net https://unpkg.com;")
+
+		next.ServeHTTP(w, r)
+	})
+}
+
+// serveClientLibrary serves the LiveTemplate client JavaScript library.
+func serveClientLibrary(w http.ResponseWriter, r *http.Request) {
+	// Environment override for local development
+	if libPath := os.Getenv("CLIENT_LIB_PATH"); libPath != "" {
+		content, err := os.ReadFile(libPath)
+		if err == nil {
+			w.Header().Set("Content-Type", "application/javascript")
+			w.Write(content)
+			return
+		}
+		slog.Warn("CLIENT_LIB_PATH set but file not found", "path", libPath)
+	}
+
+	// Try local copy (for development/testing)
+	if content, err := os.ReadFile("livetemplate-client.js"); err == nil {
+		w.Header().Set("Content-Type", "application/javascript")
+		w.Write(content)
+		return
+	}
+
+	// Not found locally — CDN is used in templates
+	http.Error(w, "Client library not found locally. Templates load from CDN.", http.StatusNotFound)
+}
+
+// TODO(#247): Replace inline rate limiter with pkg/ratelimit after next release.
+// The inline version is a simplified single-mutex copy; the library adds sharding,
+// eviction logging, configurable sweep/stale intervals, and proper Close().
+
+// ipLimiter tracks a per-IP token bucket and its LRU position.
+type ipLimiter struct {
+	ip       string
+	limiter  *rate.Limiter
+	lastSeen time.Time
+}
+
+// newRateLimiter creates a per-IP rate limiting middleware with LRU eviction.
+// deny is called when a request is rate-limited; pass nil for a default 429 response.
+// A background goroutine cleans up stale entries; it exits when ctx is cancelled.
+func newRateLimiter(ctx context.Context, rps float64, burst, maxIPs int, deny http.HandlerFunc) func(http.Handler) http.Handler {
+	if maxIPs <= 0 {
+		maxIPs = 10000
+	}
+	if burst < 1 {
+		slog.Warn("Rate limit burst clamped to minimum", "configured", burst, "effective", 1)
+		burst = 1
+	}
+	if rps < 0 {
+		slog.Warn("Rate limit RPS clamped to minimum", "configured", rps, "effective", 0)
+		rps = 0
+	}
+	if rps == 0 {
+		slog.Warn("Rate limit RPS is 0 — only burst tokens are allowed, no refill", "burst", burst)
+	}
+	if deny == nil {
+		deny = func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "Too Many Requests", http.StatusTooManyRequests)
+		}
+	}
+
+	var (
+		items = make(map[string]*list.Element)
+		order = list.New()
+		mu    sync.Mutex
+	)
+
+	// Cleanup goroutine removes IPs unseen for 10+ minutes
+	go func() {
+		ticker := time.NewTicker(5 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				mu.Lock()
+				now := time.Now()
+				for e := order.Back(); e != nil; {
+					lim := e.Value.(*ipLimiter)
+					prev := e.Prev()
+					if now.Sub(lim.lastSeen) > 10*time.Minute {
+						order.Remove(e)
+						delete(items, lim.ip)
+					}
+					e = prev
+				}
+				mu.Unlock()
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ip := getClientIP(r)
+			now := time.Now()
+
+			mu.Lock()
+			elem, exists := items[ip]
+			if exists {
+				order.MoveToFront(elem)
+				elem.Value.(*ipLimiter).lastSeen = now
+			} else {
+				// Evict least recently used if at capacity
+				if order.Len() >= maxIPs {
+					back := order.Back()
+					if back != nil {
+						evicted := back.Value.(*ipLimiter)
+						order.Remove(back)
+						delete(items, evicted.ip)
+					}
+				}
+				lim := &ipLimiter{
+					ip:       ip,
+					limiter:  rate.NewLimiter(rate.Limit(rps), burst),
+					lastSeen: now,
+				}
+				elem = order.PushFront(lim)
+				items[ip] = elem
+			}
+			lim := elem.Value.(*ipLimiter).limiter
+			mu.Unlock()
+
+			if !lim.Allow() {
+				deny(w, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// getClientIP extracts the client IP, trusting proxy headers only from private/loopback peers.
+// This is correct when deployed behind a single trusted reverse proxy (nginx, Caddy, cloud LB).
+// In multi-tenant private networks, consider configuring trusted proxy CIDRs explicitly.
+func getClientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+
+	peerIP := net.ParseIP(host)
+	trustedProxy := peerIP != nil && (peerIP.IsLoopback() || peerIP.IsPrivate())
+
+	if trustedProxy {
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			clientIP := xff
+			if i := strings.IndexByte(xff, ','); i >= 0 {
+				clientIP = xff[:i]
+			}
+			if ip := net.ParseIP(strings.TrimSpace(clientIP)); ip != nil {
+				return ip.String()
+			}
+			// Malformed header — fall back to peer IP below
+		}
+		if xri := r.Header.Get("X-Real-IP"); xri != "" {
+			if ip := net.ParseIP(strings.TrimSpace(xri)); ip != nil {
+				return ip.String()
+			}
+		}
+	}
+
+	if peerIP != nil {
+		return peerIP.String()
+	}
+	return host
+}
+
+// getEnvFloat reads an env var as float64, returning defaultVal if unset or invalid.
+func getEnvFloat(key string, defaultVal float64) float64 {
+	if v := os.Getenv(key); v != "" {
+		f, err := strconv.ParseFloat(v, 64)
+		if err != nil {
+			slog.Warn("Invalid float env var, using default", "key", key, "value", v, "default", defaultVal)
+			return defaultVal
+		}
+		return f
+	}
+	return defaultVal
+}
+
+// getEnvInt reads an env var as int, returning defaultVal if unset or invalid.
+func getEnvInt(key string, defaultVal int) int {
+	if v := os.Getenv(key); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			slog.Warn("Invalid int env var, using default", "key", key, "value", v, "default", defaultVal)
+			return defaultVal
+		}
+		return n
+	}
+	return defaultVal
+}
+
+// chainMiddleware composes multiple middlewares into a handler chain.
+// The first middleware is the outermost layer (executed first on request, last on response).
+func chainMiddleware(handler http.Handler, middlewares ...func(http.Handler) http.Handler) http.Handler {
+	for i := len(middlewares) - 1; i >= 0; i-- {
+		handler = middlewares[i](handler)
+	}
+	return handler
+}

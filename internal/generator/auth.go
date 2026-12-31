@@ -6,12 +6,10 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"text/template"
 	"time"
@@ -62,6 +60,7 @@ func GenerateAuth(projectRoot string, authConfig *AuthConfig) error {
 		return fmt.Errorf("failed to load project config: %w", err)
 	}
 	kitName := projectConfig.GetKit()
+	app := ReadApp(projectRoot) // without the new sign-in, which has no route yet
 
 	// Load kit loader
 	kitLoader := kits.DefaultLoader()
@@ -367,28 +366,32 @@ func GenerateAuth(projectRoot string, authConfig *AuthConfig) error {
 			routes = append(routes, optional.route)
 		}
 	}
-	app := ReadAppWithAuth(projectRoot)
-	if findMainGo(projectRoot) != "" {
-		// Before the routes: it gives main.go the variable queries
-		if err := app.updateHome(authConfig); err != nil {
-			fmt.Printf("⚠️  lvt does not change the home page: %v.\n   For a link to the login, write in its template:\n     <a href=\"/auth\">Login</a>\n", err)
-			app = ReadAppWithAuth(projectRoot)
-		}
-	}
-	app.addRoutes(routes...)
-
-	if findMainGo(projectRoot) != "" {
+	const link = "   For a link to the login, write in its template:\n     <a href=\"/auth\">Login</a>\n"
+	if app.addRoutes(routes...) {
 		// Put the resources that the app has behind the sign-in
 		if err := app.protectPages(); err != nil {
 			fmt.Printf("⚠️  Could not put the pages of the app behind the sign-in: %v\n", err)
 		}
-
+		if err := app.updateHome(authConfig); err != nil {
+			fmt.Printf("⚠️  lvt does not change the home page: %v.\n%s", err, link)
+		}
 		// Update existing resource tests to include authentication
 		if err := UpdateResourceTestsForAuth(projectRoot, authConfig); err != nil {
 			fmt.Printf("⚠️  Could not update resource tests for auth: %v\n", err)
 			fmt.Println("   Resource tests may need to be updated manually to authenticate")
 		}
+	} else {
+		if app.unknown == nil {
+			fmt.Println("   Each line without RequireAuth is open for everyone.")
+		}
+		fmt.Println("   The login does not work before these lines are in main.go.")
+		fmt.Println("   The pages that the app has stay as they are. To put one behind the sign-in, write around its handler:")
+		fmt.Printf("     auth.New%sController(queries, nil, \"\").RequireAuth(…)\n", authConfig.StructName)
+		fmt.Println("   The test of such a page then has to sign in first. lvt did not change it.")
+		fmt.Print("   The home page stays as it is too.\n" + link)
+	}
 
+	if findMainGo(projectRoot) != "" {
 		// Register auth in home page
 		if err := RegisterResource(projectRoot, "Auth", "/auth", "auth"); err != nil {
 			fmt.Printf("⚠️  Could not register auth in home page: %v\n", err)
@@ -411,12 +414,9 @@ func GenerateAuth(projectRoot string, authConfig *AuthConfig) error {
 }
 
 // updateHome shows the login on the home page. The controller in home.go gets the auth
-// controller, home.tmpl gets the buttons, and each home.Handler() in main.go gets queries.
-// It changes all of them, or nothing if one of them does not fit.
+// controller, home.tmpl gets the buttons, and home.Handler() in main.go gets queries. It
+// changes all of them, or nothing if one of them does not fit.
 func (a *App) updateHome(authConfig *AuthConfig) (err error) {
-	if a.err != nil {
-		return a.err
-	}
 	homeGo, homeTmpl := filepath.Join(a.root, "app", "home", "home.go"), filepath.Join(a.root, "app", "home", "home.tmpl")
 	handler, takesQueries, err := homeWithLogin(homeGo, authConfig)
 	if err != nil || handler == "" {
@@ -426,19 +426,29 @@ func (a *App) updateHome(authConfig *AuthConfig) (err error) {
 	if err != nil {
 		return err
 	}
-	edits := map[*goFile][]edit{}
-	if !takesQueries {
-		if edits, err = a.homeCalls(authConfig.ModuleName + "/app/home"); err != nil {
-			return err
+	var edits []edit
+	for _, page := range a.pages { // also a second one in a route
+		call := page.call
+		switch {
+		case !strings.HasSuffix(page.pkg, "/app/home"):
+		case takesQueries:
+		case call == nil || len(call.Args) > 0:
+			return errors.New("main.go does not call home.Handler()")
+		case a.homeUser != "":
+			return fmt.Errorf("%s uses home.Handler() too", a.homeUser)
+		default:
+			needs, err := a.needs(call.Pos(), "queries")
+			if err != nil {
+				return err
+			}
+			edits = append(edits, append(needs, edit{a.offset(call.Rparen), a.offset(call.Rparen), "queries"})...)
 		}
 	}
 
 	var u undo
 	defer u.onError(&err)
-	for file := range edits {
-		if err := u.before(file.path); err != nil {
-			return err
-		}
+	if err := u.before(a.mainFile().path); err != nil {
+		return err
 	}
 	for path, src := range map[string]string{homeGo: handler, homeTmpl: tmpl} {
 		if err := u.before(path); err != nil {
@@ -449,79 +459,6 @@ func (a *App) updateHome(authConfig *AuthConfig) (err error) {
 		}
 	}
 	return a.write(edits)
-}
-
-// homeCalls gives each home.Handler() of the app the argument queries. An error means that
-// one of them cannot have it.
-func (a *App) homeCalls(homePath string) (map[*goFile][]edit, error) {
-	edits, mainFiles := map[*goFile][]edit{}, map[string]bool{}
-	for _, file := range a.files {
-		mainFiles[file.path] = true
-		calls := map[ast.Expr]*ast.CallExpr{}
-		var failed error
-		ast.Inspect(file.ast, func(n ast.Node) bool {
-			if call, ok := n.(*ast.CallExpr); ok {
-				calls[call.Fun] = call
-			}
-			sel, ok := n.(*ast.SelectorExpr)
-			if !ok || sel.Sel.Name != "Handler" || a.imported(sel.X) != homePath {
-				return true
-			}
-			call := calls[sel]
-			if call == nil || len(call.Args) > 0 {
-				failed = fmt.Errorf("%s does not call home.Handler()", filepath.Base(file.path))
-				return true
-			}
-			needs, err := a.needs(file, call.Pos(), "queries")
-			if err != nil {
-				failed = err
-			}
-			for _, e := range append(needs, edit{a.offset(call.Rparen), a.offset(call.Rparen), "queries"}) {
-				if !slices.Contains(edits[file], e) { // from a different call
-					edits[file] = append(edits[file], e)
-				}
-			}
-			return true
-		})
-		if failed != nil {
-			return nil, failed
-		}
-	}
-
-	homeDir := filepath.Join(a.root, "app", "home")
-	return edits, filepath.WalkDir(a.root, func(path string, d fs.DirEntry, err error) error {
-		switch {
-		case err != nil: // findSignIn names it
-			if d != nil && d.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		case d.IsDir() && path != a.root && notOfApp(path):
-			return fs.SkipDir
-		case d.IsDir() || !strings.HasSuffix(path, ".go") || mainFiles[path]:
-			return nil
-		}
-		file, _ := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
-		if file == nil {
-			return nil
-		}
-		name, uses := (&goFile{ast: file}).importName(homePath, "home"), false
-		ast.Inspect(file, func(n ast.Node) bool {
-			switch n := n.(type) {
-			case *ast.SelectorExpr:
-				x, ok := n.X.(*ast.Ident)
-				uses = uses || ok && name != "" && x.Name == name && n.Sel.Name == "Handler"
-			case *ast.CallExpr:
-				fn, ok := n.Fun.(*ast.Ident)
-				uses = uses || ok && filepath.Dir(path) == homeDir && fn.Name == "Handler"
-			}
-			return true
-		})
-		if uses {
-			return fmt.Errorf("%s uses home.Handler() too", a.rel(path))
-		}
-		return nil
-	})
 }
 
 // homeWithLogin is home.go with the auth controller and a Mount that reads the user. It is

@@ -2,200 +2,93 @@ package generator
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"go/ast"
-	"go/parser"
-	"go/token"
+	"go/format"
 	"go/types"
-	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"golang.org/x/mod/modfile"
 )
 
-// SignIn is the package of an app that lets a person sign in. It is nil in an app without one.
+// SignIn is the package app/auth of lvt gen auth. An app without it has none.
 type SignIn struct {
-	dir         string
-	path        string // for the import; "" if it is package main
 	name        string // of the package
-	function    bool   // RequireAuth is a function, and not a method
 	constructor string // makes the controller with the method RequireAuth, from (queries, nil, "")
-	main        bool
-	written     bool // by lvt: a test can sign in
+	tested      bool   // a test can sign in
 	config      AuthConfig
 }
 
-var errSignIn = errors.New("lvt cannot use the sign-in of this app. It looks for RequireAuth(http.Handler) http.Handler, as a function or as a method of a controller that lvt can make")
+// cookieName finds the table of the users: its name is in the name of the cookie.
+var cookieName = regexp.MustCompile(`"(\w+)_token"`)
 
-// sessionCookie finds the table of the users: its name is in the name of the cookie.
-var sessionCookie = regexp.MustCompile(`^(\w+)_token$`)
-
-// findSignIn finds the package with RequireAuth. It can stand anywhere in the app, but
-// app/auth comes first if main.go uses it, or if main.go uses no other. An error means that
-// lvt cannot use the sign-in in main.go, or that there can be one in a folder that lvt
-// cannot read.
-func (a *App) findSignIn() (*SignIn, error) {
-	var all, used []*SignIn
-	var unread []string
-	skip := func(at string, err error) {
-		if failed := (*fs.PathError)(nil); errors.As(err, &failed) {
-			at = failed.Path
-		}
-		unread = append(unread, a.rel(at))
-	}
-	imports, seen := map[string]string{filepath.Join(a.root, "app", "auth"): ""}, map[string]bool{}
-	for _, file := range a.files {
-		for _, spec := range file.ast.Imports {
-			if p, err := strconv.Unquote(spec.Path.Value); err == nil && a.localDir(p) != "" {
-				imports[a.localDir(p)] = p
-			}
-		}
-	}
-	read := func(dir string) {
-		if seen[dir] {
-			return
-		}
-		seen[dir] = true
-		s, err := readSignIn(dir)
-		if err != nil {
-			skip(dir, err)
-		}
-		if s == nil {
-			return
-		}
-		s.path = imports[dir]
-		all = append(all, s)
-		if s.main = len(a.files) > 0 && dir == filepath.Dir(a.files[0].path); s.main || s.path != "" {
-			used = append(used, s)
-		}
-	}
-	_ = filepath.WalkDir(a.root, func(dir string, d fs.DirEntry, err error) error {
-		switch {
-		case err != nil:
-			skip(dir, err)
-			return fs.SkipDir
-		case !d.IsDir():
-			return nil
-		case dir != a.root && notOfApp(dir):
-			return fs.SkipDir
-		}
-		read(dir)
-		return nil
-	})
-	for _, dir := range slices.Sorted(maps.Keys(imports)) { // also behind a link, which WalkDir does not follow
-		read(dir)
-	}
-	a.unread = strings.Join(unread, " and ")
-	if len(all) == 0 {
-		if unread != nil {
-			return nil, fmt.Errorf("lvt finds no sign-in, but it cannot read %s. If the sign-in is there, put its RequireAuth around the page", a.unread)
-		}
-		return nil, nil
-	}
-	if i := slices.IndexFunc(all, func(s *SignIn) bool { return s.dir == filepath.Join(a.root, "app", "auth") }); i >= 0 && (all[i].path != "" || len(used) == 0 || a.ownAuth) {
-		used = nil
-		if all[i].path != "" {
-			used = all[i : i+1]
-		}
-		all = all[i : i+1]
-	}
-	switch {
-	case len(used) == 0:
-		return all[0], fmt.Errorf("main.go does not import %s, which has the sign-in", a.rel(all[0].dir))
-	case len(used) > 1:
-		return used[0], errors.New("main.go has more than one sign-in")
-	case !used[0].function && used[0].constructor == "":
-		return used[0], errSignIn
-	}
-	return used[0], nil
+// written is the code of the sign-in that lets a visitor through or not, as lvt writes it
+// now and as lvt v0.10.0 to v0.18.1 wrote it. NAME is a name of the app. What comes after the
+// first lines of RequireAuth is only for a user, so a developer can add to it.
+var written = map[string]*regexp.Regexp{
+	"RequireAuth": body(`{ return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { user, err := c.GetCurrentUser(r) if err != nil { http.Redirect(w, r, "/auth", http.StatusSeeOther) return } REST`),
+	"GetCurrentUser": body(`{ tok := cookie.Get(r, "NAME") if tok == "" { return nil, http.ErrNoCookie } userID, err := c.tokenOwner(tok, "session") `+readUser+`userID) `+giveUser,
+		`{ tok := cookie.Get(r, "NAME") if tok == "" { return nil, http.ErrNoCookie } userToken`+readToken+`return nil, err } `+strings.TrimPrefix(readUser, noUser)+`userToken.NAME) `+giveUser),
+	"tokenOwner": body(`{ row` + readToken + `return "", err } if row.Context != kind { return "", sql.ErrNoRows } return row.NAME, nil }`),
 }
 
-// notOfApp reports whether a folder in an app has no packages of the app.
-func notOfApp(dir string) bool {
-	_, nested := os.Stat(filepath.Join(dir, "go.mod"))
-	name := filepath.Base(dir)
-	return nested == nil || name == "vendor" || name == "testdata" || name == "node_modules" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
+const (
+	noUser    = `if err != nil { return nil, err } `
+	readUser  = noUser + `user, err := c.queries.NAME(context.Background(), `
+	readToken = `, err := c.queries.NAME(context.Background(), models.NAME{ Token: tok, ExpiresAt: sql.NullTime{Time: time.Now(), Valid: true}, }) if err != nil { `
+	giveUser  = noUser + `return &user, nil }`
+)
+
+func body(texts ...string) *regexp.Regexp {
+	for i, text := range texts {
+		texts[i] = strings.NewReplacer("NAME", `\w+`, "REST", ".*").Replace(regexp.QuoteMeta(text))
+	}
+	return regexp.MustCompile("^(" + strings.Join(texts, "|") + ")$")
 }
 
-// rel is a folder of the app, relative to its root.
-func (a *App) rel(dir string) string {
-	rel, err := filepath.Rel(a.root, dir)
-	if err != nil {
-		return dir
-	}
-	return filepath.ToSlash(rel)
-}
-
-// SignInPackage says which RequireAuth lvt uses, or "".
-func (a *App) SignInPackage() string {
-	if a.signIn == nil || a.noSign != nil {
-		return ""
-	}
-	from := "RequireAuth is from " + a.rel(a.signIn.dir)
-	if note := a.UnreadNote(); note != "" {
-		from += ". " + note
-	}
-	return from
-}
-
-// UnreadNote names what lvt cannot read, if the sign-in can be there, or "". An app that
-// uses app/auth has its sign-in, if lvt can read RequireAuth there.
-func (a *App) UnreadNote() string {
-	if a.unread == "" || a.signIn == nil || a.noSign == nil && a.signIn.dir == filepath.Join(a.root, "app", "auth") {
-		return ""
-	}
-	return fmt.Sprintf("lvt cannot read %s. If the sign-in is there, use its RequireAuth", a.unread)
-}
-
-// readSignIn reads the Go files of a folder. It returns nil if they have no sign-in. With an
-// error it has read the other files.
-func readSignIn(dir string) (*SignIn, error) {
-	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
-	if err != nil {
-		return nil, err
-	}
-	s := &SignIn{dir: dir, config: AuthConfig{TableName: "users"}}
-	found, controller, constructors := false, "", map[string]string{}
-	var unread error
+// readSignIn reads app/auth. The error says what is not as lvt writes it.
+func (a *App) readSignIn() (*SignIn, error) {
+	s := &SignIn{config: AuthConfig{TableName: "users"}}
+	found, reads, controller, constructors := false, false, "", map[string]string{}
+	var changed error
+	paths, _ := filepath.Glob(filepath.Join(a.root, "app", "auth", "*.go"))
 	for _, p := range paths {
-		if strings.HasSuffix(p, "_test.go") || strings.HasPrefix(filepath.Base(p), ".") {
+		if strings.HasSuffix(p, "_test.go") {
 			continue
 		}
-		src, err := os.ReadFile(p)
+		file, err := a.parse(p)
 		if err != nil {
-			unread = err
+			src, _ := os.ReadFile(p)
+			found, changed = found || strings.Contains(string(src), "RequireAuth"), err
 			continue
 		}
-		// The parser also returns the readable part of a file with an error.
-		file, err := parser.ParseFile(token.NewFileSet(), p, src, parser.SkipObjectResolution)
-		if err != nil && bytes.Contains(src, []byte("RequireAuth")) {
-			found = true
-		}
-		if file == nil {
-			continue
-		}
-		s.name = file.Name.Name
-		for _, decl := range file.Decls {
+		s.name = file.ast.Name.Name
+		for _, decl := range file.ast.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok {
 				continue
 			}
 			params, results := typesOf(fn.Type.Params), typesOf(fn.Type.Results)
 			switch fn.Name.Name {
-			case "RequireAuth":
+			case "RequireAuth", "RequireConfirmed":
 				found = true
-				if slices.Equal(params, []string{"http.Handler"}) && slices.Equal(results, params) {
-					s.function = fn.Recv == nil
-					if fn.Recv != nil {
-						controller = typesOf(fn.Recv)[0]
-					}
+				fits := fn.Recv != nil && slices.Equal(params, []string{"http.Handler"}) && slices.Equal(results, params)
+				if fits && fn.Name.Name == "RequireAuth" {
+					controller = typesOf(fn.Recv)[0]
+				}
+				if !fits || !written["RequireAuth"].MatchString(a.words(fn.Body)) {
+					changed = a.at(fn, "has a "+fn.Name.Name+" that lvt did not write")
+				}
+			case "GetCurrentUser", "tokenOwner":
+				reads = reads || fn.Name.Name == "GetCurrentUser"
+				if !written[fn.Name.Name].MatchString(a.words(fn.Body)) {
+					changed = a.at(fn, "has a "+fn.Name.Name+" that lvt did not write")
 				}
 			case "LogoutHandler":
 				found = true
@@ -204,16 +97,16 @@ func readSignIn(dir string) (*SignIn, error) {
 			case "ConfirmEmailHandler":
 				s.config.EnableEmailConfirm = true
 			}
-			if fn.Recv == nil && fn.Name.IsExported() && len(results) == 1 && importsEmail(file) &&
+			if fn.Recv == nil && len(results) == 1 && file.importName("github.com/livetemplate/lvt/pkg/email", "email") == "email" &&
 				slices.Equal(params, []string{"*models.Queries", "email.EmailSender", "string"}) {
 				constructors[results[0]] = fn.Name.Name
 			}
 		}
-		ast.Inspect(file, func(n ast.Node) bool {
+		ast.Inspect(file.ast, func(n ast.Node) bool {
 			if call, ok := n.(*ast.CallExpr); ok && len(call.Args) == 2 && types.ExprString(call.Fun) == "cookie.Get" {
 				if lit, ok := call.Args[1].(*ast.BasicLit); ok {
-					if table := sessionCookie.FindStringSubmatch(strings.Trim(lit.Value, `"`)); table != nil {
-						s.config.TableName, s.written = table[1], true
+					if table := cookieName.FindStringSubmatch(lit.Value); table != nil {
+						s.config.TableName, s.tested = table[1], true
 					}
 				}
 			}
@@ -221,19 +114,23 @@ func readSignIn(dir string) (*SignIn, error) {
 		})
 	}
 	if !found {
-		return nil, unread
+		return nil, changed
 	}
-	if controller != "" {
-		s.constructor = constructors[controller]
+	if !reads && changed == nil {
+		changed = errors.New("app/auth has no GetCurrentUser")
 	}
-	return s, unread
+	s.constructor = constructors[controller]
+	if s.constructor == "" && changed == nil {
+		changed = errors.New("app/auth has no function that makes the controller of RequireAuth from (*models.Queries, email.EmailSender, string)")
+	}
+	return s, changed
 }
 
-// importsEmail: only the sender of lvt can be nil for sure.
-func importsEmail(file *ast.File) bool {
-	return slices.ContainsFunc(file.Imports, func(spec *ast.ImportSpec) bool {
-		return spec.Name == nil && spec.Path.Value == `"github.com/livetemplate/lvt/pkg/email"`
-	})
+// words is the code of a function without its comments and lines.
+func (a *App) words(body *ast.BlockStmt) string {
+	var code bytes.Buffer
+	_ = format.Node(&code, a.fset, body)
+	return strings.Join(strings.Fields(code.String()), " ")
 }
 
 // typesOf gives the type of each parameter.
@@ -249,107 +146,49 @@ func typesOf(list *ast.FieldList) []string {
 	return all
 }
 
-// isGuard reports whether call lets only signed-in users through to its argument.
-func (s *SignIn) isGuard(a *App, call *ast.CallExpr) bool {
-	if s == nil || len(call.Args) != 1 {
-		return false
-	}
-	if id, ok := call.Fun.(*ast.Ident); ok {
-		return s.main && s.function && id.Name == "RequireAuth" && a.funcs[a.info.Uses[id]] != nil
-	}
+// isGuard reports whether call lets only signed-in users through to its argument. The
+// controller can be in a variable, as an older lvt wrote it.
+func (a *App) isGuard(call *ast.CallExpr) bool {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "RequireAuth" && sel.Sel.Name != "RequireConfirmed" {
+	if !ok || a.signIn == nil || len(call.Args) != 1 || !isGuardName(sel.Sel.Name) {
 		return false
-	}
-	if s.main {
-		method := a.info.Selections[sel]
-		return method != nil && method.Obj().Pkg() == a.pkg
-	}
-	if s.path == "" {
-		return false
-	}
-	if a.imported(sel.X) == s.path {
-		return s.function
 	}
 	made := sel.X
-	for range 20 { // steps through variables
-		id, ok := made.(*ast.Ident)
-		if !ok {
-			break
-		}
-		values := a.values[a.info.ObjectOf(id)]
-		if len(values) != 1 || values[0] == nil {
-			return false
-		}
-		made = values[0]
-	}
-	if call, ok := made.(*ast.CallExpr); ok {
-		if maker, ok := call.Fun.(*ast.SelectorExpr); ok {
-			return a.imported(maker.X) == s.path
+	if id, ok := made.(*ast.Ident); ok {
+		if values := a.values[a.info.ObjectOf(id)]; len(values) == 1 {
+			made = values[0]
 		}
 	}
-	return false
+	maker, ok := made.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	name, ok := maker.Fun.(*ast.SelectorExpr)
+	return ok && name.Sel.Name == a.signIn.constructor && a.isAuth(a.imported(name.X))
 }
 
-// guardAt is the code that puts a handler behind the sign-in at a place of main.go, up to
-// the bracket. Each use makes a controller of its own: a line with it can stand anywhere,
-// and main.go still compiles without it.
-func (a *App) guardAt(file *goFile, at token.Pos) (string, error) {
-	s := a.signIn
-	if a.noSign != nil {
-		return "", a.noSign
-	}
-	if s.main {
-		return "RequireAuth", nil
-	}
-	name := a.nameAt(file, at, s.path, s.name)
-	if name == "" {
-		return "", fmt.Errorf("%s has a different meaning for the name %s", filepath.Base(file.path), s.name)
-	}
-	return s.guard(name), nil
-}
-
-func (s *SignIn) guard(name string) string {
-	if s.function {
-		return name + ".RequireAuth"
-	}
-	return fmt.Sprintf(`%s.%s(queries, nil, "").RequireAuth`, name, s.constructor)
-}
-
-// guardToPrint is guardAt for a line that the developer writes.
-func (a *App) guardToPrint() string {
-	switch s := a.signIn; {
-	case !s.function && s.constructor == "":
+// guard is the code that puts a handler behind the sign-in, up to the bracket. Each use makes
+// a controller of its own: a line with it can stand anywhere, and main.go still compiles
+// without it.
+func (a *App) guard() string {
+	if a.signIn.constructor == "" {
 		return "authController.RequireAuth"
-	case s.main:
-		return "RequireAuth"
-	case len(a.files) == 0: // lvt cannot read main.go
-		return s.guard(s.name)
-	default:
-		return s.guard(a.files[0].signInName(s))
 	}
+	name := a.signIn.name
+	if len(a.files) > 0 {
+		name = cmp.Or(a.files[0].importName(a.authPath(), name), name)
+	}
+	return fmt.Sprintf(`%s.%s(queries, nil, "").RequireAuth`, name, a.signIn.constructor)
 }
 
-func (f *goFile) signInName(s *SignIn) string {
-	if name := f.importName(s.path, s.name); name != "" {
-		return name
+// authPath is the import path of app/auth in main.go, or "".
+func (a *App) authPath() string {
+	for _, spec := range a.files[0].ast.Imports {
+		if a.isAuth(importOf(spec)) {
+			return importOf(spec)
+		}
 	}
-	return s.name
-}
-
-// SignInNote says why lvt cannot use the sign-in, or that it may have missed one, or "".
-func (a *App) SignInNote() string {
-	if a.noSign == nil {
-		return ""
-	}
-	note := a.noSign.Error()
-	if s := a.signIn; s != nil && !s.function && s.constructor == "" {
-		note += ". In the lines to write, authController is your controller with the method RequireAuth"
-	}
-	if unread := a.UnreadNote(); unread != "" {
-		note += ". " + unread
-	}
-	return note
+	return ""
 }
 
 // signInTest makes the test of a new page sign in. The page can be open for now, and
@@ -358,7 +197,7 @@ func (a *App) signInTest(testPath string, needsLogin bool) {
 	if a.signIn == nil {
 		return
 	}
-	if !a.signIn.written {
+	if !a.signIn.tested {
 		if needsLogin {
 			fmt.Printf("⚠️  The test %s does not sign in, because lvt did not write the sign-in of this app. Add your login to it.\n", filepath.Base(testPath))
 		}
@@ -388,8 +227,11 @@ func resourceRoutes(pkg, moduleName, args string, detailPages, protected bool) [
 // UploadRoutes are the lines for main.go of a resource with file uploads. The sign-in is
 // also for the files. If main.go has a route for /uploads/, there is no second one.
 func (a *App) UploadRoutes(pkg string, detailPages bool) []string {
-	files := RouteInfo{Path: "/uploads/", HandlerCall: `http.StripPrefix("/uploads/", store.FileServer())`, Protected: a.HasSignIn()}
-	lines := []string{`store := storage.NewLocalStore("uploads", "/uploads")`}
+	files := RouteInfo{Path: "/uploads/", HandlerCall: a.HTTPName() + `.StripPrefix("/uploads/", store.FileServer())`, Protected: a.HasSignIn()}
+	var lines []string
+	if !a.HasStore() {
+		lines = append(lines, `store := storage.NewLocalStore("uploads", "/uploads")`)
+	}
 	if !a.HasUploads() {
 		lines = append(lines, a.lineToPrint(files))
 	}
@@ -397,6 +239,17 @@ func (a *App) UploadRoutes(pkg string, detailPages bool) []string {
 		lines = append(lines, a.lineToPrint(route))
 	}
 	return lines
+}
+
+// HasStore reports whether main() has the variable store of a resource with file uploads.
+func (a *App) HasStore() bool {
+	for obj, values := range a.values {
+		call, _ := values[0].(*ast.CallExpr)
+		if call != nil && obj.Name() == "store" && obj.Parent() == a.pkg.Scope().Innermost(a.main.Body.Lbrace+1) && strings.HasSuffix(types.ExprString(call.Fun), ".NewLocalStore") {
+			return true
+		}
+	}
+	return false
 }
 
 // modulePath is the module name in go.mod, or "".

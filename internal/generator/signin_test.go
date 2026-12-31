@@ -53,7 +53,10 @@ func TestGenerateResource_SignIn(t *testing.T) {
 		},
 		"another import name": {
 			auth: &AuthConfig{},
-			edit: replace(mainGo, `"testapp/app/auth"`, `login "testapp/app/auth"`),
+			edit: func(t *testing.T, root string) {
+				replace(mainGo, "auth.", "login.")(t, root)
+				replace(mainGo, `"testapp/app/auth"`, `login "testapp/app/auth"`)(t, root)
+			},
 			want: []string{strings.Replace(list, "auth.", "login.", 1), strings.Replace(detail, "auth.", "login.", 1)},
 		},
 		"another controller name": {
@@ -65,11 +68,13 @@ func TestGenerateResource_SignIn(t *testing.T) {
 			edit: replace(mainGo, "\thttp.ListenAndServe", "\thttp.Handle(\"/posts\", posts.Handler(queries))\n\thttp.ListenAndServe"),
 			want: []string{`http.Handle("/posts", posts.Handler(queries))`, detail},
 		},
-		"no place for routes":      {auth: &AuthConfig{}, edit: replace(mainGo, "// TODO: Add routes here", "")},
-		"no import of the sign-in": {auth: &AuthConfig{}, edit: replace(mainGo, `"testapp/app/auth"`, "")},
-		"a changed constructor":    {auth: &AuthConfig{}, edit: replace(authGo, "baseURL string) *UserController", "baseURL string, trial bool) *UserController")},
-		"a changed RequireAuth":    {auth: &AuthConfig{}, edit: replace("app/auth/middleware.go", "RequireAuth(next", "RequireAuth(role string, next")},
-		"RequireAuth has gone":     {auth: &AuthConfig{}, edit: replace("app/auth/middleware.go", "RequireAuth(", "Guard(")},
+		"no TODO":                   {auth: &AuthConfig{}, edit: replace(mainGo, "// TODO: Add routes here", ""), want: []string{list, detail}},
+		"no route for the login":    {auth: &AuthConfig{}, edit: replace(mainGo, `http.Handle("/auth", auth.Handler(queries))`, "")},
+		"RequireAuth lets some in":  {auth: &AuthConfig{}, edit: replace("app/auth/middleware.go", "user, err := c.GetCurrentUser(r)\n", "if trial {\n\t\t\tnext.ServeHTTP(w, r)\n\t\t}\n\t\tuser, err := c.GetCurrentUser(r)\n")},
+		"RequireAuth asks for more": {auth: &AuthConfig{}, edit: replace("app/auth/middleware.go", "\t\t// Store user in context for downstream handlers\n", "\t\tif !user.IsAdmin { // mine\n\t\t\treturn\n\t\t}\n"), want: []string{list, detail}},
+		"a changed constructor":     {auth: &AuthConfig{}, edit: replace(authGo, "baseURL string) *UserController", "baseURL string, trial bool) *UserController")},
+		"a changed RequireAuth":     {auth: &AuthConfig{}, edit: replace("app/auth/middleware.go", "RequireAuth(next", "RequireAuth(role string, next")},
+		"RequireAuth has gone":      {auth: &AuthConfig{}, edit: replace("app/auth/middleware.go", "RequireAuth(", "Guard(")},
 		"files that do not read": {auth: &AuthConfig{}, noLogin: true, edit: func(t *testing.T, root string) {
 			replace(authGo, "package auth", "package")(t, root)
 			replace("app/auth/middleware.go", "package auth", "package")(t, root)

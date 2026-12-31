@@ -612,7 +612,7 @@ func findMainGo(basePath string) string {
 		if err != nil {
 			continue
 		}
-		if bytes.Contains(src, []byte("TODO: Add routes here")) {
+		if bytes.Contains(src, []byte(todo)) {
 			return mainGoPath
 		}
 		first = cmp.Or(first, mainGoPath)

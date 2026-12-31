@@ -606,7 +606,7 @@ lvt migration up
 sqlc generate
 ```
 
-lvt adds the routes of the login to `main.go`. It puts `RequireAuth` around the routes of all resources and of their files in `/uploads/`. Then it prints who can open each page. The home page, a page from `lvt gen view` and an API stay open. A handler of your own outside `app/` stays open too, for example a payment webhook in `internal/webhook`. lvt prints the line that protects it. For a resource that you add later, see [Pages in an App with a Sign-in](#pages-in-an-app-with-a-sign-in).
+lvt adds the routes of the login to `main.go`, if it [knows the routes of the app](#when-lvt-changes-maingo). It puts `RequireAuth` around the routes of all resources and of their files in `/uploads/`. Then it prints who can open each page. The home page, a page from `lvt gen view` and an API stay open. A handler of your own outside `app/` stays open too, for example a payment webhook in `internal/webhook`. lvt prints the line that protects it. For a resource that you add later, see [Pages in an App with a Sign-in](#pages-in-an-app-with-a-sign-in).
 
 The home page gets buttons for the login and the logout. If you changed `app/home/home.go` or the calls of `home.Handler()` too much for this, lvt leaves them as they are and prints a link to the login.
 
@@ -621,7 +621,7 @@ When you generate a resource or view, `lvt` automatically:
    )
    ```
 
-2. **Injects the route** after the TODO comment:
+2. **Injects the route** after the TODO comment, or after the last route if you removed the comment:
    ```go
    // TODO: Add routes here
    http.Handle("/users", users.Handler(queries))  // ← Auto-added
@@ -629,7 +629,31 @@ When you generate a resource or view, `lvt` automatically:
 
 3. **Never writes over a page** - A second run with the same name stops, because `app/<name>` exists. Only `lvt gen view home` takes the place of the first home page
 
-This eliminates the manual step of wiring up routes, making the development workflow smoother. Routes are inserted in the order you generate them, right after the TODO marker.
+This eliminates the manual step of wiring up routes, making the development workflow smoother. Each new route goes to the top, right after the TODO marker.
+
+lvt changes `main.go` only while it knows all routes of your app. If not, it changes nothing there and prints the lines for you to add. See [When lvt Changes main.go](#when-lvt-changes-maingo).
+
+## When lvt Changes main.go
+
+lvt adds routes, and says who can open a page, as long as the routes stand in `main.go` the way lvt writes them:
+
+- **One mux and one server.** The mux is `http.DefaultServeMux` or one `http.NewServeMux()` in a variable of `main()`. You can put your own middleware around it.
+- **Each route is a line of its own in `main()`.** Its path is a constant text, and it is not in a loop, a condition or a different function.
+- **Only `main()` uses the mux.** You do not give it to a function or a package. `api.RegisterRoutes` is the exception.
+- **No other package has routes.** A router such as chi or gorilla/mux, a second mux, or an import of `net/http/pprof` with the default mux is too much. `pprof` adds its own pages to that mux.
+- **The sign-in is `app/auth`, and lvt can read all code of the app.** You can add checks to `RequireAuth` after its first lines.
+
+You can change everything else: add routes for your own handlers, middleware, background jobs, functions and other packages.
+
+In a different app, the commands still write all other files. They change nothing in `main.go` and on the home page. They print the lines to add, and the first place that lvt does not know:
+
+```
+⚠️  lvt added no route for /posts: it does not know all routes of this app, because cmd/myapp/main.go:85 is a second server.
+   Import "myapp/app/posts" and write in main.go:
+     http.Handle("/posts", auth.NewUserController(queries, nil, "").RequireAuth(posts.Handler(queries)))
+```
+
+lvt does not say who can open the pages of such an app. Each line without `RequireAuth` is open for everyone. After `lvt gen auth`, the login works when its lines are in `main.go`, and your existing pages stay as they are.
 
 ## Pages in an App with a Sign-in
 
@@ -655,15 +679,7 @@ A resource with `--edit-mode page` has two lines, for `/posts` and for `/posts/`
 | `lvt gen view` | everyone. lvt prints the line that protects the page |
 | `lvt gen api` | everyone. Add your own check, because `RequireAuth` answers with the login page |
 
-If lvt cannot protect a new resource, it adds no route and prints the lines for `main.go`. This happens in these cases:
-
-- `main.go` has no line `TODO: Add routes here`, or no variable `queries` before this line.
-- lvt cannot tell which mux the app serves. Two muxes can both have pages, or the pages can be on a router that lvt does not know, such as chi.
-- You changed the parameters of `RequireAuth` or of `NewUserController`.
-
-The sign-in can be in any package of the app. If you write it by hand, name its function `RequireAuth(next http.Handler) http.Handler` and import the package in `main.go`. The generated test of a resource then needs your login. If `main.go` uses `app/auth`, or if it uses no other sign-in, lvt takes `app/auth`. `lvt gen resource` prints the package whose `RequireAuth` it uses.
-
-If lvt cannot read a folder and finds no sign-in, it names the folder and says that everyone can open the page. It also names the folder if it uses a sign-in outside `app/auth`.
+This is for an app whose routes lvt knows. For all others, see [When lvt Changes main.go](#when-lvt-changes-maingo).
 
 For a page behind a check of your own, lvt says that it cannot tell who can open it.
 

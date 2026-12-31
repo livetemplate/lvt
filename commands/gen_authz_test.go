@@ -109,11 +109,11 @@ func TestGenAuthz_Refused(t *testing.T) {
 
 var postsWithAuthz = []string{"resource", "posts", "title:string", "--with-authz", "--skip-validation"}
 
-func newTestApp(t *testing.T) string {
+func newTestApp(t *testing.T, flags ...string) string {
 	t.Helper()
 	appDir := filepath.Join(t.TempDir(), "testapp")
 	t.Chdir(filepath.Dir(appDir))
-	if err := New([]string{"testapp"}); err != nil {
+	if err := New(append([]string{"testapp"}, flags...)); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(appDir)

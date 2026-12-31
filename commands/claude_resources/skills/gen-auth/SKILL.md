@@ -203,7 +203,7 @@ Then WAIT for user response before running commands.
   - If build fails, diagnose and fix issues
 
 - [ ] **Step 11:** Show the user which pages need a login
-  - Read what `lvt gen auth` printed. It names the pages behind the login and the open ones
+  - Read what `lvt gen auth` printed. It names the pages behind the login and the open ones, or prints the lines that you must add to main.go
   - Name each page and each API that is open to everyone
   - Show how to protect a page (see Routes and Protected Pages)
 
@@ -333,6 +333,12 @@ Then WAIT for user response before running commands.
 ## Routes and Protected Pages
 
 `lvt gen auth` adds the routes of the login to main.go, for example `/auth` and `/auth/logout`. It also puts `RequireAuth` around the routes of all resources and of their files in `/uploads/`. It asks nothing, and prints who can open each page. A handler outside `app/`, such as a webhook, stays open.
+
+lvt does this only if it knows all routes of the app: one mux, one server, and each route a line of its own in `main()` with a constant path. In a different app, for example with chi or a route in a loop, it changes nothing in main.go and on the home page. It names the first place that it does not know and prints the lines to add. Then do this:
+
+1. Add the printed lines to main.go. The login does not work before that.
+2. Put `RequireAuth` around each page that needs a login, as in the example below. lvt does not do it.
+3. Tell the user which pages stay open. Each line without `RequireAuth` is open for everyone, and lvt says nothing about it.
 
 A resource that you add later with `lvt gen resource` is behind the login too:
 
@@ -543,7 +549,7 @@ go build ./cmd/myapp
 
 ### Issue 4: Auth routes return 404
 
-**Why it's wrong:** main.go has no auth routes. lvt adds them only if main.go has the line `TODO: Add routes here`
+**Why it's wrong:** main.go has no auth routes. lvt adds them only if it knows all routes of the app (see Routes and Protected Pages)
 
 **Fix:** Write the lines that `lvt gen auth` printed, or the main one:
 ```go
@@ -646,6 +652,8 @@ After successful auth generation, provide:
   - database/queries.sql
 
 🔒 Each route with RequireAuth in main.go needs a login. A resource that you add later needs it too.
+(If lvt printed lines for main.go, write this in place of the line above:)
+⚠️ You must add these lines to main.go. The login does not work before that, and each line without RequireAuth is open for everyone.
 
 🚀 Next steps:
   1. Run migrations:
@@ -754,7 +762,7 @@ ALTER TABLE users ADD COLUMN avatar_url TEXT;
 
 ## Notes
 
-- lvt adds the auth routes to main.go
+- lvt adds the auth routes to main.go, or prints them (see Routes and Protected Pages)
 - Email sender must be configured for magic links, email confirm, and password reset
 - CSRF protection is enabled by default - include token in all forms
 - Sessions are stored in database (not cookies) for security

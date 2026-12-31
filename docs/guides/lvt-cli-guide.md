@@ -368,6 +368,8 @@ sqlc generate
 
 lvt adds the routes of the login to `main.go` and puts `RequireAuth` around the routes of all resources. A handler of your own outside `app/` stays open. Then lvt prints who can open each page. For pages that you add later, see [Pages in an App with a Sign-in](../../README.md#pages-in-an-app-with-a-sign-in).
 
+lvt does this only if it knows all routes of the app. In an app with chi, a second server or a route in a loop, it prints the lines for `main.go` and changes nothing there. See [When lvt Changes main.go](../../README.md#when-lvt-changes-maingo).
+
 **Customizing CSS Framework:**
 
 The generated auth templates use Tailwind CSS by default. To use a different CSS framework (Bulma, Pico, or plain HTML), see the [Auth Customization Guide](./auth-customization.md) for complete examples and instructions.

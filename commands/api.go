@@ -108,18 +108,15 @@ func GenAPI(args []string) error {
 	fmt.Printf("  PUT    /api/v1/%s/{id}   Update\n", resourceNameLower)
 	fmt.Printf("  DELETE /api/v1/%s/{id}   Delete\n", resourceNameLower)
 	fmt.Println()
-	if app := generator.ReadApp(basePath); app.SaysAccess() {
-		fmt.Println("⚠️  Everyone can read, change and delete through these endpoints, also without a login.")
+	if app := generator.ReadApp(basePath); app.HasSignIn() {
+		if app.Unknown() == nil {
+			fmt.Println("⚠️  Everyone can read, change and delete through these endpoints, also without a login.")
+		}
 		fmt.Println("   RequireAuth is for pages: it sends a program to the login page. Put a check of your own")
 		fmt.Printf("   around the API in main.go, in place of api.RegisterRoutes(%s, queries):\n", app.APIMux())
-		fmt.Println("     apiMux := http.NewServeMux()")
+		fmt.Printf("     apiMux := %s.NewServeMux()\n", app.HTTPName())
 		fmt.Println("     api.RegisterRoutes(apiMux, queries)")
 		fmt.Printf("     %s.Handle(\"/api/\", yourCheck(apiMux))\n", app.MuxName())
-		if !app.HasSignIn() {
-			fmt.Printf("   %s.\n", app.SignInNote())
-		} else if note := app.UnreadNote(); note != "" {
-			fmt.Printf("   %s.\n", note)
-		}
 		fmt.Println()
 	}
 	fmt.Println("Next steps:")
