@@ -17,7 +17,7 @@ import (
 	"golang.org/x/text/language"
 )
 
-func GenerateResource(basePath, moduleName, resourceName string, fields []parser.Field, kitName, cssFramework, styles, paginationMode string, pageSize int, editMode, parentResource string, withAuthz, searchable bool) error {
+func GenerateResource(basePath, moduleName, resourceName string, fields []parser.Field, kitName, cssFramework, styles, paginationMode string, pageSize int, editMode, parentResource string, withAuthz, searchable bool) (err error) {
 	// Defaults
 	if kitName == "" {
 		kitName = "multi"
@@ -144,16 +144,18 @@ func GenerateResource(basePath, moduleName, resourceName string, fields []parser
 
 	// Create resource directory
 	resourceDir := filepath.Join(basePath, "app", resourceNameLower)
-	if err := os.MkdirAll(resourceDir, 0755); err != nil {
+	u := &undo{}
+	defer u.onError(&err)
+	if err := u.mkdir(resourceDir); err != nil {
 		return fmt.Errorf("failed to create resource directory: %w", err)
 	}
 
 	// Embedded mode uses different templates and skips route/home injection
 	if data.IsEmbedded {
-		return generateEmbeddedResource(basePath, resourceDir, resourceNameLower, tableName, data, parent, kitLoader, kitName, kit)
+		return generateEmbeddedResource(u, basePath, resourceDir, resourceNameLower, tableName, data, parent, kitLoader, kitName, kit)
 	}
 
-	return generateStandaloneResource(basePath, resourceDir, resourceNameLower, tableName, moduleName, editMode, appMode, data, kitLoader, kitName, kit)
+	return generateStandaloneResource(u, basePath, resourceDir, resourceNameLower, tableName, moduleName, editMode, appMode, data, kitLoader, kitName, kit)
 }
 
 // isNewPackage stops lvt before it writes over a page of the app, or into the package of
@@ -168,7 +170,7 @@ func isNewPackage(basePath, name string) error {
 	return nil
 }
 
-func generateEmbeddedResource(basePath, resourceDir, resourceNameLower, tableName string, data ResourceData, parent map[string]string, kitLoader *kits.KitLoader, kitName string, kit *kits.KitInfo) error {
+func generateEmbeddedResource(u *undo, basePath, resourceDir, resourceNameLower, tableName string, data ResourceData, parent map[string]string, kitLoader *kits.KitLoader, kitName string, kit *kits.KitInfo) error {
 	// Load embedded-specific templates
 	handlerTmpl, err := kitLoader.LoadKitTemplate(kitName, "resource/embedded_handler.go.tmpl")
 	if err != nil {
@@ -198,13 +200,13 @@ func generateEmbeddedResource(basePath, resourceDir, resourceNameLower, tableNam
 	}
 
 	// Generate embedded handler
-	if err := generateFile(string(handlerTmpl), data, filepath.Join(resourceDir, resourceNameLower+".go"), kit); err != nil {
+	if err := u.generate(string(handlerTmpl), data, filepath.Join(resourceDir, resourceNameLower+".go"), kit); err != nil {
 		return fmt.Errorf("failed to generate embedded handler: %w", err)
 	}
 
 	// Generate embedded template
 	tmplPath := filepath.Join(resourceDir, resourceNameLower+".tmpl")
-	if err := generateFile(string(templateTmpl), data, tmplPath, kit); err != nil {
+	if err := u.generate(string(templateTmpl), data, tmplPath, kit); err != nil {
 		return fmt.Errorf("failed to generate embedded template: %w", err)
 	}
 	if err := ValidateTemplate(tmplPath); err != nil {
@@ -214,7 +216,7 @@ func generateEmbeddedResource(basePath, resourceDir, resourceNameLower, tableNam
 	// Generate migration
 	dbDir := filepath.Join(basePath, "database")
 	migrationsDir := filepath.Join(dbDir, "migrations")
-	if err := os.MkdirAll(migrationsDir, 0755); err != nil {
+	if err := u.mkdir(migrationsDir); err != nil {
 		return fmt.Errorf("failed to create migrations directory: %w", err)
 	}
 	timestamp := time.Now()
@@ -228,21 +230,24 @@ func generateEmbeddedResource(basePath, resourceDir, resourceNameLower, tableNam
 		}
 		timestamp = timestamp.Add(1 * time.Second)
 	}
-	if err := generateFile(string(migrationTmpl), data, migrationPath, kit); err != nil {
+	if err := u.generate(string(migrationTmpl), data, migrationPath, kit); err != nil {
 		return fmt.Errorf("failed to generate migration: %w", err)
 	}
 
 	// Append to schema.sql
-	if err := appendToFile(string(schemaTmpl), data, filepath.Join(dbDir, "schema.sql"), "\n", kit); err != nil {
+	if err := u.appendTo(string(schemaTmpl), data, filepath.Join(dbDir, "schema.sql"), kit); err != nil {
 		return fmt.Errorf("failed to append to schema: %w", err)
 	}
 
 	// Append to queries.sql (embedded queries include filtered-by-parent)
-	if err := appendToFile(string(queriesTmpl), data, filepath.Join(dbDir, "queries.sql"), "\n", kit); err != nil {
+	if err := u.appendTo(string(queriesTmpl), data, filepath.Join(dbDir, "queries.sql"), kit); err != nil {
 		return fmt.Errorf("failed to append to queries: %w", err)
 	}
 
 	for path, src := range parent {
+		if err := u.before(path); err != nil {
+			return fmt.Errorf("failed to read the parent: %w", err)
+		}
 		if err := os.WriteFile(path, []byte(src), 0644); err != nil {
 			return fmt.Errorf("failed to write the parent: %w", err)
 		}
@@ -252,7 +257,7 @@ func generateEmbeddedResource(basePath, resourceDir, resourceNameLower, tableNam
 	return nil
 }
 
-func generateStandaloneResource(basePath, resourceDir, resourceNameLower, tableName, moduleName, editMode, appMode string, data ResourceData, kitLoader *kits.KitLoader, kitName string, kit *kits.KitInfo) error {
+func generateStandaloneResource(u *undo, basePath, resourceDir, resourceNameLower, tableName, moduleName, editMode, appMode string, data ResourceData, kitLoader *kits.KitLoader, kitName string, kit *kits.KitInfo) error {
 	// Read templates using kit loader (checks project kits, user kits, then embedded)
 	handlerTmpl, err := kitLoader.LoadKitTemplate(kitName, "resource/handler.go.tmpl")
 	if err != nil {
@@ -320,13 +325,13 @@ func generateStandaloneResource(basePath, resourceDir, resourceNameLower, tableN
 	app := ReadApp(basePath)
 
 	// Generate handler
-	if err := generateFile(string(handlerTmpl), data, filepath.Join(resourceDir, resourceNameLower+".go"), kit); err != nil {
+	if err := u.generate(string(handlerTmpl), data, filepath.Join(resourceDir, resourceNameLower+".go"), kit); err != nil {
 		return fmt.Errorf("failed to generate handler: %w", err)
 	}
 
 	// Generate template and validate it parses correctly
 	tmplPath := filepath.Join(resourceDir, resourceNameLower+".tmpl")
-	if err := generateFile(string(templateTmpl), data, tmplPath, kit); err != nil {
+	if err := u.generate(string(templateTmpl), data, tmplPath, kit); err != nil {
 		return fmt.Errorf("failed to generate template: %w", err)
 	}
 	if err := ValidateTemplate(tmplPath); err != nil {
@@ -336,7 +341,7 @@ func generateStandaloneResource(basePath, resourceDir, resourceNameLower, tableN
 	// Generate migration file
 	dbDir := filepath.Join(basePath, "database")
 	migrationsDir := filepath.Join(dbDir, "migrations")
-	if err := os.MkdirAll(migrationsDir, 0755); err != nil {
+	if err := u.mkdir(migrationsDir); err != nil {
 		return fmt.Errorf("failed to create migrations directory: %w", err)
 	}
 
@@ -353,21 +358,21 @@ func generateStandaloneResource(basePath, resourceDir, resourceNameLower, tableN
 		}
 		timestamp = timestamp.Add(1 * time.Second)
 	}
-	if err := generateFile(string(migrationTmpl), data, migrationPath, kit); err != nil {
+	if err := u.generate(string(migrationTmpl), data, migrationPath, kit); err != nil {
 		return fmt.Errorf("failed to generate migration: %w", err)
 	}
 
-	if err := appendToFile(string(schemaTmpl), data, filepath.Join(dbDir, "schema.sql"), "\n", kit); err != nil {
+	if err := u.appendTo(string(schemaTmpl), data, filepath.Join(dbDir, "schema.sql"), kit); err != nil {
 		return fmt.Errorf("failed to append to schema: %w", err)
 	}
 
-	if err := appendToFile(string(queriesTmpl), data, filepath.Join(dbDir, "queries.sql"), "\n", kit); err != nil {
+	if err := u.appendTo(string(queriesTmpl), data, filepath.Join(dbDir, "queries.sql"), kit); err != nil {
 		return fmt.Errorf("failed to append to queries: %w", err)
 	}
 
 	// Generate consolidated test file (E2E + WebSocket)
 	testPath := filepath.Join(resourceDir, resourceNameLower+"_test.go")
-	if err := generateFile(string(testTmpl), data, testPath, kit); err != nil {
+	if err := u.generate(string(testTmpl), data, testPath, kit); err != nil {
 		return fmt.Errorf("failed to generate test: %w", err)
 	}
 	app.signInTest(testPath, true)

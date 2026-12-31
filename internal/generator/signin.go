@@ -36,13 +36,25 @@ var errSignIn = errors.New("lvt cannot use the sign-in of this app. It looks for
 // sessionCookie finds the table of the users: its name is in the name of the cookie.
 var sessionCookie = regexp.MustCompile(`^(\w+)_token$`)
 
-// findSignIn finds the package with RequireAuth. It can stand anywhere in the app. An error
-// means that there is a sign-in, but lvt does not know how main.go can use it.
+// findSignIn finds the package with RequireAuth. It can stand anywhere in the app, but
+// app/auth comes first. An error means that lvt cannot use the sign-in in main.go, or that
+// there can be one in a folder that lvt cannot read.
 func (a *App) findSignIn() (*SignIn, error) {
 	var all, used []*SignIn
-	err := filepath.WalkDir(a.root, func(dir string, d fs.DirEntry, err error) error {
-		if err != nil || !d.IsDir() {
-			return err
+	var unread []string
+	skip := func(at string, err error) {
+		if failed := (*fs.PathError)(nil); errors.As(err, &failed) {
+			at = failed.Path
+		}
+		unread = append(unread, a.rel(at))
+	}
+	_ = filepath.WalkDir(a.root, func(dir string, d fs.DirEntry, err error) error {
+		if err != nil {
+			skip(dir, err)
+			return fs.SkipDir
+		}
+		if !d.IsDir() {
+			return nil
 		}
 		if dir != a.root {
 			_, nested := os.Stat(filepath.Join(dir, "go.mod"))
@@ -51,8 +63,11 @@ func (a *App) findSignIn() (*SignIn, error) {
 			}
 		}
 		s, err := readSignIn(dir)
-		if s == nil || err != nil {
-			return err
+		if err != nil {
+			skip(dir, err)
+		}
+		if s == nil {
+			return nil
 		}
 		all = append(all, s)
 		if s.main = len(a.files) > 0 && dir == filepath.Dir(a.files[0].path); s.main {
@@ -70,9 +85,12 @@ func (a *App) findSignIn() (*SignIn, error) {
 		return nil
 	})
 	if len(all) == 0 {
-		return nil, err
+		if unread != nil {
+			return nil, fmt.Errorf("lvt finds no sign-in, but it cannot read %s. If the sign-in is there, put its RequireAuth around the page", strings.Join(unread, " and "))
+		}
+		return nil, nil
 	}
-	if i := slices.IndexFunc(all, func(s *SignIn) bool { return s.dir == filepath.Join(a.root, "app", "auth") }); i >= 0 && len(used) != 1 {
+	if i := slices.IndexFunc(all, func(s *SignIn) bool { return s.dir == filepath.Join(a.root, "app", "auth") }); i >= 0 {
 		used = nil
 		if all[i].path != "" {
 			used = all[i : i+1]
@@ -80,11 +98,8 @@ func (a *App) findSignIn() (*SignIn, error) {
 		all = all[i : i+1]
 	}
 	switch {
-	case err != nil:
-		return all[0], err
 	case len(used) == 0:
-		rel, _ := filepath.Rel(a.root, all[0].dir)
-		return all[0], fmt.Errorf("main.go does not import %s, which has the sign-in", filepath.ToSlash(rel))
+		return all[0], fmt.Errorf("main.go does not import %s, which has the sign-in", a.rel(all[0].dir))
 	case len(used) > 1:
 		return used[0], errors.New("main.go has more than one sign-in")
 	case !used[0].function && used[0].constructor == "":
@@ -93,7 +108,25 @@ func (a *App) findSignIn() (*SignIn, error) {
 	return used[0], nil
 }
 
-// readSignIn reads the Go files of a folder. It returns nil if they have no sign-in.
+// rel is a folder of the app, relative to its root.
+func (a *App) rel(dir string) string {
+	rel, err := filepath.Rel(a.root, dir)
+	if err != nil {
+		return dir
+	}
+	return filepath.ToSlash(rel)
+}
+
+// SignInPackage says which RequireAuth lvt uses, or "".
+func (a *App) SignInPackage() string {
+	if a.signIn == nil || a.noSign != nil {
+		return ""
+	}
+	return "RequireAuth is from " + a.rel(a.signIn.dir)
+}
+
+// readSignIn reads the Go files of a folder. It returns nil if they have no sign-in. With an
+// error it has read the other files.
 func readSignIn(dir string) (*SignIn, error) {
 	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
@@ -101,13 +134,15 @@ func readSignIn(dir string) (*SignIn, error) {
 	}
 	s := &SignIn{dir: dir, config: AuthConfig{TableName: "users"}}
 	found, controller, constructors := false, "", map[string]string{}
+	var unread error
 	for _, p := range paths {
-		if strings.HasSuffix(p, "_test.go") {
+		if strings.HasSuffix(p, "_test.go") || strings.HasPrefix(filepath.Base(p), ".") {
 			continue
 		}
 		src, err := os.ReadFile(p)
 		if err != nil {
-			return nil, err
+			unread = err
+			continue
 		}
 		// The parser also returns the readable part of a file with an error.
 		file, err := parser.ParseFile(token.NewFileSet(), p, src, parser.SkipObjectResolution)
@@ -157,12 +192,12 @@ func readSignIn(dir string) (*SignIn, error) {
 		})
 	}
 	if !found {
-		return nil, nil
+		return nil, unread
 	}
 	if controller != "" {
 		s.constructor = constructors[controller]
 	}
-	return s, nil
+	return s, unread
 }
 
 // importsEmail: only the sender of lvt can be nil for sure.
@@ -273,12 +308,12 @@ func (f *goFile) signInName(s *SignIn) string {
 	return s.name
 }
 
-// SignInNote says why lvt cannot use the sign-in, or "".
+// SignInNote says why lvt cannot use the sign-in, or that it may have missed one, or "".
 func (a *App) SignInNote() string {
 	switch s := a.signIn; {
 	case a.noSign == nil:
 		return ""
-	case !s.function && s.constructor == "":
+	case s != nil && !s.function && s.constructor == "":
 		return fmt.Sprintf("%v. In the lines to write, authController is your controller with the method RequireAuth", a.noSign)
 	default:
 		return a.noSign.Error()
@@ -319,11 +354,11 @@ func resourceRoutes(pkg, moduleName, args string, detailPages, protected bool) [
 }
 
 // UploadRoutes are the lines for main.go of a resource with file uploads. The sign-in is
-// also for the files. If main.go serves files already, there is no second route for them.
+// also for the files. If main.go has a route for /uploads/, there is no second one.
 func (a *App) UploadRoutes(pkg string, detailPages bool) []string {
 	files := RouteInfo{Path: "/uploads/", HandlerCall: `http.StripPrefix("/uploads/", store.FileServer())`, Protected: a.HasSignIn()}
 	lines := []string{`store := storage.NewLocalStore("uploads", "/uploads")`}
-	if len(a.Uploads()) == 0 {
+	if !a.HasUploads() {
 		lines = append(lines, a.lineToPrint(files))
 	}
 	for _, route := range resourceRoutes(pkg, "", "(queries, store)", detailPages, a.HasSignIn()) {

@@ -29,7 +29,7 @@ func isFirstHome(basePath string) bool {
 	return err == nil && strings.Contains(string(src), "func Handler() http.Handler {\n\tresources := loadResources()")
 }
 
-func GenerateView(basePath, moduleName, viewName string, kitName, cssFramework string) error {
+func GenerateView(basePath, moduleName, viewName string, kitName, cssFramework string) (err error) {
 	// Load kit using KitLoader
 	kitLoader := kits.DefaultLoader()
 	kit, err := kitLoader.Load(kitName)
@@ -70,7 +70,9 @@ func GenerateView(basePath, moduleName, viewName string, kitName, cssFramework s
 
 	// Create view directory
 	viewDir := filepath.Join(basePath, "app", viewNameLower)
-	if err := os.MkdirAll(viewDir, 0755); err != nil {
+	u := &undo{}
+	defer u.onError(&err)
+	if err := u.mkdir(viewDir); err != nil {
 		return fmt.Errorf("failed to create view directory: %w", err)
 	}
 
@@ -91,13 +93,13 @@ func GenerateView(basePath, moduleName, viewName string, kitName, cssFramework s
 	}
 
 	// Generate handler
-	if err := generateFile(string(handlerTmpl), data, filepath.Join(viewDir, viewNameLower+".go"), kit); err != nil {
+	if err := u.generate(string(handlerTmpl), data, filepath.Join(viewDir, viewNameLower+".go"), kit); err != nil {
 		return fmt.Errorf("failed to generate handler: %w", err)
 	}
 
 	// Generate template and validate it parses correctly
 	tmplPath := filepath.Join(viewDir, viewNameLower+".tmpl")
-	if err := generateFile(string(templateTmpl), data, tmplPath, kit); err != nil {
+	if err := u.generate(string(templateTmpl), data, tmplPath, kit); err != nil {
 		return fmt.Errorf("failed to generate template: %w", err)
 	}
 	if err := ValidateTemplate(tmplPath); err != nil {
@@ -107,7 +109,7 @@ func GenerateView(basePath, moduleName, viewName string, kitName, cssFramework s
 	// Generate consolidated test file (E2E + WebSocket). In an app with a sign-in the
 	// test signs in, so that it also passes if the developer protects the page.
 	testPath := filepath.Join(viewDir, viewNameLower+"_test.go")
-	if err := generateFile(string(testTmpl), data, testPath, kit); err != nil {
+	if err := u.generate(string(testTmpl), data, testPath, kit); err != nil {
 		return fmt.Errorf("failed to generate test: %w", err)
 	}
 	app := ReadApp(basePath)

@@ -366,7 +366,7 @@ sqlc generate
 # 3. Configure the email sender in app/auth/auth.go
 ```
 
-lvt adds the routes of the login to `main.go` and puts `RequireAuth` around the routes of all resources. Then it prints who can open each page. For pages that you add later, see [Pages in an App with a Sign-in](../../README.md#pages-in-an-app-with-a-sign-in).
+lvt adds the routes of the login to `main.go` and puts `RequireAuth` around the routes of all resources. A handler of your own outside `app/` stays open. Then lvt prints who can open each page. For pages that you add later, see [Pages in an App with a Sign-in](../../README.md#pages-in-an-app-with-a-sign-in).
 
 **Customizing CSS Framework:**
 

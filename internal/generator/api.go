@@ -2,6 +2,7 @@ package generator
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -199,8 +200,13 @@ func GenerateAPI(basePath, moduleName, resourceName string, fields []parser.Fiel
 
 	// Inject API route registration into main.go
 	if err := InjectAPIRegistration(basePath, moduleName+"/app/api"); err != nil {
+		app := ReadApp(basePath)
 		fmt.Printf("⚠️  lvt added no route for the API: %v.\n", err)
-		fmt.Printf("   Import %q and write in main.go: api.RegisterRoutes(http.DefaultServeMux, queries)\n", moduleName+"/app/api")
+		mux := "http.DefaultServeMux"
+		if errors.Is(err, errNoMux) || app.unserved {
+			mux = "mux"
+		}
+		fmt.Printf("   Import %q and write in main.go: api.RegisterRoutes(%s, queries)\n", moduleName+"/app/api", mux)
 	}
 
 	// Register resource for home page

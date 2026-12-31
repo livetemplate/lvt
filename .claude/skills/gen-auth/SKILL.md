@@ -332,7 +332,7 @@ Then WAIT for user response before running commands.
 
 ## Routes and Protected Pages
 
-`lvt gen auth` adds the routes of the login to main.go, for example `/auth` and `/auth/logout`. It also puts `RequireAuth` around the routes of all resources and of their files in `/uploads/`. It asks nothing, and prints who can open each page.
+`lvt gen auth` adds the routes of the login to main.go, for example `/auth` and `/auth/logout`. It also puts `RequireAuth` around the routes of all resources and of their files in `/uploads/`. It asks nothing, and prints who can open each page. A handler outside `app/`, such as a webhook, stays open.
 
 A resource that you add later with `lvt gen resource` is behind the login too:
 

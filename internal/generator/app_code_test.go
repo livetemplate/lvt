@@ -144,6 +144,25 @@ func TestAddRoute_Mux(t *testing.T) {
 		"a TODO in a text":                       {body: `println("TODO: Add routes here"); http.ListenAndServe(":8080", nil)`},
 		"the name is a variable":                 {body: `notes := 1; _ = notes` + todo + `http.ListenAndServe(":8080", nil)`},
 		"a route of the developer":               {body: `http.HandleFunc("/notes", mine)` + todo + `http.ListenAndServe(":8080", nil)`},
+
+		// A debug server in main.go, and the server of the app is in a different package.
+		"a server lvt does not see": {body: `mux := http.NewServeMux(); mux.Handle("/", home.Handler())` + todo + `go http.ListenAndServe(":6060", nil); server.Run(slow(mux))`},
+		"the same, no page":         {body: `mux := http.NewServeMux(); mux.HandleFunc("/", index)` + todo + `go http.ListenAndServe(":6060", nil); server.Run(slow(mux))`},
+		"the same, only an API":     {body: `mux := http.NewServeMux(); api.RegisterRoutes(mux, queries)` + todo + `go http.ListenAndServe(":6060", nil); server.Run(slow(mux))`},
+		"a router of a library":     {body: `r := chi.NewRouter(); r.Handle("/", home.Handler())` + todo + `go http.ListenAndServe(":6060", nil); server.Run(r)`},
+
+		// lvt does not know the path of each page, but all of them are on the served mux.
+		"the home page in a closure":      {body: `page := home.Handler(); http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { page.ServeHTTP(w, r) })` + todo + `http.ListenAndServe(":8080", nil)`, want: "\thttp.Handle("},
+		"all pages in a loop":             {body: `for path, page := range map[string]http.Handler{"/": home.Handler()} { http.Handle(path, page) }` + todo + `http.ListenAndServe(":8080", nil)`, want: "\thttp.Handle("},
+		"a function for each page":        {body: `page("/", home.Handler()); page("/posts", posts.Handler(queries))` + todo + `http.ListenAndServe(":8080", nil)`, rest: `func page(path string, h http.Handler) { http.Handle(path, slow(h)) }`, want: "\thttp.Handle("},
+		"a function with the mux":         {body: `mux := http.NewServeMux(); page(mux, "/", home.Handler()); page(mux, "/posts", posts.Handler(queries))` + todo + `http.ListenAndServe(":8080", mux)`, rest: `func page(m *http.ServeMux, path string, h http.Handler) { m.Handle(path, slow(h)) }`, want: "\tmux.Handle("},
+		"a variable with the other's mux": {body: `a, b := http.NewServeMux(), http.NewServeMux(); a, b = b, a; a.Handle("/", home.Handler())` + todo + `http.ListenAndServe(":8080", a)`},
+
+		// A mux behind a route of the app has the same server.
+		"a mux in middleware":         {body: `admin := http.NewServeMux(); admin.HandleFunc("/admin/", index); http.Handle("/admin/", check(slow(admin)))` + todo + `http.ListenAndServe(":8080", nil)`, want: "\thttp.Handle("},
+		"a mux in a closure":          {body: `admin := http.NewServeMux(); admin.HandleFunc("/admin/", index); http.HandleFunc("/admin/", func(w http.ResponseWriter, r *http.Request) { admin.ServeHTTP(w, r) })` + todo + `http.ListenAndServe(":8080", nil)`, want: "\thttp.Handle("},
+		"a mux that a function gives": {body: `http.Handle("/admin/", check(adminRoutes()))` + todo + `http.ListenAndServe(":8080", nil)`, rest: `func adminRoutes() http.Handler { m := http.NewServeMux(); m.HandleFunc("/admin/", index); return m }`, want: "\thttp.Handle("},
+		"a mux that a handler uses":   {body: `http.HandleFunc("/admin/", serveAdmin)` + todo + `http.ListenAndServe(":8080", nil)`, rest: `var admin = http.NewServeMux(); func init() { admin.HandleFunc("/admin/", index) }; func serveAdmin(w http.ResponseWriter, r *http.Request) { admin.ServeHTTP(w, r) }`, want: "\thttp.Handle("},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := writeApp(t, tt.body, tt.rest)
@@ -215,6 +234,28 @@ func TestInjectAPIRegistration(t *testing.T) {
 	}
 }
 
+// TestReadApp_OwnSignInFirst: a check of the developer with the name RequireAuth does not
+// take the place of the sign-in in app/auth.
+func TestReadApp_OwnSignInFirst(t *testing.T) {
+	const check = "package apikey\n\nimport \"net/http\"\n\nfunc RequireAuth(next http.Handler) http.Handler { return next }\n"
+	for name, imported := range map[string]bool{"both in main.go": true, "only the check in main.go": false} {
+		t.Run(name, func(t *testing.T) {
+			root := writeApp(t, "\thttp.Handle(\"/metrics\", apikey.RequireAuth(nil))\n\thttp.ListenAndServe(\":8080\", nil)", "")
+			writeFile(t, root, "internal/apikey/apikey.go", check)
+			own := "\t\"testapp/app/auth\"\n"
+			if !imported {
+				own = ""
+			}
+			mainGo := readFile(t, root, "cmd/testapp/main.go")
+			writeFile(t, root, "cmd/testapp/main.go", strings.Replace(mainGo, "\t\"testapp/app/auth\"\n", own+"\t\"testapp/internal/apikey\"\n", 1))
+			app := ReadApp(root)
+			if app.signIn == nil || app.signIn.dir != filepath.Join(root, "app", "auth") || (app.noSign == nil) != imported {
+				t.Errorf("lvt uses %+v, error %v", app.signIn, app.noSign)
+			}
+		})
+	}
+}
+
 // TestGenerateAuth_Pages: lvt gen auth puts all resources and their files behind the
 // sign-in. It changes no other line, and a second look finds nothing to change.
 func TestGenerateAuth_Pages(t *testing.T) {
@@ -222,10 +263,11 @@ func TestGenerateAuth_Pages(t *testing.T) {
 	open := []string{
 		`http.Handle("/", home.Handler())`, `http.Handle("/board", board.Handler())`, `http.Handle("/static/", http.FileServer(http.Dir("static")))`,
 		`http.Handle("/uploads/own/", http.FileServer(http.Dir("mine")))`,
+		`http.Handle("/payments", payments.Handler(queries))`, `http.Handle("/avatars/", avatars.FileServer())`,
 		`http.Handle("/health/db", posts.Handler(queries, nil))`,
 		`api.RegisterRoutes(http.DefaultServeMux, queries)`, `// http.Handle("/old", posts.Handler(queries))`,
 	}
-	resources := map[string]string{
+	resources := map[string]string{ // in the folder app
 		`http.Handle("/posts", HANDLER)`:         `posts.Handler(queries)`,
 		`http.Handle("/posts/", HANDLER)`:        `slow(limit(posts.Handler(queries)))`,
 		`http.Handle("/healthrecords", HANDLER)`: `healthrecords.Handler(queries)`,
@@ -249,8 +291,9 @@ func TestGenerateAuth_Pages(t *testing.T) {
 					want = append(want, strings.Replace(route, "HANDLER", guard+handler+")", 1))
 				}
 			}
+			writeFile(t, root, "internal/payments/payments.go", "package payments\n")
 			src := readFile(t, root, "cmd/testapp/main.go")
-			src = strings.Replace(src, "\t\"testapp/database\"\n", "\t\"testapp/app/api\"\n\t\"testapp/app/board\"\n\t\"testapp/app/healthrecords\"\n\t\"testapp/app/home\"\n\t\"testapp/app/photos\"\n\t\"testapp/app/posts\"\n\t\"testapp/database\"\n", 1)
+			src = strings.Replace(src, "\t\"testapp/database\"\n", "\t\"testapp/internal/payments\"\n\t\"testapp/app/api\"\n\t\"testapp/app/board\"\n\t\"testapp/app/healthrecords\"\n\t\"testapp/app/home\"\n\t\"testapp/app/photos\"\n\t\"testapp/app/posts\"\n\t\"testapp/database\"\n", 1)
 			src = strings.Replace(src, "\t// TODO", "\t"+strings.Join(lines, "\n\t")+"\n\n\t// TODO", 1)
 			writeFile(t, root, "cmd/testapp/main.go", strings.Replace(src, "_, err", "queries, err", 1))
 			if err := GenerateAuth(root, &AuthConfig{ModuleName: "testapp", EnablePassword: true}); err != nil {
@@ -266,6 +309,17 @@ func TestGenerateAuth_Pages(t *testing.T) {
 				t.Errorf("%d routes are protected, want %d", got, n)
 			}
 			app := ReadApp(root)
+			listed := map[string]string{} // each open page with its other line
+			for _, page := range app.Pages("") {
+				if page.Access == Everyone {
+					listed[page.Path] = page.Other
+				}
+			}
+			for path, handler := range map[string]string{"/payments": "payments.Handler(queries)", "/avatars/": "avatars.FileServer()"} {
+				if want := fmt.Sprintf("http.Handle(%q, %s%s))", path, guard, handler); listed[path] != want {
+					t.Errorf("%s has the other line %q, want %q", path, listed[path], want)
+				}
+			}
 			if err := app.protectPages(); err != nil || readFile(t, root, "cmd/testapp/main.go") != after {
 				t.Errorf("the second time changed main.go, error %v", err)
 			}

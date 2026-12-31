@@ -39,6 +39,7 @@ type App struct {
 	paths  map[ast.Node]map[string]muxRoute // the routes of each mux
 
 	pageMuxes map[ast.Node]bool // the served muxes that have pages of the app
+	unserved  bool              // main.go has routes, and lvt finds no server for them
 }
 
 type goFile struct {
@@ -66,6 +67,10 @@ func ReadApp(root string) *App {
 
 // HasSignIn reports whether the app has a sign-in, also one that lvt cannot use.
 func (a *App) HasSignIn() bool { return a.signIn != nil }
+
+// SaysAccess reports whether lvt has to say who can open a page: the app has a sign-in, or
+// it can have one that lvt did not find.
+func (a *App) SaysAccess() bool { return a.signIn != nil || a.noSign != nil }
 
 func (a *App) readMain() error {
 	mainGo := findMainGo(a.root)
@@ -244,85 +249,101 @@ func (a *App) makesMux(x ast.Expr) bool {
 }
 
 // muxOf is the mux that x stands for, or nil.
-func (a *App) muxOf(x ast.Expr) ast.Node {
-	for range 20 { // steps through variables
-		switch y := ast.Unparen(x).(type) {
-		case *ast.UnaryExpr:
-			x = y.X
-			continue
-		case *ast.Ident:
-			if values := a.values[a.info.ObjectOf(y)]; len(values) == 1 && values[0] != nil {
-				x = values[0]
-				continue
-			}
-		case *ast.SelectorExpr:
-			if a.isHTTP(y, "DefaultServeMux") {
-				return defaultMux
-			}
-			if a.isHTTP(y, "ServeMux") {
-				return y
-			}
-		case *ast.CallExpr, *ast.CompositeLit:
-			if a.makesMux(y) {
-				return y
-			}
-		}
+func (a *App) muxOf(x ast.Expr) ast.Node { return a.muxAfter(x, 8) }
+
+// muxAfter goes through some steps of variables. If one has more values, all must be the
+// same mux.
+func (a *App) muxAfter(x ast.Expr, steps int) ast.Node {
+	if x == nil || steps == 0 {
 		return nil
 	}
+	switch y := ast.Unparen(x).(type) {
+	case *ast.UnaryExpr:
+		return a.muxAfter(y.X, steps-1)
+	case *ast.Ident:
+		var mux ast.Node
+		for i, value := range a.values[a.info.ObjectOf(y)] {
+			one := a.muxAfter(value, steps-1)
+			if one == nil || i > 0 && one != mux {
+				return nil
+			}
+			mux = one
+		}
+		return mux
+	case *ast.SelectorExpr, *ast.CallExpr, *ast.CompositeLit:
+		return a.madeMux(y)
+	}
 	return nil
+}
+
+// madeMux is the mux that the code n makes or names, or nil.
+func (a *App) madeMux(n ast.Node) ast.Node {
+	x, ok := n.(ast.Expr)
+	switch {
+	case !ok:
+		return nil
+	case a.isHTTP(x, "DefaultServeMux"):
+		return defaultMux
+	case a.makesMux(x):
+		return x
+	}
+	return nil
+}
+
+// follow visits the code of root, of the variables in it, and of what its functions
+// return. If visit is false, it does not go into the node.
+func (a *App) follow(root ast.Node, seen map[types.Object]bool, visit func(ast.Node) bool) {
+	ast.Inspect(root, func(n ast.Node) bool {
+		if n == nil || !visit(n) {
+			return false
+		}
+		id, ok := n.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		obj := a.info.ObjectOf(id)
+		if obj == nil || seen[obj] {
+			return true
+		}
+		seen[obj] = true
+		for _, value := range a.values[obj] {
+			if value != nil {
+				a.follow(value, seen, visit)
+			}
+		}
+		if fn := a.funcs[obj]; fn != nil && fn.Body != nil {
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				if ret, ok := n.(*ast.ReturnStmt); ok {
+					for _, x := range ret.Results {
+						a.follow(x, seen, visit)
+					}
+				}
+				return true
+			})
+		}
+		return true
+	})
 }
 
 // servedMuxes finds the muxes that the servers of the app use, also through middleware.
 func (a *App) servedMuxes() map[ast.Node]bool {
 	served, seen := map[ast.Node]bool{}, map[types.Object]bool{}
 	found := false
-	var follow func(ast.Node)
 	serve := func(x ast.Expr) {
 		found = true
 		if id, ok := x.(*ast.Ident); x == nil || ok && id.Name == "nil" {
 			served[defaultMux] = true
 			return
 		}
-		follow(x)
-	}
-	follow = func(root ast.Node) {
-		ast.Inspect(root, func(n ast.Node) bool {
-			switch n := n.(type) {
-			case *ast.SelectorExpr:
-				a.around = a.around || n.Sel.Name == "RequireAuth" || n.Sel.Name == "RequireConfirmed"
-				if a.isHTTP(n, "DefaultServeMux") {
-					served[defaultMux] = true
-				} else if a.makesMux(n) {
-					served[n] = true
-				}
-			case *ast.CallExpr, *ast.CompositeLit:
-				if a.makesMux(n.(ast.Expr)) {
-					served[n] = true
-					return false
-				}
-			case *ast.Ident:
-				obj := a.info.ObjectOf(n)
-				if obj == nil || seen[obj] {
-					return true
-				}
-				seen[obj] = true
-				for _, value := range a.values[obj] {
-					if value != nil {
-						follow(value)
-					}
-				}
-				if fn := a.funcs[obj]; fn != nil && fn.Body != nil {
-					ast.Inspect(fn.Body, func(n ast.Node) bool {
-						if ret, ok := n.(*ast.ReturnStmt); ok {
-							for _, x := range ret.Results {
-								follow(x)
-							}
-						}
-						return true
-					})
-				}
+		a.follow(x, seen, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok {
+				a.around = a.around || sel.Sel.Name == "RequireAuth" || sel.Sel.Name == "RequireConfirmed"
 			}
-			return true
+			mux := a.madeMux(n)
+			if mux != nil {
+				served[mux] = true
+			}
+			return mux == nil
 		})
 	}
 
@@ -414,9 +435,26 @@ func (a *App) Pages(name string) []Page {
 	return pages
 }
 
-// Uploads are the routes that serve the uploaded files.
+// Uploads are the pages at /uploads/.
 func (a *App) Uploads() []Page {
-	return slices.DeleteFunc(a.Pages(""), func(page Page) bool { return page.pkg != "" || page.API })
+	return slices.DeleteFunc(a.Pages(""), func(page Page) bool { return !isUploads(page.Path) })
+}
+
+// HasUploads reports whether main.go has a route for /uploads/, on any mux.
+func (a *App) HasUploads() bool {
+	for _, routes := range a.paths {
+		for pattern := range routes {
+			if isUploads(pattern) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isUploads reports whether a route, with or without a method, is the one for the uploads.
+func isUploads(pattern string) bool {
+	return pattern[strings.LastIndexByte(pattern, ' ')+1:] == "/uploads/"
 }
 
 type muxRoute struct {
@@ -446,13 +484,11 @@ func (a *App) readPages() []Page {
 				if a.imported(sel.X) == "net/http" {
 					mux = defaultMux
 				}
-				if mux != nil {
-					routes[mux] = append(routes[mux], muxRoute{file, call})
-					if a.paths[mux] == nil {
-						a.paths[mux] = map[string]muxRoute{}
-					}
-					a.paths[mux][a.text(call.Args[0])] = muxRoute{file, call}
+				routes[mux] = append(routes[mux], muxRoute{file, call}) // nil: lvt does not know the mux
+				if a.paths[mux] == nil {
+					a.paths[mux] = map[string]muxRoute{}
 				}
+				a.paths[mux][a.text(call.Args[0])] = muxRoute{file, call}
 			case sel.Sel.Name == "RegisterRoutes" && a.localDir(a.imported(sel.X)) != "":
 				mux := a.muxOf(call.Args[0])
 				registers[mux] = append(registers[mux], muxRoute{file, call})
@@ -556,6 +592,13 @@ func (a *App) readPages() []Page {
 		walkMux(mux, mux, start)
 	}
 
+	used := a.usedMuxes(routes)
+	for _, list := range []map[ast.Node][]muxRoute{routes, registers} {
+		for mux := range list {
+			a.unserved = a.unserved || mux != nil && !used[mux]
+		}
+	}
+
 	// A page that no route of the server has, such as one in a loop.
 	for _, file := range a.files {
 		ast.Inspect(file.ast, func(n ast.Node) bool {
@@ -573,6 +616,8 @@ func (a *App) readPages() []Page {
 	for i := range pages {
 		page := &pages[i]
 		if page.route == nil {
+			// All pages can be on a mux that lvt does not know, such as a router of a library.
+			a.unserved = a.unserved || len(a.pageMuxes) == 0 && len(routes[nil])+len(registers[nil]) > 0
 			continue
 		}
 		page.Line = page.file.text(a.fset, page.route)
@@ -585,6 +630,39 @@ func (a *App) readPages() []Page {
 	})
 	// A page that the app serves in two ways is as open as the more open one.
 	return slices.CompactFunc(pages, func(x, y Page) bool { return x.Path == y.Path && x.pos == y.pos })
+}
+
+// usedMuxes are the served muxes, and each mux that a handler of a used mux names.
+func (a *App) usedMuxes(routes map[ast.Node][]muxRoute) map[ast.Node]bool {
+	used, seen, inside := map[ast.Node]bool{}, map[types.Object]bool{}, map[*ast.FuncDecl]bool{}
+	var use func(mux ast.Node)
+	var visit func(n ast.Node) bool
+	visit = func(n ast.Node) bool {
+		if mux := a.madeMux(n); mux != nil {
+			use(mux)
+			return false
+		}
+		if id, ok := n.(*ast.Ident); ok { // a handler that is a function uses the mux in its body
+			if fn := a.funcs[a.info.Uses[id]]; fn != nil && fn.Body != nil && !inside[fn] {
+				inside[fn] = true
+				a.follow(fn.Body, seen, visit)
+			}
+		}
+		return true
+	}
+	use = func(mux ast.Node) {
+		if used[mux] {
+			return
+		}
+		used[mux] = true
+		for _, r := range routes[mux] {
+			a.follow(r.call.Args[1], seen, visit)
+		}
+	}
+	for mux := range a.served {
+		use(mux)
+	}
+	return used
 }
 
 // text is the value of x if it is a constant text.

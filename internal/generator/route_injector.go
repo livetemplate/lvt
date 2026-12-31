@@ -100,6 +100,9 @@ func (a *App) offset(pos token.Pos) int { return a.fset.Position(pos).Offset }
 // chooseMux finds the name of a mux that the app serves and that the code at p can use.
 // If there are more, it takes the one with the pages.
 func (a *App) chooseMux(p *place) error {
+	if a.unserved {
+		return errNoMux
+	}
 	names, order := map[ast.Node]string{}, []ast.Node{}
 	add := func(mux ast.Node, name string) {
 		if mux != nil && a.served[mux] && names[mux] == "" {
@@ -303,10 +306,14 @@ func (a *App) printLines(err error, routes []RouteInfo) {
 	}
 	fmt.Printf("⚠️  lvt added no route for %s: %v.\n", strings.Join(paths, " and "), err)
 	fmt.Printf("   Import %q and write in main.go:\n%s\n", routes[0].ImportPath, strings.Join(lines, "\n"))
-	if a.HasSignIn() && !routes[0].Protected {
+	theLogin := a.HasSignIn() && a.localDir(routes[0].ImportPath) == a.signIn.dir
+	if a.HasSignIn() && !routes[0].Protected && !theLogin {
 		fmt.Printf("   Everyone can then open this page. To put it behind the sign-in, write:\n%s\n", strings.Join(protected, "\n"))
 	}
-	if note := a.SignInNote(); note != "" {
+	if theLogin {
+		return
+	}
+	if note := cmp.Or(a.SignInNote(), a.SignInPackage()); note != "" {
 		fmt.Printf("   %s.\n", note)
 	}
 }
@@ -317,7 +324,7 @@ func (a *App) lineToPrint(route RouteInfo) string {
 	switch p, err := a.place(); {
 	case err == nil:
 		mux = p.mux
-	case errors.Is(err, errNoMux):
+	case errors.Is(err, errNoMux) || a.unserved:
 		mux = "mux"
 	default: // as the routes that main.go has
 		for _, page := range a.pages {
@@ -356,18 +363,23 @@ func (a *App) protect(page Page, guard string) []edit {
 	return append(edits, edit{from, from, open}, edit{to, to, end})
 }
 
-// isResource reports whether a page has data of the app. The home page and a health check
-// stay open.
-func (p Page) isResource() bool {
-	return p.args > 0 && !strings.HasSuffix(p.pkg, "/app/home") && p.Path != "/" && p.Path != "/health" && !strings.HasPrefix(p.Path, "/health/")
+// isMade reports whether lvt gen auth protects a page: it has data and its package is in
+// app/, or it has the uploads of the store of lvt. The home page, a health check and each
+// handler from a different folder stay open.
+func (a *App) isMade(p Page) bool {
+	if p.store {
+		return isUploads(p.Path)
+	}
+	return strings.HasPrefix(a.localDir(p.pkg), filepath.Join(a.root, "app")+string(filepath.Separator)) &&
+		p.args > 0 && !strings.HasSuffix(p.pkg, "/app/home") && p.Path != "/" && p.Path != "/health" && !strings.HasPrefix(p.Path, "/health/")
 }
 
-// protectPages puts all resources of the app and their uploads behind the sign-in, if lvt
-// can change the route. All other pages stay as they are.
+// protectPages puts what lvt made behind the sign-in, if it can change the route. All other
+// pages stay as they are.
 func (a *App) protectPages() error {
 	edits, done := map[*goFile][]edit{}, map[*ast.CallExpr]bool{}
 	for _, page := range a.pages {
-		if page.route == nil || page.Access == SignedIn || page.API || done[page.route] || !page.store && !page.isResource() {
+		if page.route == nil || page.Access == SignedIn || page.API || done[page.route] || !a.isMade(page) {
 			continue
 		}
 		guard, err := a.guardAt(page.file, page.route.Pos())

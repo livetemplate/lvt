@@ -350,7 +350,7 @@ func writeGitignore(dir, appName string, hasDatabase bool) error {
 	if hasDatabase {
 		sb.WriteString("# SQLite databases\n*.db\n*.db-journal\n*.db-wal\n*.db-shm\n\n")
 	}
-	sb.WriteString("# Binary\n")
+	sb.WriteString("# Binary\n/") // the slash: git adds the folder cmd/<app>
 	sb.WriteString(appName)
 	sb.WriteString("\n")
 	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(sb.String()), 0644); err != nil {
