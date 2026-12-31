@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A restart lets running actions end.** An app got SIGTERM and stopped its HTTP server, which does not wait for WebSockets. So a deploy cut each open page and each action that ran. Now a new app closes its pages first, waits up to 30 seconds for their actions, and gives each page the close code 1001. In the kit `simple` it waits up to 10 seconds. It calls `livetemplate.Shutdown(ctx)` for this.
   - lvtpb does the same when PocketBase ends, before the analytics, the backup and the database close. The app needs no change. PocketBase waited 1 second.
-  - An existing app from a kit keeps its `main.go`. Add [one line](README.md#apps-from-an-older-lvt) before `srv.Shutdown(ctx)`: `_ = livetemplate.Shutdown(ctx)`.
+  - An existing app from a kit keeps its `main.go`. Update LiveTemplate and add [one line](README.md#apps-from-an-older-lvt) before `srv.Shutdown(ctx)`: `_ = livetemplate.Shutdown(ctx)`.
   - `lvt gen stack` writes 70 seconds as the time to end: `kill_timeout` for Fly.io, `stop_grace_period` for Docker Compose and `terminationGracePeriodSeconds` for Kubernetes. The default of Fly.io is 5 seconds, and of Docker 10 seconds. `make stop` of the Docker files now sends SIGTERM first.
   - If the time is over, `main.go` closes the database and ends with the status 0. Before, it ended with the status 1 and closed nothing.
 - **lvtpb: "Show more" is in the address.** `.MoreURL.<list>` is a link that shows the next page of a list with a `PageSize`, for example `?shown.recent=40`. The number of rows stays after a reload, after a break of the connection and in Back. The link also works without JavaScript:
@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **`lvt gen auth` protects a page that has your own middleware.** It asks which pages need a sign-in. If `main.go` had a function around the handler of such a page, lvt said "Resources protected!" and left the page open. Now `RequireAuth` goes around your function too. If lvt finds no route that it can change, it names the open page.
+- **`lvt gen auth` protects a page that has your own middleware.** It asks which pages need a sign-in. If the app already had a protected page, and `main.go` had a function around the handler of another one, lvt said "Resources protected!" and left this one open. Now `RequireAuth` goes around your function too. If lvt finds no route that it can change, it names the open page.
 - **lvtpb: a page's write in a transaction gives an error at once.** `Create`, `Update`, `Delete` and `SignInGuest` cannot be a part of `app.RunInTransaction`. In it, write with the app that the function gets. Call the write of the page before the transaction or after it. The server log says so.
 - **lvtpb: a page shows a hidden email only to a person who may manage its user.** An open page now follows the records that the manage rule reads. If a manage rule reads the headers, the query or the body of a request, a page shows only the own hidden email of the visitor, because a page has no such request.
 - **lvtpb: a database that does not answer signs nobody out.** The open pages stay signed in, and an action says "The server cannot answer now. Try again in a moment." A live list shows its rows again as soon as it can read its user. A page load gives an error for this time, and works later. `Records.Me` is nil during this time, and each call of the `Records` gives the error.

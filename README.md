@@ -640,7 +640,16 @@ A running action has 30 seconds (10 in the kit `simple`). Background jobs get 30
 
 ### Apps from an Older lvt
 
-An app keeps the `main.go` that lvt wrote. There, a restart cuts its open pages and the actions that run. An app with PocketBase needs only the new version of lvtpb. In the other apps, add one line to `main.go`, with the import `github.com/livetemplate/livetemplate`:
+An app keeps the `main.go` that lvt wrote. There, a restart cuts its open pages and the actions that run. An app with PocketBase needs only the new version of lvtpb. The other apps need a new LiveTemplate and one line.
+
+Update LiveTemplate:
+
+```bash
+go get github.com/livetemplate/livetemplate@latest
+go mod tidy
+```
+
+Then add this line to `main.go`, with the import `github.com/livetemplate/livetemplate`:
 
 ```go
 _ = livetemplate.Shutdown(ctx) // new

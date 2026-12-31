@@ -126,7 +126,9 @@
 //
 // When the process gets SIGTERM, lvtpb closes the pages and gives their
 // running actions up to 30 seconds to end. The database closes after that. So
-// the host must wait longer, for example with kill_timeout on Fly.io.
+// the host must wait longer, for example with kill_timeout on Fly.io. It closes
+// only its own pages. If your app also calls Handle of a LiveTemplate template,
+// call livetemplate.Shutdown in a hook of OnTerminate for these pages.
 //
 // Set the app URL in PocketBase's settings to an https:// URL, or set
 // Config.SecureCookies. The auth and reset cookies get the Secure flag only
