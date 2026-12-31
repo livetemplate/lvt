@@ -384,7 +384,7 @@ func generateStandaloneResource(basePath, resourceDir, resourceNameLower, tableN
 			if err := InjectRoute(mainGoPath, route); err != nil {
 				fmt.Printf("⚠️  Could not auto-inject route %s: %v\n", route.Path, err)
 				fmt.Printf("   Please add manually: http.Handle(\"%s\", %s)\n",
-					route.Path, handlerCall)
+					route.Path, LivePageCallIn(basePath, handlerCall))
 			}
 		}
 	}

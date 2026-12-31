@@ -141,6 +141,10 @@ This will:
 4. Start Litestream replication
 {{- end }}
 
+### Restart
+
+At a deploy, Fly.io sends SIGINT and waits `kill_timeout` seconds (70 in `fly.toml`). In this time, running actions and background jobs end. Without `kill_timeout`, Fly.io kills the app after 5 seconds.
+
 ### View Logs
 
 ```bash
