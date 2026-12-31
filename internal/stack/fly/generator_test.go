@@ -92,6 +92,12 @@ func TestGenerator_FlyToml_Content(t *testing.T) {
 		}
 	}
 
+	// After the first table, the key would be a part of that table.
+	top, _, _ := bytes.Cut(content, []byte("\n["))
+	if !bytes.Contains(top, []byte("\nkill_timeout = 70\n")) {
+		t.Errorf("fly.toml has no kill_timeout before its first table:\n%s", content)
+	}
+
 	// SQLite should NOT have 512mb
 	if bytes.Contains(content, []byte(`memory = "512mb"`)) {
 		t.Error("SQLite fly.toml should use 256mb, not 512mb")

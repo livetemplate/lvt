@@ -75,7 +75,8 @@ func main() {
 	}
 
 	// Mount handler with Controller+State pattern
-	http.Handle("/", tmpl.Handle(controller, livetemplate.AsState(initialState)))
+	page := tmpl.Handle(controller, livetemplate.AsState(initialState))
+	http.Handle("/", page)
 
 	// Serve client library
 	http.HandleFunc("/livetemplate-client.js", serveClientLibrary)
@@ -118,9 +119,14 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
+	// The page comes first, because srv.Shutdown does not wait for a WebSocket.
+	// If the app has more pages, close all of them at the same time.
+	if err := page.Shutdown(ctx); err != nil {
+		slog.Error("Actions still ran at the end of the time", "error", err)
+	}
 	if err := srv.Shutdown(ctx); err != nil {
 		slog.Error("Server forced to shutdown", "error", err)
-		os.Exit(1)
+		return
 	}
 
 	slog.Info("Server exited cleanly")

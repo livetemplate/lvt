@@ -831,36 +831,40 @@ func Handler(queries *models.Queries) http.Handler {
 	))
 
 [[- if eq .EditMode "page"]]
-	// Detail URLs pass the resource ID via query param so Mount can detect them.
-	handler := tmpl.Handle(controller, livetemplate.AsState(initialState))
-
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Parse resource ID from URL path (e.g., /products/product-123 or /products/product-123/edit)
-		urlPath := strings.TrimPrefix(r.URL.Path, "/[[.ResourceNameLower]]")
-		urlPath = strings.TrimPrefix(urlPath, "/")
-
-		if urlPath != "" {
-			// Check if this is an edit URL (/products/:id/edit)
-			isEditMode := strings.HasSuffix(urlPath, "/edit")
-			if isEditMode {
-				urlPath = strings.TrimSuffix(urlPath, "/edit")
-			}
-
-			// Extract resource ID and pass as query param for Mount
-			resourceID := strings.Split(urlPath, "/")[0]
-			if resourceID != "" {
-				q := r.URL.Query()
-				q.Set("_resource_id", resourceID)
-				if isEditMode {
-					q.Set("_edit_mode", "true")
-				}
-				r.URL.RawQuery = q.Encode()
-			}
-		}
-
-		handler.ServeHTTP(w, r)
-	})
+	return detailPages{tmpl.Handle(controller, livetemplate.AsState(initialState))}
 [[- else]]
 	return tmpl.Handle(controller, livetemplate.AsState(initialState))
 [[- end]]
 }
+[[- if eq .EditMode "page"]]
+
+// detailPages gives Mount the resource ID of a detail URL as a query param.
+type detailPages struct{ livetemplate.LiveHandler }
+
+func (h detailPages) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Parse resource ID from URL path (e.g., /products/product-123 or /products/product-123/edit)
+	urlPath := strings.TrimPrefix(r.URL.Path, "/[[.ResourceNameLower]]")
+	urlPath = strings.TrimPrefix(urlPath, "/")
+
+	if urlPath != "" {
+		// Check if this is an edit URL (/products/:id/edit)
+		isEditMode := strings.HasSuffix(urlPath, "/edit")
+		if isEditMode {
+			urlPath = strings.TrimSuffix(urlPath, "/edit")
+		}
+
+		// Extract resource ID and pass as query param for Mount
+		resourceID := strings.Split(urlPath, "/")[0]
+		if resourceID != "" {
+			q := r.URL.Query()
+			q.Set("_resource_id", resourceID)
+			if isEditMode {
+				q.Set("_edit_mode", "true")
+			}
+			r.URL.RawQuery = q.Encode()
+		}
+	}
+
+	h.LiveHandler.ServeHTTP(w, r)
+}
+[[- end]]

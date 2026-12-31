@@ -403,7 +403,7 @@ func GenerateAuth(projectRoot string, authConfig *AuthConfig) error {
 			if err := InjectRoute(mainGoPath, route); err != nil {
 				// Log warning but don't fail - user can add route manually
 				fmt.Printf("⚠️  Could not auto-inject route %s: %v\n", route.Path, err)
-				fmt.Printf("   Please add manually: %s\n", route.HandlerCall)
+				fmt.Printf("   Please add manually: %s\n", LivePageCallIn(projectRoot, route.HandlerCall))
 			}
 		}
 
@@ -785,17 +785,17 @@ func ProtectResources(projectRoot, structName string, resources []ResourceEntry)
 		// Pattern to match: http.Handle("/path", packagename.Handler(queries)) or mux.Handle(...)
 		// Need to handle both existing and new patterns
 		escapedHandleFunc := regexp.QuoteMeta(handleFunc)
-		pattern := fmt.Sprintf(`%s\("%s"\s*,\s*%s\.Handler\(queries\)\)`, escapedHandleFunc, regexp.QuoteMeta(path), regexp.QuoteMeta(packageName))
+		pattern := fmt.Sprintf(`%s\("%s"\s*,\s*((?:livePage\()?%s\.Handler\(queries\)\)?)\)`, escapedHandleFunc, regexp.QuoteMeta(path), regexp.QuoteMeta(packageName))
 		re := regexp.MustCompile(pattern)
 
 		// Check if already wrapped (any controller variable name followed by .RequireAuth)
-		wrappedPatternRe := regexp.MustCompile(fmt.Sprintf(`\w+\.RequireAuth\(%s\.Handler\(queries\)\)`, regexp.QuoteMeta(packageName)))
+		wrappedPatternRe := regexp.MustCompile(fmt.Sprintf(`\w+\.RequireAuth\((?:livePage\()?%s\.Handler\(queries\)\)`, regexp.QuoteMeta(packageName)))
 		if wrappedPatternRe.MatchString(mainContent) {
 			continue // Already protected
 		}
 
 		if re.MatchString(mainContent) {
-			replacement := fmt.Sprintf(`%s("%s", authController.RequireAuth(%s.Handler(queries)))`, handleFunc, path, packageName)
+			replacement := fmt.Sprintf(`%s("%s", authController.RequireAuth($1))`, handleFunc, path)
 			mainContent = re.ReplaceAllString(mainContent, replacement)
 		}
 	}

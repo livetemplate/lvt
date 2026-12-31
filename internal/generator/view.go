@@ -108,8 +108,8 @@ func GenerateView(basePath, moduleName, viewName string, kitName, cssFramework s
 		if err := InjectRoute(mainGoPath, route); err != nil {
 			// Log warning but don't fail - user can add route manually
 			fmt.Printf("⚠️  Could not auto-inject route: %v\n", err)
-			fmt.Printf("   Please add manually: http.Handle(\"/%s\", %s.Handler())\n",
-				viewNameLower, viewNameLower)
+			fmt.Printf("   Please add manually: http.Handle(\"/%s\", %s)\n",
+				viewNameLower, LivePageCallIn(basePath, route.HandlerCall))
 		}
 	}
 

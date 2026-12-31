@@ -1,6 +1,7 @@
 package lvtpb
 
 import (
+	"context"
 	"embed"
 	"errors"
 	"fmt"
@@ -198,6 +199,7 @@ func Register(app core.App, cfg Config) {
 		// starts serving only after the event returns. Page writes read
 		// se.Server.Handler then, after every OnServe handler has run.
 		s.srv = se.Server
+		s.bindTerminate()
 		return se.Next()
 	})
 }
@@ -217,6 +219,10 @@ type server struct {
 
 	mu       sync.Mutex
 	handlers map[string]livetemplate.LiveHandler
+	// closing is true from the start of shutdownPages. forms counts the forms and
+	// actions over HTTP that came before.
+	closing bool
+	forms   sync.WaitGroup
 	// notFoundPage is not-found.tmpl in the layout.
 	notFoundPage *livetemplate.Template
 
@@ -533,6 +539,9 @@ func (s *server) handler(key, page string, ctrl any) (livetemplate.LiveHandler, 
 		hopts = append(hopts, livetemplate.WithActionGuard(s.actionGuard(pg.lvtpbPage())))
 	}
 	h := tmpl.Handle(ctrl, livetemplate.AsState(&State{}), hopts...)
+	if s.closing {
+		_ = h.Shutdown(context.Background()) // it has no page yet, and accepts none
+	}
 	s.handlers[key] = h
 	return h, nil
 }

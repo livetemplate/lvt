@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   With `gorilla/csrf`, the form also needs the token of the page.
 - **`cookie.ClearLiveTemplateSession` also tells the browser to forget the pages that it fetched before.** It sends the header `Clear-Site-Data: "prefetchCache"`. So after the logout of a generated app, no tab shows such a page of the old user.
+- **A restart lets running actions end.** An app got SIGTERM and stopped its HTTP server, which does not wait for WebSockets. So a deploy cut each open page and each action that ran. Now a new app closes its pages first, waits up to 30 seconds for their actions, and gives each page the close code 1001. In the kit `simple` it waits up to 10 seconds. `lvt gen` puts each page into `livePage` for this.
+  - lvtpb does the same when PocketBase ends, before the analytics, the backup and the database close. The app needs no change. PocketBase waited 1 second.
+  - An existing app from a kit keeps its `main.go`. [Copy these lines](README.md#apps-from-an-older-lvt).
+  - `lvt gen stack` writes 70 seconds as the time to end: `kill_timeout` for Fly.io, `stop_grace_period` for Docker Compose and `terminationGracePeriodSeconds` for Kubernetes. The default of Fly.io is 5 seconds, and of Docker 10 seconds. `make stop` of the Docker files now sends SIGTERM first.
+  - If the time is over, `main.go` closes the database and ends with the status 0. Before, it ended with the status 1 and closed nothing.
 - **lvtpb: "Show more" is in the address.** `.MoreURL.<list>` is a link that shows the next page of a list with a `PageSize`, for example `?shown.recent=40`. The number of rows stays after a reload, after a break of the connection and in Back. The link also works without JavaScript:
 
   ```html

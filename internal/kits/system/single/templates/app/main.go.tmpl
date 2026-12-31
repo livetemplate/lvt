@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -43,13 +44,13 @@ func main() {
 	http.HandleFunc("/health/ready", healthReadyHandler)
 
 	// Home page
-	http.Handle("/", home.Handler())
+	http.Handle("/", livePage(home.Handler()))
 
 	// Serve LiveTemplate client library
 	http.HandleFunc("/livetemplate-client.js", serveClientLibrary)
 
 	// TODO: Add routes here
-	// Example: http.Handle("/users", users.Handler(queries))
+	// Example: http.Handle("/users", livePage(users.Handler(queries)))
 
 	// Compose middleware pipeline.
 	// Customize by reordering or adding middleware to the chain.
@@ -84,16 +85,47 @@ func main() {
 
 	slog.Info("Shutting down server...")
 
-	// Give outstanding requests time to complete
+	// Give running actions and requests time to complete. The pages come first,
+	// because srv.Shutdown does not wait for a WebSocket. The host must wait
+	// longer than this: see kill_timeout, stop_grace_period or
+	// terminationGracePeriodSeconds in the files of "lvt gen stack".
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
+	closeLivePages(ctx)
 	if err := srv.Shutdown(ctx); err != nil {
 		slog.Error("Server forced to shutdown", "error", err)
-		os.Exit(1)
+		return
 	}
 
 	slog.Info("Server exited cleanly")
+}
+
+// livePages are the pages that closeLivePages closes.
+var livePages []interface{ Shutdown(context.Context) error }
+
+// livePage notes a page, so that a restart lets its actions end. Put it directly
+// around the handler of each page, inside of any middleware.
+func livePage(h http.Handler) http.Handler {
+	if page, ok := h.(interface{ Shutdown(context.Context) error }); ok {
+		livePages = append(livePages, page)
+	} else {
+		slog.Warn("livePage: the handler has no Shutdown, so a restart cuts its actions", "type", fmt.Sprintf("%T", h))
+	}
+	return h
+}
+
+// closeLivePages closes the WebSockets of all pages and waits until their actions end.
+func closeLivePages(ctx context.Context) {
+	var all sync.WaitGroup
+	for _, page := range livePages {
+		all.Go(func() {
+			if err := page.Shutdown(ctx); err != nil {
+				slog.Error("Actions still ran at the end of the time", "error", err)
+			}
+		})
+	}
+	all.Wait()
 }
 
 // healthLiveHandler returns 200 if the process is running (K8s liveness probe).

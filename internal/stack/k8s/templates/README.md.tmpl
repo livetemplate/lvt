@@ -255,6 +255,10 @@ kubectl port-forward -n {{ .Namespace }} svc/{{ .ProjectName }} 8080:80
 ```
 {{- end }}
 
+## Restart
+
+At a rollout, Kubernetes sends SIGTERM and waits `terminationGracePeriodSeconds` (70 in `deployment.yaml`). In this time, running actions and background jobs end.
+
 ## Health Checks
 
 The deployment includes:

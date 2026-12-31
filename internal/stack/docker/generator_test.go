@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/livetemplate/lvt/internal/stack"
+	"gopkg.in/yaml.v3"
 )
 
 // helperGenerate creates a temp dir structure (project root + deploy subdir) and runs Generate.
@@ -303,6 +304,18 @@ func TestDockerCompose_CorrectBuildContext(t *testing.T) {
 	if !strings.Contains(text, "deploy/Dockerfile") {
 		t.Error("docker-compose.yml should reference deploy/Dockerfile")
 	}
+
+	var compose struct {
+		Services map[string]struct {
+			StopGracePeriod string `yaml:"stop_grace_period"`
+		}
+	}
+	if err := yaml.Unmarshal(content, &compose); err != nil {
+		t.Fatal(err)
+	}
+	if got := compose.Services["app"].StopGracePeriod; got != "70s" {
+		t.Errorf("the app has the stop_grace_period %q, want 70s", got)
+	}
 }
 
 func TestGenerator_Generate_MakefileGenerated(t *testing.T) {
@@ -335,6 +348,13 @@ func TestGenerator_Generate_MakefileGenerated(t *testing.T) {
 
 	if !strings.Contains(text, "deploy/Dockerfile") {
 		t.Error("Makefile should reference deploy/Dockerfile")
+	}
+
+	// "docker rm -f" alone kills the app without a signal to end.
+	for _, want := range []string{"--stop-timeout 70", "stop:\n\t-docker stop $(APP_NAME)\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("Makefile has no %q", want)
+		}
 	}
 }
 

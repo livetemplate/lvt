@@ -11,9 +11,11 @@ build:
 	docker build -t $(APP_NAME) -f deploy/Dockerfile .
 
 run: build
+	-docker stop $(APP_NAME) 2>/dev/null
 	-docker rm -f $(APP_NAME) 2>/dev/null
 	docker run -d \
 		--name $(APP_NAME) \
+		--stop-timeout 70 \
 		-p $(PORT):8080 \
 {{- if eq .Database "sqlite" }}
 		-v $(APP_NAME)-data:/app/data \
@@ -23,6 +25,7 @@ run: build
 		$(APP_NAME)
 
 stop:
+	-docker stop $(APP_NAME)
 	-docker rm -f $(APP_NAME)
 
 logs:

@@ -93,6 +93,10 @@ See `litestream.yml` for backup configuration.
 4. Enable monitoring and logging
 5. Set up automated backups
 
+## Restart
+
+`docker compose` and `make stop` send SIGTERM and wait up to 70 seconds. In this time, running actions and background jobs end. `docker rm -f` gives the app no time.
+
 ## Makefile Targets
 
 | Target | Description |
