@@ -357,7 +357,7 @@ func WrapExistingRoutesWithAuth(mainGoPath string, structName string) error {
 	mainContent := string(content)
 
 	// Check if already wrapped (idempotent)
-	if strings.Contains(mainContent, "authController.RequireAuth(") {
+	if strings.Contains(withoutComments(mainContent), "authController.RequireAuth(") {
 		return nil // Already wrapped
 	}
 

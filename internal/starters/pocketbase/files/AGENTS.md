@@ -555,7 +555,7 @@ go build
 
 `go build` names the binary after this directory, which `.gitignore` already leaves out. Replace `APP` with that name.
 
-Stop the app with SIGTERM or Ctrl+C. It then gives running actions up to 30 seconds to end. Set the limit of your host higher, for example `kill_timeout = 40` at the top of `fly.toml`.
+Stop the app with SIGTERM or Ctrl+C. It then gives running actions up to 30 seconds to end, and forms over HTTP 5 seconds more. Set the limit of your host higher, for example `kill_timeout = 40` at the top of `fly.toml`.
 
 Copy only the binary. It makes `pb_data/` beside itself and runs the migrations at start.
 

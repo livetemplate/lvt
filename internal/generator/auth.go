@@ -713,7 +713,7 @@ func ProtectResources(projectRoot, structName string, resources []ResourceEntry)
 	// Add auth controller creation if not present
 	// Check for both := and = declarations, and a constructor call
 	authControllerDeclRe := regexp.MustCompile(`authController\s*(?::=|=)`)
-	if !authControllerDeclRe.MatchString(mainContent) && !strings.Contains(mainContent, "auth.New"+structName+"Controller") {
+	if code := withoutComments(mainContent); !authControllerDeclRe.MatchString(code) && !strings.Contains(code, "auth.New"+structName+"Controller") {
 		// Add email import if not present
 		emailImport := `"github.com/livetemplate/lvt/pkg/email"`
 		if !strings.Contains(mainContent, emailImport) {
@@ -778,27 +778,29 @@ func ProtectResources(projectRoot, structName string, resources []ResourceEntry)
 	// Wrap each selected resource handler with RequireAuth
 	var open []string
 	for _, resource := range resources {
-		packageName := strings.ToLower(resource.Name)
-		path := resource.Path
+		handler := regexp.QuoteMeta(strings.ToLower(resource.Name)) + `\.Handler\(queries\)`
 
 		// Pattern to match: http.Handle("/path", packagename.Handler(queries)) or mux.Handle(...)
-		// Need to handle both existing and new patterns. The app can have its own
-		// middleware around the handler.
-		escapedHandleFunc := regexp.QuoteMeta(handleFunc)
-		pattern := fmt.Sprintf(`%s\("%s"\s*,\s*(.*\b%s\.Handler\(queries\)\)*)\)`, escapedHandleFunc, regexp.QuoteMeta(path), regexp.QuoteMeta(packageName))
-		re := regexp.MustCompile(pattern)
+		// The app can have its own middleware around the handler. A resource with
+		// detail pages also has the route "/path/". A comment matches first, so that
+		// a route in it does not count.
+		found := false
+		route := regexp.MustCompile(fmt.Sprintf(`//.*|(%s\("%s/?"\s*,\s*)(.*\b%s\)*)\)`, regexp.QuoteMeta(handleFunc), regexp.QuoteMeta(resource.Path), handler))
+		mainContent = route.ReplaceAllStringFunc(mainContent, func(match string) string {
+			if strings.HasPrefix(match, "//") {
+				return match
+			}
+			found = found || strings.Contains(match, `"`+resource.Path+`"`)
+			if strings.Contains(match, ".RequireAuth(") {
+				return match
+			}
+			return route.ReplaceAllString(match, "${1}authController.RequireAuth($2))")
+		})
 
-		// Check if already wrapped (any controller variable name followed by .RequireAuth)
-		wrappedPatternRe := regexp.MustCompile(fmt.Sprintf(`\w+\.RequireAuth\(.*\b%s\.Handler\(queries\)`, regexp.QuoteMeta(packageName)))
-		if wrappedPatternRe.MatchString(mainContent) {
-			continue // Already protected
-		}
-
-		if re.MatchString(mainContent) {
-			replacement := fmt.Sprintf(`%s("%s", authController.RequireAuth($1))`, handleFunc, path)
-			mainContent = re.ReplaceAllString(mainContent, replacement)
-		} else {
-			open = append(open, path)
+		// The protected handler can also stand outside of the route.
+		wrapped := regexp.MustCompile(`\w+\.RequireAuth\(.*\b` + handler)
+		if !found && !wrapped.MatchString(withoutComments(mainContent)) {
+			open = append(open, resource.Path)
 		}
 	}
 
@@ -811,3 +813,8 @@ func ProtectResources(projectRoot, structName string, resources []ResourceEntry)
 
 	return nil
 }
+
+var commentLine = regexp.MustCompile(`(?m)^\s*//.*$`)
+
+// withoutComments removes the lines of src that are a comment.
+func withoutComments(src string) string { return commentLine.ReplaceAllString(src, "") }

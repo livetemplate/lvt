@@ -634,13 +634,13 @@ This eliminates the manual step of wiring up routes, making the development work
 
 A new app lets its running actions end when it gets SIGTERM or SIGINT, for example at a deploy. It first closes the pages, then its HTTP server, and then the database. Each open page gets the close code 1001 and connects again.
 
-A running action has 30 seconds (10 in the kit `simple`). Background jobs get 30 seconds more. The files of `lvt gen stack` tell Fly.io, Docker and Kubernetes to wait 70 seconds. On a different host, set its limit to 70 seconds too.
+A running action has 30 seconds (10 in the kit `simple`). A form over HTTP can start until all pages are closed, so the HTTP server has 5 seconds more. Background jobs then get 30 seconds. The files of `lvt gen stack` tell Fly.io, Docker and Kubernetes to wait 70 seconds. On a different host, set its limit to 70 seconds too.
 
-`main.go` does this with `livetemplate.Shutdown(ctx)`, which closes all pages of the app. It also finds a page behind your own middleware, and a page that you add later.
+`main.go` does this with `livetemplate.Shutdown`, which closes all pages of the app. It also finds a page behind your own middleware, and a page that you add later.
 
 ### Apps from an Older lvt
 
-An app keeps the `main.go` that lvt wrote. There, a restart cuts its open pages and the actions that run. An app with PocketBase needs only the new version of lvtpb. The other apps need a new LiveTemplate and one line.
+An app keeps the `main.go` that lvt wrote. There, a restart cuts its open pages and the actions that run. An app with PocketBase needs only the new version of lvtpb. The other apps need a new LiveTemplate and a new end of `main`.
 
 Update LiveTemplate:
 
@@ -649,12 +649,24 @@ go get github.com/livetemplate/livetemplate@latest
 go mod tidy
 ```
 
-Then add this line to `main.go`, with the import `github.com/livetemplate/livetemplate`:
+Then import `github.com/livetemplate/livetemplate` in `main.go`. Replace the lines from `ctx, cancel :=` up to `srv.Shutdown(ctx)` and its `os.Exit(1)` with these lines. In the kit `simple`, use 15 and 10 seconds:
 
 ```go
-_ = livetemplate.Shutdown(ctx) // new
-if err := srv.Shutdown(ctx); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+	defer cancel()
+	pagesCtx, pagesCancel := context.WithTimeout(ctx, 30*time.Second)
+	defer pagesCancel()
+
+	if err := livetemplate.Shutdown(pagesCtx); err != nil {
+		slog.Error("Actions still ran at the end of the time", "error", err)
+	}
+	if err := srv.Shutdown(ctx); err != nil {
+		slog.Error("Server forced to shutdown", "error", err)
+		return
+	}
 ```
+
+It has `return` in place of `os.Exit(1)`, because `os.Exit` does not close the database.
 
 Then give the host more time than the app needs:
 

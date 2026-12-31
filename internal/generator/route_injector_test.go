@@ -447,10 +447,37 @@ func main() {
 	}
 	want(`http.Handle("/items", authController.RequireAuth(items.Handler(queries)))`)
 
-	write(mine)
-	if err := WrapExistingRoutesWithAuth(mainGo, "User"); err != nil {
-		t.Fatal(err)
+	wrapAll := func() {
+		t.Helper()
+		if err := WrapExistingRoutesWithAuth(mainGo, "User"); err != nil {
+			t.Fatal(err)
+		}
+		want(`http.Handle("/posts", authController.RequireAuth(slow(limit(posts.Handler(queries)))))`,
+			`http.Handle("/items", authController.RequireAuth(items.Handler(queries)))`)
 	}
-	want(`http.Handle("/posts", authController.RequireAuth(slow(limit(posts.Handler(queries)))))`,
-		`http.Handle("/items", authController.RequireAuth(items.Handler(queries)))`)
+	write(mine)
+	wrapAll()
+
+	// A comment is not a route, and protects nothing.
+	comment := func(line string) string { return strings.Replace(mine, "\t// TODO", "\t// "+line+"\n\t// TODO", 1) }
+	open, protected := `http.Handle("/items", items.Handler(queries))`, `http.Handle("/items", authController.RequireAuth(items.Handler(queries)))`
+	for _, line := range []string{open, protected} {
+		write(comment(line))
+		wrapAll()
+		write(comment(line))
+		protect("Items")
+		want("// "+line, protected)
+
+		write(strings.Replace(comment(line), "\t"+open, "\thttp.Handle(\"/items\", itemsPage)", 1))
+		if err := ProtectResources(root, "User", []ResourceEntry{{Name: "Items", Path: "/items", Type: "resource"}}); err == nil {
+			t.Errorf("no error, but only a comment has the route:\n%s", read())
+		}
+	}
+
+	// A resource with detail pages has two routes. An older lvt protected only the first.
+	for _, first := range []string{open, protected} {
+		write(strings.Replace(comment("detail pages"), "\t"+open, "\t"+first+"\n\thttp.Handle(\"/items/\", items.Handler(queries))", 1))
+		protect("Items")
+		want(protected, `http.Handle("/items/", authController.RequireAuth(items.Handler(queries)))`)
+	}
 }

@@ -125,10 +125,28 @@
 // # Things to know before production
 //
 // When the process gets SIGTERM, lvtpb closes the pages and gives their
-// running actions up to 30 seconds to end. The database closes after that. So
-// the host must wait longer, for example with kill_timeout on Fly.io. It closes
-// only its own pages. If your app also calls Handle of a LiveTemplate template,
-// call livetemplate.Shutdown in a hook of OnTerminate for these pages.
+// running actions up to 30 seconds to end. Forms over HTTP get 5 seconds more.
+// The database closes after that. So the host must wait longer, for example
+// with kill_timeout = 40 on Fly.io.
+//
+// lvtpb closes only its own pages. If your app also calls Handle of a
+// LiveTemplate template, close this handler before PocketBase stops its server:
+//
+//	app.OnTerminate().Bind(&hook.Handler[*core.TerminateEvent]{
+//		Priority: -10000, // PocketBase stops its server at -9999
+//		Func: func(e *core.TerminateEvent) error {
+//			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+//			defer cancel()
+//			_ = handler.Shutdown(ctx)
+//			return e.Next()
+//		},
+//	})
+//
+// Do not call livetemplate.Shutdown there. PocketBase also runs this hook when
+// a test app ends, and the function closes the pages of all other tests.
+// This hook runs after lvtpb closed its pages, so add its 10 seconds to the
+// limit of the host. An action over HTTP on such a page has only 1 second,
+// because PocketBase then stops its server.
 //
 // Set the app URL in PocketBase's settings to an https:// URL, or set
 // Config.SecureCookies. The auth and reset cookies get the Secure flag only
