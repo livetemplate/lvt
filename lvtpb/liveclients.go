@@ -1,9 +1,8 @@
 package lvtpb
 
 import (
-	"database/sql"
-	"errors"
 	"sync"
+	"time"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/apis"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
@@ -129,10 +128,8 @@ func (s *server) signOutCollection(col *core.Collection, deleted bool) {
 
 // reloadUser reads c's user from the database and applies it as
 // refreshUser does, unless a hook brought a newer one during the read. It
-// reports whether c is signed out afterwards. A user that cannot be read
-// is signed out, whatever the error: the read decides whether the list may
-// show the user's rows, so it fails closed, and the error is logged. The
-// pages get the user back when they next mount.
+// reports whether c is signed out afterwards. If the database does not
+// answer, c keeps its user and shows no rows until it has read the user.
 //
 // A list takes its user from the page that opens it, and that page signed
 // in some time before. A change to the user in between reached no hook of
@@ -145,18 +142,48 @@ func (s *server) reloadUser(c *liveClient) (signedOut bool) {
 	seq := c.userSeq
 	c.mu.Unlock()
 	rec, err := s.app.FindRecordById(c.auth.Collection().Id, c.auth.Id)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		s.app.Logger().Error("lvtpb: read the user of a live list", "user", c.auth.Id, "error", err)
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.userSeq == seq {
+	switch {
+	case c.userSeq != seq: // a hook brought the user
+	case noAnswer(err):
+		c.unsure = true
+	default:
 		if err != nil {
 			rec = c.auth
 		}
 		c.setUser(rec, err != nil)
 	}
 	return c.tokenKey == ""
+}
+
+// userRetry is the time between two tries to read the user of a list.
+var userRetry = 2 * time.Second // a test changes it
+
+// askUser reads the user of c if the database did not answer for it before.
+// If it still does not answer, c tries again later, and askUser gives an error.
+func (s *server) askUser(c *liveClient) error {
+	if !c.isUnsure() {
+		return nil
+	}
+	if s.reloadUser(c) {
+		s.lists.retire([]*liveClient{c})
+	}
+	if !c.isUnsure() {
+		return nil
+	}
+	if c.retry == nil {
+		c.retry = time.AfterFunc(userRetry, c.resyncAll)
+	} else {
+		c.retry.Reset(userRetry)
+	}
+	return errNoAnswer{}
+}
+
+func (c *liveClient) isUnsure() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.unsure
 }
 
 // refreshUser replaces c's user with rec and queues a read of the whole
@@ -177,6 +204,7 @@ func (c *liveClient) refreshUser(rec *core.Record, deleted bool) (signedOut bool
 
 // setUser is refreshUser for a caller that holds mu.
 func (c *liveClient) setUser(rec *core.Record, deleted bool) (signedOut bool) {
+	c.unsure = false
 	if c.tokenKey == "" {
 		return false
 	}

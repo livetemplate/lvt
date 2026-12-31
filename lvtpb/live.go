@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/apis"
@@ -128,7 +129,10 @@ func (p *Page) Mount(st State, ctx *livetemplate.Context) (State, error) {
 	if err := p.s.holdSignIn(ctx); err != nil {
 		return st, err
 	}
-	auth := p.s.pageUser(ctx)
+	auth, err := p.s.pageUser(ctx)
+	if err != nil {
+		return st, err
+	}
 	st.Auth = p.s.authRow(auth)
 	st.Guest = auth != nil && p.s.cfg.GuestCollection != "" && auth.Collection().Name == p.s.cfg.GuestCollection
 	p.s.setLanguage(&st, ctx.ConnectRequest())
@@ -240,7 +244,11 @@ func (p *Page) ShowMore(st State, ctx *livetemplate.Context) (State, error) {
 	}
 	src := bind(srcs[i], p.pathParams(ctx.ConnectRequest()))
 	n := min(p.s.window(src, st)+src.pageSize, p.s.cfg.MaxRows)
-	err := p.show(ctx, &st, src, p.s.pageUser(ctx), n)
+	auth, err := p.s.pageUser(ctx)
+	if err != nil {
+		return st, err
+	}
+	err = p.show(ctx, &st, src, auth, n)
 	st.setPath(ctx.ConnectRequest())
 	return st, err
 }
@@ -586,7 +594,12 @@ func (s *server) readAgain(c *liveClient) []Row {
 	c.mu.Lock()
 	c.reading = true
 	c.mu.Unlock()
-	fresh, more, err := s.readWindow(c.src, c.user(), c.windowSize(s.cfg.MaxRows))
+	var fresh []Row
+	var more bool
+	err := s.askUser(c)
+	if err == nil {
+		fresh, more, err = s.readWindow(c.src, c.user(), c.windowSize(s.cfg.MaxRows))
+	}
 	if err != nil {
 		s.app.Logger().Error("lvtpb: read live rows", "list", c.src.name, "error", err)
 		fresh, more = []Row{}, false
@@ -642,6 +655,7 @@ type liveClient struct {
 	must                         []equalTerm     // for a routed list: what the filter requires of a row; set by subscribe
 	sourceCols                   map[string]bool // the collections that a view or a manage rule reads; set by subscribe
 
+	retry    *time.Timer // asks for the user again; only the goroutine that reads the list uses it
 	kick     chan wakeup // holds at most one wake-up; the ids wait in pending
 	mu       sync.Mutex
 	pending  map[string]bool     // id -> deleted, so a deleted row needs no read
@@ -655,6 +669,7 @@ type liveClient struct {
 	more     bool                // rows beyond the window match
 	tokenKey string              // the token key of the user the list reads as, "" for no user
 	secret   string              // the token secret of the user's collection when the user signed in; set by subscribe
+	unsure   bool                // the database did not answer for the user, so the page shows no rows
 	userSeq  uint64              // counts the changes that the hooks made to the user
 }
 
@@ -749,7 +764,7 @@ func (c *liveClient) wake() {
 func (c *liveClient) take() (ids, gone []string, full bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	full = c.all || (c.src.sort != "" && len(c.pending) > 0)
+	full = c.all || c.unsure || (c.src.sort != "" && len(c.pending) > 0)
 	for id, deleted := range c.pending {
 		if deleted {
 			gone = append(gone, id)

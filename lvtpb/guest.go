@@ -46,8 +46,8 @@ func (p *Page) SignInGuest(ctx *livetemplate.Context) (Records, error) {
 	if s.cfg.GuestCollection == "" {
 		return Records{}, errors.New("lvtpb: SignInGuest needs Config.GuestCollection")
 	}
-	if recs := p.As(ctx); recs.auth != nil {
-		return recs, nil
+	if recs := p.As(ctx); recs.auth != nil || recs.err != nil {
+		return recs, recs.err
 	}
 	if !ctx.IsHTTP() {
 		return Records{}, ErrGuestNeedsHTTP
@@ -135,6 +135,8 @@ func (p *Page) ClaimLink(ctx *livetemplate.Context, holder string, claim func(gu
 
 	visitor := p.As(ctx)
 	switch me := visitor.auth; {
+	case visitor.err != nil:
+		return visitor.err
 	case me == nil:
 		if marked(claimMark) {
 			return nil
