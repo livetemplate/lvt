@@ -343,7 +343,7 @@ func printRoutes(basePath, pkg string) {
 	signIn, err := generator.ReadSignIn(basePath)
 	routes := signIn.Routes(basePath, pkg)
 	if len(routes) == 0 {
-		fmt.Printf("⚠️  main.go has no route for %s. The line to write is above.\n", pkg)
+		fmt.Printf("⚠️  main.go has no route for %s, so nobody can open the page yet.\n", pkg)
 		return
 	}
 	fmt.Println("Routes in main.go:")
@@ -354,28 +354,31 @@ func printRoutes(basePath, pkg string) {
 		return
 	}
 	for _, open := range []bool{false, true} {
-		var others []string
-		found := false
+		var paths, others []string
 		for _, route := range routes {
-			if route.Open == open {
-				found = true
-				if route.Other != "" {
-					others = append(others, "  "+route.Other)
-				}
+			if route.Open != open {
+				continue
+			}
+			if route.Path == "" {
+				route.Path = "this page"
+			}
+			paths = append(paths, route.Path)
+			if route.Other != "" {
+				others = append(others, "  "+route.Other)
 			}
 		}
-		if !found {
+		if paths == nil {
 			continue
 		}
 		fmt.Println()
 		if open {
-			fmt.Println("⚠️  Everyone can open this page, also without a login.")
+			fmt.Printf("⚠️  Everyone can open %s, also without a login.\n", strings.Join(paths, " and "))
 			if err != nil {
 				fmt.Printf("%v.\n", err)
 			}
 			fmt.Println("To put it behind the sign-in, write in main.go:")
 		} else {
-			fmt.Println("🔒 Only signed-in users can open this page.")
+			fmt.Printf("🔒 Only signed-in users can open %s.\n", strings.Join(paths, " and "))
 			if others != nil {
 				fmt.Println("For a public page, remove RequireAuth in main.go:")
 			}

@@ -146,12 +146,16 @@ func importedAs(goFile, suffix string) (string, error) {
 
 // Route is a line of main.go that serves a page.
 type Route struct {
+	Path  string // "" if it stands on a different line
 	Line  string
 	Open  bool   // no sign-in on this line
 	Other string // the line for the other case: with the sign-in, or for everyone. Empty if lvt cannot tell
 }
 
-var requires = regexp.MustCompile(`\.Require\w+\(`)
+var (
+	requires  = regexp.MustCompile(`\.Require\w+\(`)
+	routePath = regexp.MustCompile(`\w+\.Handle\("([^"]+)"`)
+)
 
 // Routes finds the lines of main.go that serve the pages of the package pkg.
 func (s *SignIn) Routes(projectRoot, pkg string) []Route {
@@ -167,6 +171,9 @@ func (s *SignIn) Routes(projectRoot, pkg string) []Route {
 			continue
 		}
 		route := Route{Line: strings.TrimSpace(line), Open: !requires.MatchString(line)}
+		if path := routePath.FindStringSubmatch(line); path != nil {
+			route.Path = path[1]
+		}
 		from, to := s.Protect(call), call
 		if route.Open {
 			from, to = to, from

@@ -49,18 +49,26 @@ func TestGen_SaysWhoCanOpenThePage(t *testing.T) {
 				}
 			}
 		}
-		says(posts, login,
+		says(posts, login+" can open /posts/ and /posts.\n",
 			`  http.Handle("/posts", `+guard+"posts.Handler(queries)))\n", `  http.Handle("/posts/", `+guard+"posts.Handler(queries)))\n",
 			"  http.Handle(\"/posts\", posts.Handler(queries))\n", "  http.Handle(\"/posts/\", posts.Handler(queries))\n")
 		says(comments, login, "parent's detail page")
+		says([]string{"resource", "albums", "title:string", "cover:image", "--edit-mode", "page"})
+		says([]string{"resource", "songs", "albums_id:references:albums", "--parent", "albums"}, "main.go has no route for albums, so nobody can open the page yet")
 		says(files, `http.Handle("/uploads/", `+guard+`http.StripPrefix("/uploads/", store.FileServer())))`,
 			`http.Handle("/photos", `+guard+"photos.Handler(queries, store)))", `http.Handle("/photos/", `+guard+"photos.Handler(queries, store)))")
 		says(board, everyone, "  http.Handle(\"/board\", board.Handler())\n", `  http.Handle("/board", `+guard+"board.Handler()))\n")
 		says(api, everyone, "api.RegisterRoutes(")
 
-		// The developer makes the page of the parent public. A child on it is public too.
+		// The developer makes one address of the parent public, then both. A child on it is
+		// public too.
 		mainGo := filepath.Join(appDir, "cmd", "testapp", "main.go")
 		src := readTree(t, appDir)["cmd/testapp/main.go"]
+		one := strings.Replace(src, `"/posts/", `+guard+"posts.Handler(queries))", `"/posts/", posts.Handler(queries)`, 1)
+		if err := os.WriteFile(mainGo, []byte(one), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		says([]string{"resource", "votes", "posts_id:references:posts", "--parent", "posts"}, login+" can open /posts.\n", everyone+" open /posts/, also")
 		src = strings.ReplaceAll(src, guard+"posts.Handler(queries))", "posts.Handler(queries)")
 		if err := os.WriteFile(mainGo, []byte(src), 0o644); err != nil {
 			t.Fatal(err)
