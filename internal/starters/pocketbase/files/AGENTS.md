@@ -555,6 +555,8 @@ go build
 
 `go build` names the binary after this directory, which `.gitignore` already leaves out. Replace `APP` with that name.
 
+Stop the app with SIGTERM or Ctrl+C. It then gives running actions up to 30 seconds to end. Set the limit of your host higher, for example `kill_timeout = 40` at the top of `fly.toml`.
+
 Copy only the binary. It makes `pb_data/` beside itself and runs the migrations at start.
 
 The binary serves no dashboard. The dashboard signs in to the whole database, so lvtpb serves it only in development mode, which `go run` and `serve --dev` turn on. Anywhere else, `/_/` and the superuser sign-in answer "not found", and the server makes no first superuser. PocketBase also turns development mode on for a binary whose path starts with the system's temp folder, so a server that keeps the binary there starts it with `serve --dev=false`. A server in development mode that listens beyond its own machine logs a warning that names this flag. To serve the dashboard from the binary too, set `Dashboard: true` in `lvtpb.Config`.

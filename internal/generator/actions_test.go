@@ -15,7 +15,7 @@ import (
 
 var (
 	comment     = regexp.MustCompile(`(?s)\{\{/\*.*?\*/\}\}|<!--.*?-->`)
-	sentAction  = regexp.MustCompile(`(?s)lvt-on:[\w:-]+="([^"]*)"|lvt-form:action="([^"]*)"|<(?:button|form)\b[^>]*?\sname="([^"]*)"`)
+	sentAction  = regexp.MustCompile(`(?s)lvt-on:[\w:-]+="([^"]*)"|<(?:button|form)\b[^>]*?\sname="([^"]*)"`)
 	action      = regexp.MustCompile(`(?m)^func \(\w+ \*\w+\) ([A-Z]\w*)\(\w+ \w+State, \w+ \*livetemplate\.Context\) \(\w+State, error\)`)
 	wordInName  = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 	postsFields = []parser.Field{
@@ -44,7 +44,7 @@ func sentActions(html string) []string {
 		sent = append(sent, "load_more")
 	}
 	for _, m := range sentAction.FindAllStringSubmatch(html, -1) {
-		sent = append(sent, m[1]+m[2]+m[3])
+		sent = append(sent, m[1]+m[2])
 	}
 	return sent
 }

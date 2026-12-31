@@ -364,7 +364,7 @@ func TestResourceGen_EditModePage(t *testing.T) {
 
 	handlerContent := string(handler)
 	// Page mode has URL routing logic and IsEditingMode field
-	if !strings.Contains(handlerContent, `return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request)`) {
+	if !strings.Contains(handlerContent, `return detailPages{tmpl.Handle(`) {
 		t.Error("Handler missing page mode URL routing")
 	}
 	if !strings.Contains(handlerContent, `IsEditingMode`) {

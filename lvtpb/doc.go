@@ -124,6 +124,10 @@
 //
 // # Things to know before production
 //
+// When the process gets SIGTERM, lvtpb closes the pages and gives their
+// running actions up to 30 seconds to end. The database closes after that. So
+// the host must wait longer, for example with kill_timeout on Fly.io.
+//
 // Set the app URL in PocketBase's settings to an https:// URL, or set
 // Config.SecureCookies. The auth and reset cookies get the Secure flag only
 // then, also behind a proxy that ends TLS.

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/livetemplate/lvt/internal/stack"
+	"gopkg.in/yaml.v3"
 )
 
 func TestGenerator_Generate(t *testing.T) {
@@ -48,6 +49,26 @@ func TestGenerator_Generate(t *testing.T) {
 		if _, err := os.Stat(path); os.IsNotExist(err) {
 			t.Errorf("Expected file %s does not exist", file)
 		}
+	}
+
+	content, err := os.ReadFile(filepath.Join(tmpDir, "deployment.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var deployment struct {
+		Spec struct {
+			Template struct {
+				Spec struct {
+					Seconds int `yaml:"terminationGracePeriodSeconds"`
+				}
+			}
+		}
+	}
+	if err := yaml.Unmarshal(content, &deployment); err != nil {
+		t.Fatal(err)
+	}
+	if got := deployment.Spec.Template.Spec.Seconds; got != 70 {
+		t.Errorf("the pod has %d seconds to end, want 70", got)
 	}
 }
 

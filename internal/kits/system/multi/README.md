@@ -288,6 +288,10 @@ The kit uses Tailwind's default color palette:
 4. **Focus states**: Always include focus states for accessibility
 5. **Hover effects**: Add hover states for interactive elements
 
+## Restart
+
+`main.go` lets running actions end when the app gets SIGTERM. For this, each page stands in `livePage`. An app from an older lvt keeps its `main.go`: see [the lines to copy](https://github.com/livetemplate/lvt#restart-of-an-app).
+
 ## Documentation
 
 Full Tailwind CSS documentation: https://tailwindcss.com/docs
