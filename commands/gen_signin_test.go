@@ -162,6 +162,17 @@ func TestGen_RefusesBeforeItWrites(t *testing.T) {
 	}
 }
 
+// TestAuth_OlderApp: in an app with older libraries, lvt gen auth writes nothing.
+func TestAuth_OlderApp(t *testing.T) {
+	appDir := newTestApp(t)
+	mod := filepath.Join(appDir, "go.mod")
+	src := readTree(t, appDir)["go.mod"] + "\nrequire github.com/livetemplate/lvt v0.18.1\n"
+	if err := os.WriteFile(mod, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	refusesGen(t, appDir, []string{"auth"}, "go get github.com/livetemplate/livetemplate@latest github.com/livetemplate/lvt@")
+}
+
 // printed runs lvt gen and returns what it prints.
 func printed(t *testing.T, args []string) string {
 	t.Helper()

@@ -671,18 +671,103 @@ A running action has 30 seconds (10 in the kit `simple`). A form over HTTP can s
 
 `main.go` does this with `livetemplate.Shutdown`, which closes all pages of the app. It also finds a page behind your own middleware, and a page that you add later.
 
-### Apps from an Older lvt
+An app from an older lvt needs [a new end of `main`](#the-end-of-main) for this.
 
-An app keeps the `main.go` that lvt wrote. There, a restart cuts its open pages and the actions that run. An app with PocketBase needs only the new version of lvtpb. The other apps need a new LiveTemplate and a new end of `main`.
+## Apps from an Older lvt
 
-Update LiveTemplate:
+An app keeps the code that lvt wrote for it. This section says how to update an app from lvt v0.18.1 or older. `lvt gen auth` needs this update, and stops in an older app before it writes a file. Without the update, the app and the other commands work as before.
+
+An app with PocketBase needs only the new version of lvtpb. An app from the kit `simple` needs only the libraries and [the end of `main`](#the-end-of-main).
+
+### The Libraries
 
 ```bash
-go get github.com/livetemplate/livetemplate@latest
+go get github.com/livetemplate/livetemplate@latest github.com/livetemplate/lvt@latest github.com/livetemplate/lvt/components@latest
 go mod tidy
 ```
 
-Then import `github.com/livetemplate/livetemplate` in `main.go`. Replace the lines from `ctx, cancel :=` up to `srv.Shutdown(ctx)` and its `os.Exit(1)` with these lines. In the kit `simple`, use 15 and 10 seconds:
+LiveTemplate has no `ParseFiles` and no `Clone` any more, so the app does not build before you make the next changes.
+
+### The Handlers of the Pages
+
+In each resource, `app/posts/posts.go` for example, replace these lines:
+
+```go
+	))
+	if _, err := baseTmpl.ParseFiles("app/posts/posts.tmpl"); err != nil {
+		log.Fatalf("Failed to parse template: %v", err)
+	}
+```
+
+The template becomes an option of `livetemplate.New`:
+
+```go
+		livetemplate.WithParseFiles("app/posts/posts.tmpl"),
+	))
+```
+
+A resource that already has `WithParseFiles` does not have the old lines.
+
+Some resources and all views also have `baseTmpl.Clone()`. There, replace the lines from `return http.HandlerFunc(` to the end of the function `Handler`:
+
+```go
+	return baseTmpl.Handle(controller, livetemplate.AsState(initialState))
+}
+```
+
+Then remove `"log"` from the imports of these files, because they do not use it any more.
+
+In the template of each resource with `--parent`, `$` is now the page of the parent. Run this command for each of them, here for `comments`:
+
+```bash
+perl -pi -e 's/(\{\{define "\w+:list"\}\})/$1\n{{\$section := .}}/; s/\$\.Editing/\$section.Editing/g' app/comments/comments.tmpl
+```
+
+### The Sign-in
+
+This is for an app with `app/auth`. The messages of the login page are now flash messages of LiveTemplate. Change them in the handler and in the template:
+
+```bash
+perl -pi -e 's/state\.FlashError = (.*)/ctx.SetFlash("error", $1)/; s/state\.FlashSuccess = (.*)/ctx.SetFlash("success", $1)/' app/auth/auth.go
+perl -pi -e 's/\.FlashError/.lvt.Flash "error"/g; s/\.FlashSuccess/.lvt.Flash "success"/g' app/auth/auth.tmpl
+```
+
+Then replace the functions `Mount` and `Handler` in `app/auth/auth.go`:
+
+```go
+// Mount turns the message code of a redirect, such as /auth?error=login_failed, into a
+// flash message and goes on to the clean URL.
+func (c *UserController) Mount(state UserState, ctx *livetemplate.Context) (UserState, error) {
+	errCode, successCode := ctx.GetString("error"), ctx.GetString("success")
+	if !ctx.IsInitialMount() || (errCode == "" && successCode == "") {
+		return state, nil
+	}
+	if msg, ok := errorMessages[errCode]; ok {
+		ctx.SetFlash("error", msg)
+	}
+	if msg, ok := successMessages[successCode]; ok {
+		ctx.SetFlash("success", msg)
+	}
+	return state, ctx.Redirect("/auth", http.StatusSeeOther)
+}
+```
+
+```go
+// Handler creates an http.Handler for the auth LiveTemplate view.
+func Handler(queries *models.Queries, authRL func(http.Handler) http.Handler) http.Handler {
+	tmpl := livetemplate.Must(livetemplate.New("auth",
+		livetemplate.WithParseFiles("app/auth/auth.tmpl"),
+		livetemplate.WithDevMode(false),
+	))
+	return withMiddleware(tmpl.Handle(newController(queries), livetemplate.AsState(NewUserState())), authRL)
+}
+```
+
+If you used `lvt gen auth Admin`, write `Admin` in place of `User`. Remove `github.com/livetemplate/lvt/pkg/flash` from the imports.
+
+### The End of `main`
+
+There, a restart cuts the open pages and the actions that run. To let them end, import `github.com/livetemplate/livetemplate` in `main.go`. Replace the lines from `ctx, cancel :=` up to `srv.Shutdown(ctx)` and its `os.Exit(1)` with these lines. In the kit `simple`, use 15 and 10 seconds:
 
 ```go
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)

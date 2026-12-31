@@ -46,6 +46,9 @@ func GenerateAuth(projectRoot string, authConfig *AuthConfig) error {
 	if _, err := os.Stat(filepath.Join(projectRoot, "app", "auth", "auth.go")); err == nil {
 		return fmt.Errorf("authentication is already set up (app/auth/auth.go exists)")
 	}
+	if err := checkLibraries(projectRoot); err != nil {
+		return err
+	}
 
 	// Load project config to get the kit
 	projectConfig, err := config.LoadProjectConfig(projectRoot)

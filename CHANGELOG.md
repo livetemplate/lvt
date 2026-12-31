@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - In an app with a sign-in, `lvt gen view` prints the line that protects the page, and `lvt gen api` says that its endpoints need a check of your own.
 - **A restart lets running actions end.** An app got SIGTERM and stopped its HTTP server, which does not wait for WebSockets. So a deploy cut each open page and each action that ran. Now a new app closes its pages first, waits up to 30 seconds for their actions, and gives each page the close code 1001. In the kit `simple` it waits up to 10 seconds. It calls `livetemplate.Shutdown` for this. The HTTP server then has 5 seconds more, so a form that comes near the end can finish.
   - lvtpb does the same when PocketBase ends, before the analytics, the backup and the database close. The app needs no change. PocketBase waited 1 second. After all pages are closed, lvtpb answers a new form with 503, so that new forms do not hold up the end. Give your host a limit of 70 seconds, because the last copy of the backup can need 20 of them. If your app has LiveTemplate pages beside lvtpb, close them in a hook of your own. The docs of the package `lvtpb` have it.
-  - An existing app from a kit keeps its `main.go`. Update LiveTemplate and [replace the end of `main`](README.md#apps-from-an-older-lvt). The new lines close the pages first. They also have `return` in place of `os.Exit(1)`, so that the database closes.
+  - An existing app from a kit keeps its `main.go`. Update LiveTemplate and [replace the end of `main`](README.md#the-end-of-main). The new lines close the pages first. They also have `return` in place of `os.Exit(1)`, so that the database closes.
   - `lvt gen stack` writes 70 seconds as the time to end: `kill_timeout` for Fly.io, `stop_grace_period` for Docker Compose and `terminationGracePeriodSeconds` for Kubernetes. The default of Fly.io is 5 seconds, and of Docker 10 seconds. `make stop` of the Docker files now sends SIGTERM first.
   - If the time is over, `main.go` closes the database and ends with the status 0. Before, it ended with the status 1 and closed nothing.
 - **lvtpb: "Show more" is in the address.** `.MoreURL.<list>` is a link that shows the next page of a list with a `PageSize`, for example `?shown.recent=40`. The number of rows stays after a reload, after a break of the connection and in Back. The link also works without JavaScript:
@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Put this link in the place of the form with `<button name="show-more">`. The button still shows the next page, and without a WebSocket it opens the same address. But over a WebSocket it does not change the address. So after a reload or a break, the page shows the first rows again.
 
   `State.Shown` has no tag `lvt:"persist,sync"` any more. "Show more" in one tab does not change the other tabs of the visitor.
+
+- **An app from lvt v0.18.1 or older needs changes in its handlers after an update.** LiveTemplate has no `ParseFiles` and no `Clone` any more. The README has the lines for the resources, the views and the sign-in: [Apps from an Older lvt](README.md#apps-from-an-older-lvt). Without the update, the app works as before.
+  - `lvt gen auth` needs the newer libraries. In an app with older ones, it writes nothing and prints the command for the update.
 
 ### Fixed
 
