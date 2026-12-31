@@ -3,6 +3,7 @@ package generator
 import (
 	"bytes"
 	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -128,6 +129,16 @@ func GenerateResource(basePath, moduleName, resourceName string, fields []parser
 		}
 	}
 
+	if err := isNewPackage(basePath, resourceNameLower); err != nil {
+		return err
+	}
+	var parent map[string]string
+	if data.IsEmbedded {
+		if parent, err = embedInParent(basePath, data); err != nil {
+			return err
+		}
+	}
+
 	// Create resource directory
 	resourceDir := filepath.Join(basePath, "app", resourceNameLower)
 	if err := os.MkdirAll(resourceDir, 0755); err != nil {
@@ -136,13 +147,25 @@ func GenerateResource(basePath, moduleName, resourceName string, fields []parser
 
 	// Embedded mode uses different templates and skips route/home injection
 	if data.IsEmbedded {
-		return generateEmbeddedResource(basePath, resourceDir, resourceNameLower, tableName, data, kitLoader, kitName, kit)
+		return generateEmbeddedResource(basePath, resourceDir, resourceNameLower, tableName, data, parent, kitLoader, kitName, kit)
 	}
 
 	return generateStandaloneResource(basePath, resourceDir, resourceNameLower, tableName, moduleName, editMode, appMode, data, kitLoader, kitName, kit)
 }
 
-func generateEmbeddedResource(basePath, resourceDir, resourceNameLower, tableName string, data ResourceData, kitLoader *kits.KitLoader, kitName string, kit *kits.KitInfo) error {
+// isNewPackage stops lvt before it writes over a page of the app, or into the package of
+// the sign-in.
+func isNewPackage(basePath, name string) error {
+	if name == "auth" {
+		return errors.New("app/auth is the package of the sign-in. Take a different name, or run lvt gen auth")
+	}
+	if files, err := os.ReadDir(filepath.Join(basePath, "app", name)); err == nil && len(files) > 0 {
+		return fmt.Errorf("app/%s exists. Take a different name. To make it again, first remove the folder, its lines in main.go and its parts of the database", name)
+	}
+	return nil
+}
+
+func generateEmbeddedResource(basePath, resourceDir, resourceNameLower, tableName string, data ResourceData, parent map[string]string, kitLoader *kits.KitLoader, kitName string, kit *kits.KitInfo) error {
 	// Load embedded-specific templates
 	handlerTmpl, err := kitLoader.LoadKitTemplate(kitName, "resource/embedded_handler.go.tmpl")
 	if err != nil {
@@ -216,14 +239,10 @@ func generateEmbeddedResource(basePath, resourceDir, resourceNameLower, tableNam
 		return fmt.Errorf("failed to append to queries: %w", err)
 	}
 
-	// Inject child into parent handler and template
-	parentGoPath := filepath.Join(basePath, "app", data.ParentPackageName, data.ParentPackageName+".go")
-	parentTmplPath := filepath.Join(basePath, "app", data.ParentPackageName, data.ParentPackageName+".tmpl")
-	if err := InjectEmbeddedChild(parentGoPath, data); err != nil {
-		return fmt.Errorf("failed to inject child into parent handler: %w", err)
-	}
-	if err := InjectEmbeddedChildTemplate(parentTmplPath, data); err != nil {
-		return fmt.Errorf("failed to inject child into parent template: %w", err)
+	for path, src := range parent {
+		if err := os.WriteFile(path, []byte(src), 0644); err != nil {
+			return fmt.Errorf("failed to write the parent: %w", err)
+		}
 	}
 
 	// Skip route injection and home page registration (child is rendered on parent's page)

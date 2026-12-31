@@ -131,6 +131,37 @@ func TestAuth_SaysWhoCanOpenThePages(t *testing.T) {
 	}
 }
 
+// TestGen_RefusesBeforeItWrites: lvt stops before it writes, if the name is in use or if it
+// cannot change the parent.
+func TestGen_RefusesBeforeItWrites(t *testing.T) {
+	appDir := newTestApp(t)
+	for _, args := range [][]string{{"resource", "posts", "title:string"}, {"view", "board"}} {
+		printed(t, args)
+	}
+	refusesGen(t, appDir, []string{"resource", "auth", "title:string"}, "the package of the sign-in")
+	refusesGen(t, appDir, []string{"view", "auth"}, "the package of the sign-in")
+	for _, name := range []string{"posts", "Board", "home"} {
+		refusesGen(t, appDir, []string{"resource", name, "title:string"}, "exists. Take a different name")
+		refusesGen(t, appDir, []string{"view", name}, "exists. Take a different name")
+	}
+
+	for file, edit := range map[string][2]string{
+		"app/posts/posts.go":   {"livetemplate.WithParseFiles", "parse"},
+		"app/posts/posts.tmpl": {"detail", "other"},
+	} {
+		path := filepath.Join(appDir, filepath.FromSlash(file))
+		src := readTree(t, appDir)[file]
+		if err := os.WriteFile(path, []byte(strings.ReplaceAll(strings.ReplaceAll(src, edit[0], edit[1]), "Detail Content", "")), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		comments := []string{"resource", "comments", "text:string", "posts_id:references:posts", "--parent", "posts"}
+		refusesGen(t, appDir, comments, "lvt cannot put comments in "+filepath.Base(file))
+		if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // printed runs lvt gen and returns what it prints.
 func printed(t *testing.T, args []string) string {
 	t.Helper()

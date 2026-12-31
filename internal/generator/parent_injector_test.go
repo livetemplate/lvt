@@ -2,8 +2,6 @@ package generator
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -138,24 +136,12 @@ const parentTmplTemplate = `{{define "detailPage"}}
 {{end}}
 `
 
-func TestInjectEmbeddedChild_HandlerModifications(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	parentGoPath := filepath.Join(tmpDir, "posts.go")
-	if err := os.WriteFile(parentGoPath, []byte(parentGoTemplate), 0644); err != nil {
-		t.Fatal(err)
-	}
-
+func TestEmbedChild_HandlerModifications(t *testing.T) {
 	childData := newChildData()
-	if err := InjectEmbeddedChild(parentGoPath, childData); err != nil {
-		t.Fatalf("InjectEmbeddedChild failed: %v", err)
-	}
-
-	content, err := os.ReadFile(parentGoPath)
+	src, err := embedChild(parentGoTemplate, childData)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("embedChild failed: %v", err)
 	}
-	src := string(content)
 
 	// Verify import was added
 	if !strings.Contains(src, `"testapp/app/comments"`) {
@@ -220,29 +206,18 @@ func TestInjectEmbeddedChild_HandlerModifications(t *testing.T) {
 	// resourceState injection steps are backward-compat no-ops when the pattern is absent.
 }
 
-func TestInjectEmbeddedChild_Idempotent(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	parentGoPath := filepath.Join(tmpDir, "posts.go")
-	if err := os.WriteFile(parentGoPath, []byte(parentGoTemplate), 0644); err != nil {
-		t.Fatal(err)
-	}
-
+func TestEmbedChild_Idempotent(t *testing.T) {
 	childData := newChildData()
 
 	// Inject twice
-	if err := InjectEmbeddedChild(parentGoPath, childData); err != nil {
+	src, err := embedChild(parentGoTemplate, childData)
+	if err != nil {
 		t.Fatalf("first injection failed: %v", err)
 	}
-	if err := InjectEmbeddedChild(parentGoPath, childData); err != nil {
+	src, err = embedChild(src, childData)
+	if err != nil {
 		t.Fatalf("second injection failed: %v", err)
 	}
-
-	content, err := os.ReadFile(parentGoPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := string(content)
 
 	// Verify no duplication
 	count := strings.Count(src, `Comments *comments.EmbeddedState`)
@@ -256,24 +231,12 @@ func TestInjectEmbeddedChild_Idempotent(t *testing.T) {
 	}
 }
 
-func TestInjectEmbeddedChildTemplate(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	parentTmplPath := filepath.Join(tmpDir, "posts.tmpl")
-	if err := os.WriteFile(parentTmplPath, []byte(parentTmplTemplate), 0644); err != nil {
-		t.Fatal(err)
-	}
-
+func TestEmbedChildTemplate(t *testing.T) {
 	childData := newChildData()
-	if err := InjectEmbeddedChildTemplate(parentTmplPath, childData); err != nil {
-		t.Fatalf("InjectEmbeddedChildTemplate failed: %v", err)
-	}
-
-	content, err := os.ReadFile(parentTmplPath)
+	src, err := embedChildTemplate(parentTmplTemplate, childData)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("embedChildTemplate failed: %v", err)
 	}
-	src := string(content)
 
 	// Verify child section template call was added
 	if !strings.Contains(src, `{{template "comments:section" .Comments}}`) {
@@ -281,29 +244,18 @@ func TestInjectEmbeddedChildTemplate(t *testing.T) {
 	}
 }
 
-func TestInjectEmbeddedChildTemplate_Idempotent(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	parentTmplPath := filepath.Join(tmpDir, "posts.tmpl")
-	if err := os.WriteFile(parentTmplPath, []byte(parentTmplTemplate), 0644); err != nil {
-		t.Fatal(err)
-	}
-
+func TestEmbedChildTemplate_Idempotent(t *testing.T) {
 	childData := newChildData()
 
 	// Inject twice
-	if err := InjectEmbeddedChildTemplate(parentTmplPath, childData); err != nil {
+	src, err := embedChildTemplate(parentTmplTemplate, childData)
+	if err != nil {
 		t.Fatalf("first injection failed: %v", err)
 	}
-	if err := InjectEmbeddedChildTemplate(parentTmplPath, childData); err != nil {
+	src, err = embedChildTemplate(src, childData)
+	if err != nil {
 		t.Fatalf("second injection failed: %v", err)
 	}
-
-	content, err := os.ReadFile(parentTmplPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := string(content)
 
 	count := strings.Count(src, `{{template "comments:section" .Comments}}`)
 	if count != 1 {
@@ -311,19 +263,31 @@ func TestInjectEmbeddedChildTemplate_Idempotent(t *testing.T) {
 	}
 }
 
-func TestInjectEmbeddedChild_MissingParentFile(t *testing.T) {
-	childData := newChildData()
-	err := InjectEmbeddedChild("/nonexistent/posts.go", childData)
-	if err == nil {
-		t.Error("expected error for missing parent file")
-	}
-}
+// TestEmbedChild_OlderHandler: the handler that lvt v0.18.1 wrote gets the option
+// WithParseFiles. With a different call of ParseFiles, lvt says what to change.
+func TestEmbedChild_OlderHandler(t *testing.T) {
+	const option = "\t\tlivetemplate.WithParseFiles(\"app/posts/posts.tmpl\"),\n"
+	const parse = "\tif _, err := baseTmpl.ParseFiles(\"app/posts/posts.tmpl\"); err != nil {\n\t\tlog.Fatalf(\"Failed to parse template: %v\", err)\n\t}\n"
+	older := strings.NewReplacer(option, "", "\t))\n", "\t))\n"+parse, "tmpl.Handle", "baseTmpl.Handle", "tmpl :=", "baseTmpl :=", "\t\"fmt\"\n", "\t\"fmt\"\n\t\"log\"\n").Replace(parentGoTemplate)
 
-func TestInjectEmbeddedChildTemplate_MissingFile(t *testing.T) {
-	childData := newChildData()
-	err := InjectEmbeddedChildTemplate("/nonexistent/posts.tmpl", childData)
-	if err == nil {
-		t.Error("expected error for missing template file")
+	got, err := embedChild(older, newChildData())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for text, want := range map[string]int{
+		"\t\tlivetemplate.WithParseFiles(\"app/posts/posts.tmpl\", \"app/comments/comments.tmpl\"),\n\t))\n": 1,
+		"baseTmpl.ParseFiles": 0, "\"log\"": 0,
+	} {
+		if n := strings.Count(got, text); n != want {
+			t.Errorf("the handler has %q %d times, want %d:\n%s", text, n, want, got)
+		}
+	}
+	got, err = embedChild(strings.Replace(older, "\treturn http", "\tlog.Print(1)\n\treturn http", 1), newChildData())
+	if err != nil || !strings.Contains(got, "\"log\"") {
+		t.Errorf("the handler lost an import that it uses, error %v", err)
+	}
+	if _, err = embedChild(strings.Replace(older, "Failed to parse", "No", 1), newChildData()); err == nil || !strings.Contains(err.Error(), `WithParseFiles("app/posts/posts.tmpl"). Add it`) {
+		t.Errorf("a different call of ParseFiles: the error is %v", err)
 	}
 }
 

@@ -2,7 +2,10 @@ package generator
 
 import (
 	"fmt"
+	"go/parser"
+	"go/token"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -10,7 +13,24 @@ import (
 	"golang.org/x/text/language"
 )
 
-// InjectEmbeddedChild modifies the parent handler (.go file) to integrate an embedded child resource.
+// embedInParent returns the handler and the template of the parent with the child in them.
+// It writes nothing, so lvt can stop before it changes the app.
+func embedInParent(basePath string, child ResourceData) (map[string]string, error) {
+	changed := map[string]string{}
+	for ext, embed := range map[string]func(string, ResourceData) (string, error){".go": embedChild, ".tmpl": embedChildTemplate} {
+		path := filepath.Join(basePath, "app", child.ParentPackageName, child.ParentPackageName+ext)
+		src, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		if changed[path], err = embed(string(src), child); err != nil {
+			return nil, fmt.Errorf("lvt cannot put %s in %s: %w", child.ResourceNameLower, filepath.Base(path), err)
+		}
+	}
+	return changed, nil
+}
+
+// embedChild modifies the source of the parent handler to integrate an embedded child resource.
 //
 // It performs the following modifications:
 //  1. Add import for the child package
@@ -22,18 +42,13 @@ import (
 //  7. Hook into View/Mount to load child data
 //
 // This function is idempotent — it checks for existing markers before injecting.
-func InjectEmbeddedChild(parentGoPath string, childData ResourceData) error {
-	content, err := os.ReadFile(parentGoPath)
-	if err != nil {
-		return fmt.Errorf("failed to read parent handler: %w", err)
-	}
-
-	src := string(content)
+func embedChild(src string, childData ResourceData) (string, error) {
+	var err error
 
 	// Idempotency: check if already injected
 	marker := fmt.Sprintf("%s.EmbeddedState", childData.PackageName)
 	if strings.Contains(src, marker) {
-		return nil // already injected
+		return src, nil // already injected
 	}
 
 	titleCaser := cases.Title(language.English)
@@ -48,21 +63,21 @@ func InjectEmbeddedChild(parentGoPath string, childData ResourceData) error {
 	childImport := fmt.Sprintf("\t\"%s/app/%s\"", childData.ModuleName, childPkg)
 	src, err = injectImport(src, childImport)
 	if err != nil {
-		return fmt.Errorf("failed to inject import: %w", err)
+		return "", fmt.Errorf("failed to inject import: %w", err)
 	}
 
 	// 2. Add EmbeddedState field to parent state struct
 	stateField := fmt.Sprintf("\t%s *%s.EmbeddedState `json:\"%s\"`", childPlural, childPkg, childPkg)
 	src, err = injectStructField(src, parentNameCap+"State", stateField)
 	if err != nil {
-		return fmt.Errorf("failed to inject state field: %w", err)
+		return "", fmt.Errorf("failed to inject state field: %w", err)
 	}
 
 	// 3. Add EmbeddedController field to parent controller struct
 	ctrlField := fmt.Sprintf("\t%sCtrl *%s.EmbeddedController", childPlural, childPkg)
 	src, err = injectStructField(src, parentNameCap+"Controller", ctrlField)
 	if err != nil {
-		return fmt.Errorf("failed to inject controller field: %w", err)
+		return "", fmt.Errorf("failed to inject controller field: %w", err)
 	}
 
 	// 4. Initialize controller in the Handler function
@@ -73,12 +88,12 @@ func InjectEmbeddedChild(parentGoPath string, childData ResourceData) error {
 	ctrlInitPattern := fmt.Sprintf(`controller := &%sController{`, parentNameCap)
 	ctrlInitIdx := strings.Index(src, ctrlInitPattern)
 	if ctrlInitIdx == -1 {
-		return fmt.Errorf("could not find controller initialization in parent handler")
+		return "", fmt.Errorf("could not find controller initialization in parent handler")
 	}
 	// Find the closing brace of the struct literal
 	closingBrace := findClosingBrace(src, ctrlInitIdx)
 	if closingBrace == -1 {
-		return fmt.Errorf("could not find closing brace of controller initialization")
+		return "", fmt.Errorf("could not find closing brace of controller initialization")
 	}
 	ctrlInit := fmt.Sprintf("\n\tcontroller.%sCtrl = %s.NewEmbeddedController(queries)", childPlural, childPkg)
 	src = src[:closingBrace+1] + ctrlInit + src[closingBrace+1:]
@@ -89,11 +104,11 @@ func InjectEmbeddedChild(parentGoPath string, childData ResourceData) error {
 	stateInitPattern := fmt.Sprintf(`initialState := &%sState{`, parentNameCap)
 	stateInitIdx := strings.Index(src, stateInitPattern)
 	if stateInitIdx == -1 {
-		return fmt.Errorf("could not find initial state in parent handler")
+		return "", fmt.Errorf("could not find initial state in parent handler")
 	}
 	stateClosing := findClosingBrace(src, stateInitIdx)
 	if stateClosing == -1 {
-		return fmt.Errorf("could not find closing brace of initial state")
+		return "", fmt.Errorf("could not find closing brace of initial state")
 	}
 	// Insert before closing brace
 	stateInit := fmt.Sprintf("\n\t\t%s: &%s.EmbeddedState{},", childPlural, childPkg)
@@ -132,9 +147,10 @@ func InjectEmbeddedChild(parentGoPath string, childData ResourceData) error {
 	}
 
 	// 7. Add the child template to WithParseFiles
+	src = parseFilesInNew(src, parentPkg)
 	parseFiles := strings.Index(src, "livetemplate.WithParseFiles(")
 	if parseFiles == -1 {
-		return fmt.Errorf("could not find livetemplate.WithParseFiles in parent handler")
+		return "", fmt.Errorf(`livetemplate.New has no livetemplate.WithParseFiles("app/%[1]s/%[1]s.tmpl"). Add it, and remove the call of ParseFiles. Then run the command again`, parentPkg)
 	}
 	closeParen := parseFiles + strings.Index(src[parseFiles:], ")")
 	src = src[:closeParen] + fmt.Sprintf(`, "app/%s/%s.tmpl"`, childPkg, childPkg) + src[closeParen:]
@@ -149,25 +165,21 @@ func InjectEmbeddedChild(parentGoPath string, childData ResourceData) error {
 	methods := generateForwardingMethods(parentNameCap, parentSingular, childSingular, childPlural, childPkg)
 	src += "\n" + methods
 
-	return os.WriteFile(parentGoPath, []byte(src), 0644)
+	if _, err := parser.ParseFile(token.NewFileSet(), "", src, parser.SkipObjectResolution); err != nil {
+		return "", fmt.Errorf("the result is not Go code: %w", err)
+	}
+	return src, nil
 }
 
-// InjectEmbeddedChildTemplate modifies the parent template (.tmpl file) to include the child section.
+// embedChildTemplate modifies the source of the parent template to include the child section.
 //
 // It finds the detail page section and inserts {{template "child:section" .Child}} before the closing {{end}}.
 // This function is idempotent.
-func InjectEmbeddedChildTemplate(parentTmplPath string, childData ResourceData) error {
-	content, err := os.ReadFile(parentTmplPath)
-	if err != nil {
-		return fmt.Errorf("failed to read parent template: %w", err)
-	}
-
-	src := string(content)
-
+func embedChildTemplate(src string, childData ResourceData) (string, error) {
 	// Idempotency check
 	childSection := fmt.Sprintf(`{{template "%s:section"`, childData.PackageName)
 	if strings.Contains(src, childSection) {
-		return nil // already injected
+		return src, nil // already injected
 	}
 
 	childPlural := childData.ResourceNamePlural
@@ -182,7 +194,7 @@ func InjectEmbeddedChildTemplate(parentTmplPath string, childData ResourceData) 
 		detailDefine := `{{define "detailPage"}}`
 		detailDefIdx := strings.Index(src, detailDefine)
 		if detailDefIdx == -1 {
-			return fmt.Errorf("could not find detail page section in parent template; expected '<!-- Detail Content -->' marker or {{define \"detailPage\"}}")
+			return "", fmt.Errorf("could not find detail page section in parent template; expected '<!-- Detail Content -->' marker or {{define \"detailPage\"}}")
 		}
 
 		// Find the second-to-last {{end}} in this block (before the final closing {{end}})
@@ -192,7 +204,7 @@ func InjectEmbeddedChildTemplate(parentTmplPath string, childData ResourceData) 
 		afterDefine := src[detailDefIdx:]
 		lastEndIdx := strings.LastIndex(afterDefine, "{{end}}")
 		if lastEndIdx == -1 {
-			return fmt.Errorf("could not find closing {{end}} in detailPage block")
+			return "", fmt.Errorf("could not find closing {{end}} in detailPage block")
 		}
 
 		insertPos := detailDefIdx + lastEndIdx
@@ -210,7 +222,7 @@ func InjectEmbeddedChildTemplate(parentTmplPath string, childData ResourceData) 
 			// Fallback: insert before the last {{end}} in the block
 			lastEndIdx := strings.LastIndex(afterMarker, "{{end}}")
 			if lastEndIdx == -1 {
-				return fmt.Errorf("could not find insertion point for child section in parent template")
+				return "", fmt.Errorf("could not find insertion point for child section in parent template")
 			}
 			insertPos := detailIdx + lastEndIdx
 			injection := fmt.Sprintf("\n  {{template \"%s:section\" .%s}}\n", childPkg, childPlural)
@@ -223,7 +235,22 @@ func InjectEmbeddedChildTemplate(parentTmplPath string, childData ResourceData) 
 		}
 	}
 
-	return os.WriteFile(parentTmplPath, []byte(src), 0644)
+	return src, nil
+}
+
+// parseFilesInNew changes the handler that lvt v0.18.1 and older versions wrote: a call of
+// ParseFiles after livetemplate.New becomes the option WithParseFiles.
+func parseFilesInNew(src, pkg string) string {
+	file := fmt.Sprintf(`"app/%s/%s.tmpl"`, pkg, pkg)
+	old := "\t))\n\tif _, err := baseTmpl.ParseFiles(" + file + "); err != nil {\n\t\tlog.Fatalf(\"Failed to parse template: %v\", err)\n\t}\n"
+	if !strings.Contains(src, old) {
+		return src
+	}
+	src = strings.Replace(src, old, "\t\tlivetemplate.WithParseFiles("+file+"),\n\t))\n", 1)
+	if !regexp.MustCompile(`\blog\.`).MatchString(src) {
+		src = strings.Replace(src, "\t\"log\"\n", "", 1)
+	}
+	return src
 }
 
 // injectImport adds an import line to the import block if not already present.

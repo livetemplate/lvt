@@ -41,6 +41,10 @@ func GenerateView(basePath, moduleName, viewName string, kitName, cssFramework s
 	viewName = cases.Title(language.English).String(viewName)
 	viewNameLower := strings.ToLower(viewName)
 
+	if err := isNewPackage(basePath, viewNameLower); err != nil {
+		return err
+	}
+
 	// Read dev mode setting from .lvtrc
 	devMode := ReadDevMode(basePath)
 
