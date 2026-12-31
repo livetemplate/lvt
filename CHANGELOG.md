@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **lvtpb: a page's write in a transaction gives an error at once.** `Create`, `Update`, `Delete` and `SignInGuest` cannot be a part of `app.RunInTransaction`. In it, write with the app that the function gets. Call the write of the page before the transaction or after it. The server log says so.
 - **Typing in the autocomplete sends no action for each key.** The component sent `keydown_<ID>` for every key. The next LiveTemplate shows "This action does not exist." if the app has no such method. Now the component sends it only for Enter, and only if Enter can choose something. That is so with `WithAllowCustom`, or while a suggestion is highlighted. An app that calls `SelectHighlighted` in this method does not change. If you ejected the template, make this change in your copy.
 - **A click on a suggestion of the autocomplete chooses it.** The press of the mouse took the focus from the field, so the list closed before the click arrived. Now the list stays open during the click, and closes after it. A click on the field or typing opens it again. If you ejected the template, make this change in your copy.
 - **The tags input has no `keydown_tag_<ID>` any more.** Its template named two keys, but the client accepts only one. So the browser never sent this action. You can remove the method from your app.

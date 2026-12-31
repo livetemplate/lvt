@@ -56,6 +56,9 @@ func (p *Page) SignInGuest(ctx *livetemplate.Context) (Records, error) {
 	if err != nil {
 		return Records{}, fmt.Errorf("lvtpb: guest collection: %w", err)
 	}
+	if err := s.checkTransaction(); err != nil {
+		return Records{}, err
+	}
 	guest := core.NewRecord(col)
 	guest.SetRandomPassword()
 	if err := s.app.Save(guest); err != nil {
