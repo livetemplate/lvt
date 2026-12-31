@@ -379,8 +379,8 @@ func (a *App) servedMuxes() map[ast.Node]bool {
 type Access int
 
 const (
-	Unclear  Access = iota // lvt cannot tell
-	Everyone               // no sign-in
+	Everyone Access = iota // no sign-in
+	Unclear                // lvt cannot tell
 	SignedIn               // behind the sign-in
 )
 
@@ -536,6 +536,7 @@ func (a *App) readPages() []Page {
 			seen[r.call] = true
 			pages = append(pages, Page{Path: "/api/", Access: access, API: true, file: r.file, route: r.call, pos: r.call.Pos(), pkg: a.imported(r.call.Fun.(*ast.SelectorExpr).X)})
 		}
+		open[mux] = false
 	}
 	start := Everyone
 	if a.around {
@@ -553,8 +554,7 @@ func (a *App) readPages() []Page {
 				return true
 			}
 			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && a.localDir(a.imported(sel.X)) != "" && (sel.Sel.Name == "Handler" || sel.Sel.Name == "RegisterRoutes") {
-				add(Page{file: file, API: sel.Sel.Name == "RegisterRoutes"}, call, a.imported(sel.X))
-				pages[len(pages)-1].Line = file.lineAt(a.fset, call.Pos())
+				add(Page{Access: Unclear, file: file, API: sel.Sel.Name == "RegisterRoutes", Line: file.lineAt(a.fset, call.Pos())}, call, a.imported(sel.X))
 			}
 			return true
 		})
@@ -570,8 +570,11 @@ func (a *App) readPages() []Page {
 			page.Other = string(applyEdits([]byte(page.Line), a.fset.Position(page.route.Pos()).Offset, edits))
 		}
 	}
-	slices.SortFunc(pages, func(x, y Page) int { return cmp.Or(strings.Compare(x.Path, y.Path), cmp.Compare(x.pos, y.pos)) })
-	return pages
+	slices.SortFunc(pages, func(x, y Page) int {
+		return cmp.Or(strings.Compare(x.Path, y.Path), cmp.Compare(x.pos, y.pos), cmp.Compare(x.Access, y.Access))
+	})
+	// A page that the app serves in two ways is as open as the more open one.
+	return slices.CompactFunc(pages, func(x, y Page) bool { return x.Path == y.Path && x.pos == y.pos })
 }
 
 // text is the value of x if it is a constant text.

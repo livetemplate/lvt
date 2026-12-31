@@ -86,6 +86,9 @@ func TestReadApp_Pages(t *testing.T) {
 		"a mux of its own":           {body: `router := http.NewServeMux(); router.Handle("/posts", posts.Handler(queries)); http.ListenAndServe(":8080", slow(router))`, want: []string{"/posts everyone"}},
 		"a mux in a mux":             {body: `inner := http.NewServeMux(); inner.Handle("/posts", posts.Handler(queries)); http.Handle("/", ` + guard + `inner))` + serve, want: []string{"/posts signed in"}},
 		"a mux in a check":           {body: `inner := http.NewServeMux(); inner.Handle("/posts", posts.Handler(queries)); http.Handle("/", check(inner))` + serve, want: []string{"/posts unclear"}},
+		"a mux in two places":        {body: `inner := http.NewServeMux(); inner.Handle("/posts", posts.Handler(queries)); http.Handle("/a/", ` + guard + `inner)); http.Handle("/b/", inner)` + serve, want: []string{"/posts everyone"}},
+		"a mux on two servers":       {body: `inner := http.NewServeMux(); inner.Handle("/posts", posts.Handler(queries)); http.Handle("/", ` + guard + `inner)); go http.ListenAndServe(":9090", inner)` + serve, want: []string{"/posts everyone"}},
+		"a router of a library":      {body: `r := chi.NewRouter(); r.Handle("/auth", auth.Handler(queries)); r.Handle("/posts", posts.Handler(queries)); http.ListenAndServe(":8080", r)`, want: []string{" unclear"}},
 		"the sign-in around the mux": {body: `mux := http.NewServeMux(); mux.Handle("/posts", posts.Handler(queries)); http.ListenAndServe(":8080", ` + guard + `mux))`, want: []string{"/posts unclear"}},
 		"a function of main": {body: `mux := http.NewServeMux(); routes(mux, queries); srv := &http.Server{Handler: slow(mux)}; srv.ListenAndServe()`,
 			rest: `func routes(m *http.ServeMux, queries any) { m.Handle("/posts", posts.Handler(queries)) }`, want: []string{"/posts everyone"}},
@@ -129,15 +132,16 @@ func TestReadApp_OtherLine(t *testing.T) {
 func TestAddRoute_Mux(t *testing.T) {
 	const todo = "\n\t// TODO: Add routes here\n"
 	for name, tt := range map[string]struct{ body, rest, want string }{
-		"another name":             {body: `router := http.NewServeMux()` + todo + `http.ListenAndServe(":8080", slow(router))`, want: "\trouter.Handle("},
-		"a mux for metrics":        {body: `mux := http.NewServeMux(); mux.HandleFunc("/metrics", nil); go http.ListenAndServe(":9090", mux); http.Handle("/", home.Handler())` + todo + `http.ListenAndServe(":8080", nil)`, want: "\thttp.Handle("},
-		"mux in a comment":         {body: `// mux.Handle("/", home.Handler())` + todo + `http.ListenAndServe(":8080", nil)`, want: "\thttp.Handle("},
-		"two muxes":                {body: `a, b := http.NewServeMux(), http.NewServeMux()` + todo + `go http.ListenAndServe(":9090", a); http.ListenAndServe(":8080", b)`},
-		"the mux comes late":       {body: todo + `router := http.NewServeMux(); http.ListenAndServe(":8080", router)`},
-		"a function":               {body: `mux := http.NewServeMux(); routes(mux, queries); http.ListenAndServe(":8080", mux)`, rest: "func routes(m *http.ServeMux, queries any) {" + todo + "}", want: "\tm.Handle("},
-		"a TODO in a text":         {body: `println("TODO: Add routes here"); http.ListenAndServe(":8080", nil)`},
-		"the name is a variable":   {body: `notes := 1; _ = notes` + todo + `http.ListenAndServe(":8080", nil)`},
-		"a route of the developer": {body: `http.HandleFunc("/notes", mine)` + todo + `http.ListenAndServe(":8080", nil)`},
+		"another name":                           {body: `router := http.NewServeMux()` + todo + `http.ListenAndServe(":8080", slow(router))`, want: "\trouter.Handle("},
+		"a mux for metrics":                      {body: `mux := http.NewServeMux(); mux.HandleFunc("/metrics", nil); go http.ListenAndServe(":9090", mux); http.Handle("/", home.Handler())` + todo + `http.ListenAndServe(":8080", nil)`, want: "\thttp.Handle("},
+		"a debug server, and the mux comes late": {body: `go http.ListenAndServe(":6060", nil)` + todo + `mux := http.NewServeMux(); mux.Handle("/", home.Handler()); http.ListenAndServe(":8080", mux)`},
+		"mux in a comment":                       {body: `// mux.Handle("/", home.Handler())` + todo + `http.ListenAndServe(":8080", nil)`, want: "\thttp.Handle("},
+		"two muxes":                              {body: `a, b := http.NewServeMux(), http.NewServeMux()` + todo + `go http.ListenAndServe(":9090", a); http.ListenAndServe(":8080", b)`},
+		"the mux comes late":                     {body: todo + `router := http.NewServeMux(); http.ListenAndServe(":8080", router)`},
+		"a function":                             {body: `mux := http.NewServeMux(); routes(mux, queries); http.ListenAndServe(":8080", mux)`, rest: "func routes(m *http.ServeMux, queries any) {" + todo + "}", want: "\tm.Handle("},
+		"a TODO in a text":                       {body: `println("TODO: Add routes here"); http.ListenAndServe(":8080", nil)`},
+		"the name is a variable":                 {body: `notes := 1; _ = notes` + todo + `http.ListenAndServe(":8080", nil)`},
+		"a route of the developer":               {body: `http.HandleFunc("/notes", mine)` + todo + `http.ListenAndServe(":8080", nil)`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := writeApp(t, tt.body, tt.rest)
@@ -216,13 +220,15 @@ func TestGenerateAuth_Pages(t *testing.T) {
 	open := []string{
 		`http.Handle("/", home.Handler())`, `http.Handle("/board", board.Handler())`, `http.Handle("/static/", http.FileServer(http.Dir("static")))`,
 		`http.Handle("/uploads/own/", http.FileServer(http.Dir("mine")))`,
+		`http.Handle("/health/db", posts.Handler(queries, nil))`,
 		`api.RegisterRoutes(http.DefaultServeMux, queries)`, `// http.Handle("/old", posts.Handler(queries))`,
 	}
 	resources := map[string]string{
-		`http.Handle("/posts", HANDLER)`:    `posts.Handler(queries)`,
-		`http.Handle("/posts/", HANDLER)`:   `slow(limit(posts.Handler(queries)))`,
-		`http.Handle("/photos", HANDLER)`:   `photos.Handler(queries, store)`,
-		`http.Handle("/uploads/", HANDLER)`: `http.StripPrefix("/uploads/", store.FileServer())`,
+		`http.Handle("/posts", HANDLER)`:         `posts.Handler(queries)`,
+		`http.Handle("/posts/", HANDLER)`:        `slow(limit(posts.Handler(queries)))`,
+		`http.Handle("/healthrecords", HANDLER)`: `healthrecords.Handler(queries)`,
+		`http.Handle("/photos", HANDLER)`:        `photos.Handler(queries, store)`,
+		`http.Handle("/uploads/", HANDLER)`:      `http.StripPrefix("/uploads/", store.FileServer())`,
 	}
 	for _, n := range []int{0, 1, len(resources)} { // how many resources the app has
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
@@ -231,7 +237,7 @@ func TestGenerateAuth_Pages(t *testing.T) {
 			if err := os.Remove(filepath.Join(root, "go.mod")); err != nil {
 				t.Fatal(err)
 			}
-			for _, pkg := range []string{"posts", "photos", "board", "home", "api"} {
+			for _, pkg := range []string{"posts", "photos", "healthrecords", "board", "home", "api"} {
 				writeFile(t, root, "app/"+pkg+"/"+pkg+".go", "package "+pkg+"\n")
 			}
 			lines, want := append([]string{}, open...), []string{}
@@ -242,7 +248,7 @@ func TestGenerateAuth_Pages(t *testing.T) {
 				}
 			}
 			src := readFile(t, root, "cmd/testapp/main.go")
-			src = strings.Replace(src, "\t\"testapp/database\"\n", "\t\"testapp/app/api\"\n\t\"testapp/app/board\"\n\t\"testapp/app/home\"\n\t\"testapp/app/photos\"\n\t\"testapp/app/posts\"\n\t\"testapp/database\"\n", 1)
+			src = strings.Replace(src, "\t\"testapp/database\"\n", "\t\"testapp/app/api\"\n\t\"testapp/app/board\"\n\t\"testapp/app/healthrecords\"\n\t\"testapp/app/home\"\n\t\"testapp/app/photos\"\n\t\"testapp/app/posts\"\n\t\"testapp/database\"\n", 1)
 			src = strings.Replace(src, "\t// TODO", "\t"+strings.Join(lines, "\n\t")+"\n\n\t// TODO", 1)
 			writeFile(t, root, "cmd/testapp/main.go", strings.Replace(src, "_, err", "queries, err", 1))
 			if err := GenerateAuth(root, &AuthConfig{ModuleName: "testapp", EnablePassword: true}); err != nil {

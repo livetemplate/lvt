@@ -118,7 +118,7 @@ func (a *App) chooseMux(p *place) error {
 	if name := a.nameAt(p.file, p.pos, "net/http", "http"); name != "" {
 		add(defaultMux, name)
 	}
-	if len(order) > 1 {
+	if len(a.served) > 1 {
 		order = slices.DeleteFunc(order, func(mux ast.Node) bool { return !a.pageMuxes[mux] })
 	}
 	if len(order) != 1 {
@@ -359,7 +359,7 @@ func (a *App) protect(page Page, guard string) []edit {
 // isResource reports whether a page has data of the app. The home page and a health check
 // stay open.
 func (p Page) isResource() bool {
-	return p.args > 0 && !strings.HasSuffix(p.pkg, "/app/home") && p.Path != "/" && !strings.HasPrefix(p.Path, "/health")
+	return p.args > 0 && !strings.HasSuffix(p.pkg, "/app/home") && p.Path != "/" && p.Path != "/health" && !strings.HasPrefix(p.Path, "/health/")
 }
 
 // protectPages puts all resources of the app and their uploads behind the sign-in, if lvt

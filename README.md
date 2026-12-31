@@ -625,7 +625,7 @@ When you generate a resource or view, `lvt` automatically:
    http.Handle("/users", users.Handler(queries))  // ← Auto-added
    ```
 
-3. **Maintains idempotency** - Running the same command twice won't duplicate routes
+3. **Never writes over a page** - A second run with the same name stops, because `app/<name>` exists
 
 This eliminates the manual step of wiring up routes, making the development workflow smoother. Routes are inserted in the order you generate them, right after the TODO marker.
 
@@ -675,7 +675,7 @@ An app from an older lvt needs [a new end of `main`](#the-end-of-main) for this.
 
 ## Apps from an Older lvt
 
-An app keeps the code that lvt wrote for it. This section says how to update an app from lvt v0.18.1 or older. `lvt gen auth` needs this update, and stops in an older app before it writes a file. Without the update, the app and the other commands work as before.
+An app keeps the code that lvt wrote for it. This section says how to update an app from lvt v0.18.1 or older. `lvt gen auth` needs this update, and stops in an older app before it writes a file. `lvt gen resource` stops too if `go.mod` does not name a version of lvt yet. Without the update, the app and the other commands work as before.
 
 An app with PocketBase needs only the new version of lvtpb. An app from the kit `simple` needs only the libraries and [the end of `main`](#the-end-of-main).
 

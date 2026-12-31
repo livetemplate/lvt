@@ -132,6 +132,9 @@ func GenerateResource(basePath, moduleName, resourceName string, fields []parser
 	if err := isNewPackage(basePath, resourceNameLower); err != nil {
 		return err
 	}
+	if err := checkLibraries(basePath, false); err != nil {
+		return err
+	}
 	var parent map[string]string
 	if data.IsEmbedded {
 		if parent, err = embedInParent(basePath, data); err != nil {
