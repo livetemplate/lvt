@@ -212,7 +212,15 @@ func TestCount_Requests(t *testing.T) {
 		{"HEAD", func(w *world) int { return w.ask(http.MethodHead, "/bakery/menu") }, 0, none},
 		{"a file", func(w *world) int { return w.open("/bakery/menu", "Accept", "image/webp,*/*") }, 0, none},
 		{"the API", func(w *world) int { return w.open("/api/health") }, 200, none},
-		{"a page loaded ahead of time", func(w *world) int { return w.open("/bakery/menu", "Sec-Purpose", "prefetch;prerender") }, 200, none},
+		{"a page loaded ahead of time", func(w *world) int { return w.open("/bakery/menu?via=poster", "Sec-Purpose", "prefetch") }, 503, none},
+		{"a page rendered ahead of time", func(w *world) int {
+			return w.open("/bakery/menu", "Sec-Purpose", "prefetch;prerender", "Sec-Fetch-Dest", "document")
+		}, 503, none},
+		{"a page loaded ahead of time that leads on to the order", func(w *world) int { return w.open("/bakery/queue?via=poster&known=1", "Sec-Purpose", "prefetch") }, 503, none},
+		{"a page loaded ahead of time, and then opened", func(w *world) int {
+			w.open("/bakery/menu", "Sec-Purpose", "prefetch")
+			return w.open("/bakery/menu")
+		}, 200, site(`1 {"/{shop}/menu":1} {} {}`)},
 		{"a link preview", func(w *world) int { return w.open("/bakery/menu", "User-Agent", "WhatsApp/2.23.20.0") }, 200, none},
 		{"a search engine", func(w *world) int {
 			return w.open("/bakery/menu", "User-Agent", "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)")

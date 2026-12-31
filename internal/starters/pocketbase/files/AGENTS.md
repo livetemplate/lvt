@@ -278,7 +278,7 @@ func (c *ticketsController) Mount(s lvtpb.State, ctx *livetemplate.Context) (lvt
 }
 ```
 
-Crawlers, link previews and prefetches load links too, and keep no cookie, so each of their loads makes a guest and a ticket. Keep that work small, and delete old guests every night, as below.
+Crawlers and link previews load links too, and keep no cookie, so each of their loads makes a guest and a ticket. Keep that work small, and delete old guests every night, as below.
 
 To hand a record that exists already to whoever opens its address, such as an order behind the QR code on its slip, call `ClaimLink` from that page's `Mount`. Put a long random code in the address, because the address is the only key. Here the page is `pages/orders/{code}.tmpl`, and the controller has the app in a field:
 
