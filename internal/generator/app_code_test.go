@@ -157,6 +157,7 @@ func TestReadApp_Known(t *testing.T) {
 		"an API with more":               {body: testLogin + testServe, files: files{"app/api/files.go": strings.Replace(testAPI("/uploads/"), "RegisterRoutes", "files", 1)}, want: "app/api/files.go:6 adds a route"},
 		"an API that gives the mux away": {body: testLogin + testServe, files: files{"app/api/more.go": "package api\n\nimport \"net/http\"\n\nfunc more(m *http.ServeMux) { other(m) }\n"}, want: "app/api/more.go:5 uses the mux m"},
 		"a copy of LiveTemplate":         {body: testLogin + testServe, files: files{"go.work": "use ./livetemplate\n", "livetemplate/go.mod": "module github.com/livetemplate/livetemplate\n", "livetemplate/x.go": web + "var _ = http.NewServeMux()\n"}},
+		"a module with a similar name":   {body: testLogin + testServe, files: files{"go.work": "use ./x\n", "x/go.mod": "module github.com/livetemplate/x\n", "x/x.go": web + "func init() { http.HandleFunc(\"/x\", nil) }\n"}, want: "x/x.go:5 adds a route"},
 		"a module that the app can use":  {body: testLogin + testServe, files: files{"go.work": "use ./shared\n", "shared/go.mod": "module shared\n", "shared/x.go": web + "var _ = http.NewServeMux()\n"}, want: "shared/x.go:5 uses http.NewServeMux"},
 
 		"two programs": {body: testLogin + testServe, files: files{"cmd/admin/main.go": "package main\n"}, want: "which program in cmd has the pages: 0 of them"},
@@ -324,6 +325,9 @@ func TestAddRoute(t *testing.T) {
 			if tt.want == "" {
 				if err == nil || before != after {
 					t.Errorf("error %v, and main.go changed: %v", err, before != after)
+				}
+				if name == "the name is a variable" && !strings.Contains(fmt.Sprint(err), `Import "testapp/app/notes" with a name of your own`) {
+					t.Errorf("no advice for the name: %v", err)
 				}
 				return
 			}

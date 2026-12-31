@@ -260,7 +260,7 @@ func (a *App) addRoute(route RouteInfo) error {
 	}
 	for name, importPath := range names {
 		if !a.means(name, p.pos, importPath) {
-			return fmt.Errorf("main.go has a different meaning for the name %s", name)
+			return fmt.Errorf("main.go has a different meaning for the name %s. Import %q with a name of your own, and use this name in the lines", name, importPath)
 		}
 	}
 	return a.addLine(p, route.Line(a.MuxName(), guard), route.ImportPath)
@@ -549,7 +549,7 @@ func InjectAPIRegistration(projectRoot, importPath string) {
 	if err == nil {
 		var p place
 		if p, err = a.place(); err == nil && !a.means("api", p.pos, importPath) {
-			err = errors.New("main.go has a different meaning for the name api")
+			err = fmt.Errorf("main.go has a different meaning for the name api. Import %q with a name of your own, and use this name in the lines", importPath)
 		}
 		if err == nil {
 			err = a.addLine(p, fmt.Sprintf("api.RegisterRoutes(%s, queries)", a.APIMux()), importPath)

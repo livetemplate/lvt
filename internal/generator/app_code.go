@@ -629,7 +629,7 @@ func (a *App) notOfApp(dir string) bool {
 	if module == "" {
 		return false
 	}
-	if strings.HasPrefix(module, "github.com/livetemplate/") {
+	if module == "github.com/livetemplate/livetemplate" || module == "github.com/livetemplate/lvt" || module == "github.com/livetemplate/lvt/components" {
 		return true
 	}
 	mod, _ := os.ReadFile(filepath.Join(a.root, "go.mod"))
