@@ -18,8 +18,8 @@
 //	PB_TASKS_LIST_RULE the list rule of the tasks collection
 //	PB_PATH_PAGES   "true" adds the live query of the pages in pathpages/
 //	                (serve them with PAGES=pathpages)
-//	PB_STORE_PAGES  "true" adds the controller of the page in storepages/
-//	                (serve it with PAGES=storepages)
+//	PB_STORE_PAGES  "true" adds the controllers of the pages in storepages/
+//	                (serve them with PAGES=storepages), and a shop with 2 cups
 //	PB_LANGUAGES    the page languages, such as "de,en"
 //	LOCALES         the app's message files (default ./locales)
 //	PB_GUESTS       "true" adds the guests and tickets collections and sets
@@ -47,6 +47,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -83,6 +84,7 @@ func main() {
 		controllers["{code}/about"] = &aboutController{}
 	case os.Getenv("PB_STORE_PAGES") == "true":
 		controllers["store"] = &storeController{}
+		controllers["shop"] = &shopController{app: app}
 	default:
 		controllers["tasks"] = &tasksController{}
 	}
@@ -254,6 +256,11 @@ func seed(app core.App) error {
 		}
 	}
 
+	if os.Getenv("PB_STORE_PAGES") == "true" {
+		if err := seedShop(app); err != nil {
+			return err
+		}
+	}
 	if guestsOn {
 		if err := seedGuests(app); err != nil {
 			return err
@@ -338,6 +345,79 @@ func (c *storeController) Add(s storeState, ctx *livetemplate.Context) (storeSta
 func (c *storeController) Finish(s storeState, ctx *livetemplate.Context) (storeState, error) {
 	_, err := tasks.Update(ctx, ctx.GetString("id"), tasks.Done.To(true))
 	return s, err
+}
+
+type product struct {
+	ID    string `json:"id,omitempty"`
+	Name  string `json:"name"`
+	Stock int    `json:"stock"`
+}
+
+type order struct {
+	ID      string `json:"id,omitempty"`
+	Product string `json:"product"`
+}
+
+var products = struct {
+	lvtpb.Table[product]
+	Stock lvtpb.Number[int]
+}{lvtpb.Table[product]{Collection: "products"}, lvtpb.Number[int]{Field: "stock"}}
+
+var orders = lvtpb.Table[order]{Collection: "orders"}
+
+type shopState struct {
+	lvtpb.State
+	Products []product
+}
+
+// shopController sells the products, as the example in the doc of lvtpb.
+type shopController struct {
+	lvtpb.PageOf[shopState]
+	app core.App
+}
+
+func (c *shopController) Mount(s shopState, ctx *livetemplate.Context) (_ shopState, err error) {
+	s.Products, err = products.Find(ctx)
+	return s, err
+}
+
+func (c *shopController) Buy(s shopState, ctx *livetemplate.Context) (shopState, error) {
+	id := ctx.GetString("product")
+	err := c.app.RunInTransaction(func(tx core.App) error {
+		ctx := lvtpb.InTransaction(ctx, tx)
+		if _, err := products.Update(ctx, id, products.Stock.Add(-1), products.Stock.AtLeast(0)); err != nil {
+			return err
+		}
+		_, err := orders.Create(ctx, order{Product: id})
+		return err
+	})
+	if errors.Is(err, lvtpb.ErrTooSmall) {
+		return s, errors.New("Sold out.")
+	}
+	return s, err
+}
+
+func seedShop(app core.App) error {
+	if _, err := app.FindCollectionByNameOrId("products"); err == nil {
+		return nil
+	}
+	all := types.Pointer("")
+	stock := core.NewBaseCollection("products")
+	stock.ListRule, stock.ViewRule, stock.UpdateRule = all, all, all
+	stock.Fields.Add(&core.TextField{Name: "name"}, &core.NumberField{Name: "stock", OnlyInt: true})
+	if err := app.Save(stock); err != nil {
+		return err
+	}
+	sold := core.NewBaseCollection("orders")
+	sold.CreateRule = all
+	sold.Fields.Add(&core.RelationField{Name: "product", CollectionId: stock.Id, MaxSelect: 1, Required: true})
+	if err := app.Save(sold); err != nil {
+		return err
+	}
+	cup := core.NewRecord(stock)
+	cup.Set("name", "Cup")
+	cup.Set("stock", 2)
+	return app.Save(cup)
 }
 
 // codeController adds an action to the {code} page: Touch adds a task

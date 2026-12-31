@@ -174,11 +174,29 @@ type write struct {
 	// answers such a request only at the end of the transaction.
 	saved []byte
 
+	// least has the smallest new value of a number, by field. looked says that
+	// enough compared it, and refused is its error. PocketBase's answer has only
+	// the text of an error.
+	least   map[string]float64
+	looked  bool
+	refused error
+
 	mu      sync.Mutex
 	touched []*liveClient // the lists that wait because of it
 }
 
 type writeKey struct{}
+
+// enough reports with an error that a number of rec is too small to save.
+func (w *write) enough(rec *core.Record) error {
+	w.looked, w.refused = true, nil
+	for name, least := range w.least {
+		if rec.GetFloat(name) < least {
+			w.refused = ErrTooSmall
+		}
+	}
+	return w.refused
+}
 
 // context returns the context for Changed. A nil write is one of no page.
 func (w *write) context() context.Context {

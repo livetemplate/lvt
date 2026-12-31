@@ -18,10 +18,10 @@ type txKey struct{}
 //
 //	err := app.RunInTransaction(func(tx core.App) error {
 //		ctx := lvtpb.InTransaction(ctx, tx)
-//		if _, err := store.Orders.Create(ctx, order); err != nil {
+//		if _, err := store.Products.Update(ctx, id, store.Products.Stock.Add(-1), store.Products.Stock.AtLeast(0)); err != nil {
 //			return err
 //		}
-//		_, err := store.Cups.Update(ctx, id, store.Cups.Stock.To(stock-1))
+//		_, err := store.Orders.Create(ctx, order) // an error gives the product back
 //		return err
 //	})
 //

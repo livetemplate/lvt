@@ -1,0 +1,11 @@
+{{define "title"}}Shop{{end}}
+{{define "page"}}
+{{.lvt.ErrorTag "_general"}}
+<ul id="shop">
+  {{range .Products}}
+  <li data-key="{{.ID}}">
+    <form method="post"><input type="hidden" name="product" value="{{.ID}}">{{.Name}}: <b>{{.Stock}}</b> <button name="buy">Buy</button></form>
+  </li>
+  {{end}}
+</ul>
+{{end}}

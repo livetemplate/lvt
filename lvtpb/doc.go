@@ -134,6 +134,32 @@
 // of the page and the rules of the collection, as Page.As does. Find returns
 // all records that match, or as many as Limit says.
 //
+// A field of a number is a Number. Its Add counts from the value that the
+// database has at this moment, and AtLeast refuses an update that makes the
+// number too small. A shop sells its last cup only once with them, however many
+// people click at the same time:
+//
+//	func (c *Shop) Buy(s ShopState, ctx *livetemplate.Context) (ShopState, error) {
+//		id, stock := ctx.GetString("product"), store.Products.Stock
+//		err := c.App.RunInTransaction(func(tx core.App) error {
+//			ctx := lvtpb.InTransaction(ctx, tx)
+//			if _, err := store.Products.Update(ctx, id, stock.Add(-1), stock.AtLeast(0)); err != nil {
+//				return err
+//			}
+//			_, err := store.Orders.Create(ctx, store.Order{Product: id})
+//			return err
+//		})
+//		if errors.Is(err, lvtpb.ErrTooSmall) {
+//			return s, errors.New("Sold out.")
+//		}
+//		return s, err
+//	}
+//
+// The transaction holds both writes together: if the order fails, the cup is
+// back. An update alone needs no transaction. Do not read the stock and write
+// it back with To, because two visitors can read the same number. Count money
+// in cents: the database keeps a number such as 0.1 only nearly.
+//
 // PocketBase moved off GitHub, so its module path is
 // ganigeorgiev.com/pocketbase/pocketbase.
 //

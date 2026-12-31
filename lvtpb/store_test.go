@@ -39,11 +39,11 @@ var notes = struct {
 	ID        Field[string]
 	Title     Field[string]
 	Done      Field[bool]
-	Count     Field[int]
+	Count     Number[int]
 	List      Field[string]
 	Owner     Field[string]
 	WithOwner With
-}{Table[note]{"notes"}, "id", "title", "done", "count", "list", "owner", "owner"}
+}{Table[note]{"notes"}, "id", "title", "done", Number[int]{"count"}, "list", "owner", "owner"}
 
 // newStoreApp serves pages over the collections notes and note_teams. rule is
 // each rule of the notes.

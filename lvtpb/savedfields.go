@@ -1,6 +1,7 @@
 package lvtpb
 
 import (
+	"context"
 	"math"
 
 	"ganigeorgiev.com/pocketbase/dbx"
@@ -20,6 +21,11 @@ func (s *server) bindUpdates() {
 		Priority: math.MaxInt, // the last one before the write
 		Func: func(e *core.ModelEvent) error {
 			rec := recordOf(e.Model)
+			if w, ok := e.Extra[writeNote].(*write); ok && rec != nil {
+				if err := w.enough(rec); err != nil {
+					return err
+				}
+			}
 			if rec == nil || !s.live.reading(rec.Collection().Id) {
 				return e.Next()
 			}
@@ -29,8 +35,7 @@ func (s *server) bindUpdates() {
 			var failed error
 			err := app.RunInTransaction(func(tx core.App) error {
 				if tx != app { // a new one, which can only read until it writes
-					lock := tx.ConcurrentDB().NewQuery("UPDATE {{" + rec.TableName() + "}} SET [[id]] = [[id]] WHERE 0")
-					if _, err := lock.WithContext(e.Context).Execute(); err != nil {
+					if err := takeWrite(e.Context, tx, rec.TableName()); err != nil {
 						return err
 					}
 				}
@@ -53,6 +58,13 @@ func (s *server) bindUpdates() {
 			return err
 		},
 	})
+}
+
+// takeWrite gives tx the right to write, which only one transaction has. So
+// what tx reads from then on stays as it is until its end.
+func takeWrite(ctx context.Context, tx core.App, table string) error {
+	_, err := tx.ConcurrentDB().NewQuery("UPDATE {{" + table + "}} SET [[id]] = [[id]] WHERE 0").WithContext(ctx).Execute()
+	return err
 }
 
 // rowNow returns the row of rec as text.

@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **lvtpb: a page can have fields of its own in its state.** Embed `lvtpb.State` in the state and `lvtpb.PageOf[TasksState]` in the controller. The user and the live lists are there before `Mount` runs. `Mount` runs again when rows change that it read with `Records.Find`. Pages with `lvtpb.Page` work as before.
 - **lvtpb: read and write records as a Go type.** `lvtpb.Table` has `Find`, `Create`, `Update` and `Delete`, with the user of the page and the rules of the collection. `Mount` runs again when the records change that `Find` gave. In an action, `Find` reads the database once. `Create` fills an empty relation with the user if the create rule asks for it, as in `owner = @request.auth.id`.
+- **lvtpb: a page can change a stock safely.** `store.Products.Update(ctx, id, store.Products.Stock.Add(-1), store.Products.Stock.AtLeast(0))` counts from the value that the database has at this moment. If the new value is below 0, nothing changes, and the error is `lvtpb.ErrTooSmall`. A field with a number has the type `lvtpb.Number`.
 - **lvtpb: a page can write in a transaction.** Call `ctx := lvtpb.InTransaction(ctx, tx)` in `app.RunInTransaction`, and use this `ctx` with `lvtpb.Table`. For the records of `Page.As`, call `recs.InTransaction(tx)`. The pages get the changes at the end of the transaction.
 
 ### Changed

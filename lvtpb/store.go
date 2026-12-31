@@ -34,6 +34,26 @@ func (f Field[V]) Is(v V) condition { return condition{string(f), v} }
 // To gives the field the value v in an update.
 func (f Field[V]) To(v V) setting { return setting{string(f), v} }
 
+// Number is a field of a number, which an update can also change by an amount.
+type Number[V int | float64] struct{ Field[V] }
+
+// Add changes the number by the amount by, which can be below 0. It counts from
+// the value that the database has at this moment. So two visitors who buy at
+// the same time both count.
+func (f Number[V]) Add(by V) addition { return addition{string(f.Field), float64(by)} }
+
+// AtLeast lets the update happen only if the new number is least or more. Else
+// nothing changes, and Update returns ErrTooSmall:
+//
+//	_, err := store.Products.Update(ctx, id, store.Products.Stock.Add(-1), store.Products.Stock.AtLeast(0))
+//	if errors.Is(err, lvtpb.ErrTooSmall) {
+//		return s, errors.New("Sold out.")
+//	}
+func (f Number[V]) AtLeast(least V) minimum { return minimum{string(f.Field), float64(least)} }
+
+// ErrTooSmall is the error of an update that AtLeast refused.
+var ErrTooSmall = errors.New("There is not enough left.")
+
 // Up sorts by the field, with the smallest value first.
 func (f Field[V]) Up() order { return order(f) }
 
@@ -63,9 +83,24 @@ type (
 		field string
 		value any
 	}
-	setting condition
-	order   string
-	filter  struct {
+	// setter is what Update takes: To, Add or AtLeast.
+	setter interface{ set(*newValues) }
+
+	newValues struct {
+		data       map[string]any
+		add, least map[string]float64 // by field
+	}
+	setting  condition
+	addition struct {
+		field string
+		by    float64
+	}
+	minimum struct {
+		field string
+		least float64
+	}
+	order  string
+	filter struct {
 		text   string
 		params []dbx.Params
 	}
@@ -98,6 +133,15 @@ func (f filter) find(q *findQuery) {
 func (o order) find(q *findQuery) { q.sort = strings.TrimPrefix(q.sort+","+string(o), ",") }
 func (n limit) find(q *findQuery) { q.limit = max(int(n), 1) }
 func (w With) find(q *findQuery)  { q.expand = append(q.expand, string(w)) }
+
+func (s setting) set(c *newValues)  { c.data[s.field] = s.value }
+func (a addition) set(c *newValues) { c.add[a.field] += a.by }
+
+func (m minimum) set(c *newValues) {
+	if have, ok := c.least[m.field]; !ok || m.least > have {
+		c.least[m.field] = m.least
+	}
+}
 
 var errNoPage = errors.New("lvtpb: the store needs the ctx of a page of lvtpb: the one of Mount, of an action or of Async")
 
@@ -284,18 +328,25 @@ func ownerFields(col *core.Collection, auth *core.Record) []string {
 
 // Update changes the fields that set names, through the update rule, and
 // returns the record as it is then. The other fields stay as they are.
-func (t Table[T]) Update(ctx context.Context, id string, set ...setting) (T, error) {
+//
+// With Add or AtLeast, the update has a transaction of its own, from the read
+// of the record to the end of the write. As in each transaction of PocketBase,
+// a hook of the app that writes must then use e.App.
+func (t Table[T]) Update(ctx context.Context, id string, set ...setter) (T, error) {
 	var none T
 	v := visitOf(ctx)
 	if v == nil {
 		return none, errNoPage
 	}
-	data := map[string]any{}
+	c := newValues{map[string]any{}, map[string]float64{}, map[string]float64{}}
 	for _, one := range set {
-		data[one.field] = one.value
+		one.set(&c)
 	}
 	recs := v.records(ctx)
-	return t.saved(recs, none)(recs.Update(t.Collection, id, data))
+	if len(c.add)+len(c.least) > 0 {
+		return t.saved(recs, none)(recs.count(t.Collection, id, c))
+	}
+	return t.saved(recs, none)(recs.Update(t.Collection, id, c.data))
 }
 
 // Delete removes a record through the delete rule.

@@ -40,6 +40,8 @@ type Records struct {
 	ctx  context.Context
 	tx   core.App // the transaction that the calls run in, or nil
 	err  error    // the database did not answer for the user: no call works
+
+	least map[string]float64 // the smallest new value of a number, by field, for AtLeast
 }
 
 // As returns Records that act as the user of ctx. Their writes carry the
@@ -351,10 +353,16 @@ func (s *server) writeRecord(r Records, method, collection, id string, data map[
 	if c, ok := body.(io.Closer); ok {
 		defer c.Close() // stops the multipart writer if the route did not read it all
 	}
-	w := &write{ctx: r.ctx, tx: r.tx}
+	w := &write{ctx: r.ctx, tx: r.tx, least: r.least}
 	status, raw, err := s.serveRoute(context.WithValue(context.Background(), writeKey{}, w), r.from, r.auth, method, path, body, contentType)
 	if err != nil {
 		return nil, err
+	}
+	if w.refused != nil {
+		return nil, w.refused
+	}
+	if len(w.least) > 0 && !w.looked && status < 300 {
+		return nil, fmt.Errorf("lvtpb: a hook of %s saved a different record, so AtLeast could not look at it", collection)
 	}
 	if r.tx == nil {
 		w.refresh(s)
@@ -370,6 +378,57 @@ func (s *server) writeRecord(r Records, method, collection, id string, data map[
 		})
 	}
 	return writeResult(method, status, raw)
+}
+
+// count makes an update that changes a number by an amount, or that has a least
+// value. It runs in one transaction that has the right to write from its first
+// step. So PocketBase adds to the value that stays until the write.
+func (r Records) count(collection, id string, c newValues) (Row, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
+	if r.tx == nil && inTransaction() {
+		return nil, errInTransaction
+	}
+	col, err := r.s.app.FindCachedCollectionByNameOrId(collection)
+	if err != nil {
+		return r.Update(collection, id, c.data) // which gives the error
+	}
+	for _, names := range []map[string]float64{c.add, c.least} {
+		for name := range names {
+			if _, ok := col.Fields.GetByName(name).(*core.NumberField); !ok {
+				return nil, fmt.Errorf("lvtpb: %s.%s is no field with a number", collection, name)
+			}
+		}
+	}
+	for name, by := range c.add {
+		if _, both := c.data[name]; both {
+			return nil, fmt.Errorf("lvtpb: one update of %s.%s has both To and Add", collection, name)
+		}
+		c.data[name+"+"] = by
+	}
+	r.least = c.least
+	var row Row
+	var refused error
+	run := func(tx core.App) error {
+		if err := takeWrite(context.Background(), tx, col.Name); err != nil {
+			return err
+		}
+		row, refused = r.InTransaction(tx).Update(collection, id, c.data)
+		return refused
+	}
+	if r.tx != nil {
+		err = run(r.tx)
+	} else {
+		err = r.s.app.RunInTransaction(run)
+	}
+	switch {
+	case refused != nil:
+		return nil, refused
+	case err != nil:
+		return nil, &WriteError{Status: http.StatusServiceUnavailable, Message: "The change was not saved. Try again in a moment.", Detail: err.Error()}
+	}
+	return row, nil
 }
 
 // requestBody encodes data as JSON, or as multipart when it holds files:
