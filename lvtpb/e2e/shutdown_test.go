@@ -76,8 +76,9 @@ func init() {
 `
 
 // TestGeneratedAppShutdown sends SIGTERM to a starter app while two actions run,
-// one over a WebSocket and one over HTTP. Each writes to the database, which is still open then. Each WebSocket
-// gets the close code 1001, also the one of a page without a file.
+// one over a WebSocket and one over HTTP. Each writes to the database, which is
+// still open then. Each WebSocket gets the close code 1001, also the one of a
+// page without a file.
 func TestGeneratedAppShutdown(t *testing.T) {
 	app := newStarter(t)
 	mainGo := filepath.Join(app, "main.go")
