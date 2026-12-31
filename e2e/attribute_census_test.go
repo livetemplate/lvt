@@ -37,8 +37,8 @@ import (
 //  3. The attribute census. The server sends meta.attributes in the authored
 //     spelling (lvt-el:addClass); the client must claim every core name in it,
 //     case-folded, and warn exactly once for the one unhandled name.
-//  4. delegatedEvents. A custom element's event reaches a Controller action
-//     through lvt-on:my-widget-change once a handler declares the type.
+//  4. A custom element's event reaches a Controller action through
+//     lvt-on:my-widget-change. No handler has to name the event.
 //  5. ctx.signal. A listener wired with { signal: ctx.signal } stops when a
 //     server render removes the attribute, and does not stack when a later
 //     render restores it.
@@ -282,7 +282,6 @@ const attrLifecycleTemplate = `<!DOCTYPE html>
   });
   (window.lvtAttributes ||= []).push({
     attribute: "lvt-x:widget",
-    delegatedEvents: ["my-widget-change"],
     onElementAdded() {},
   });
 </script>
