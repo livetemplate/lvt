@@ -219,7 +219,7 @@ Add to `cmd/myapp/main.go`:
 import "myapp/app/users"
 
 // In main():
-http.Handle("/users", livePage(users.Handler(queries)))
+http.Handle("/users", users.Handler(queries))
 ```
 
 ### 5. Run the App
@@ -309,9 +309,9 @@ func main() {
     // ... database setup ...
 
     // Routes (auto-injected)
-    http.Handle("/posts", livePage(posts.Handler(queries)))
-    http.Handle("/categories", livePage(categories.Handler(queries)))
-    http.Handle("/comments", livePage(comments.Handler(queries)))
+    http.Handle("/posts", posts.Handler(queries))
+    http.Handle("/categories", categories.Handler(queries))
+    http.Handle("/comments", comments.Handler(queries))
 
     // Start server
     http.ListenAndServe(":8080", nil)
@@ -623,7 +623,7 @@ When you generate a resource or view, `lvt` automatically:
 2. **Injects the route** after the TODO comment:
    ```go
    // TODO: Add routes here
-   http.Handle("/users", livePage(users.Handler(queries)))  // ← Auto-added
+   http.Handle("/users", users.Handler(queries))  // ← Auto-added
    ```
 
 3. **Maintains idempotency** - Running the same command twice won't duplicate routes
@@ -634,96 +634,39 @@ This eliminates the manual step of wiring up routes, making the development work
 
 A new app lets its running actions end when it gets SIGTERM or SIGINT, for example at a deploy. It first closes the pages, then its HTTP server, and then the database. Each open page gets the close code 1001 and connects again.
 
-A running action has 30 seconds (10 in the kit `simple`). Background jobs get 30 seconds more. The files of `lvt gen stack` tell Fly.io, Docker and Kubernetes to wait 70 seconds. On a different host, set its limit to 70 seconds too.
+A running action has 30 seconds (10 in the kit `simple`). A form over HTTP can start until all pages are closed, so the HTTP server has 5 seconds more. Background jobs then get 30 seconds. The files of `lvt gen stack` tell Fly.io, Docker and Kubernetes to wait 70 seconds. On a different host, set its limit to 70 seconds too.
 
-`main.go` closes only the pages that `livePage` knows. `lvt gen` writes it around each page. If you add a route or a middleware, keep `livePage` directly around the handler:
-
-```go
-http.Handle("/users", myMiddleware(livePage(users.Handler(queries))))
-```
+`main.go` does this with `livetemplate.Shutdown`, which closes all pages of the app. It also finds a page behind your own middleware, and a page that you add later.
 
 ### Apps from an Older lvt
 
-An app keeps the `main.go` that lvt wrote. Without these changes, a restart cuts its open pages and the actions that run. An app with PocketBase needs only the new version of lvtpb.
+An app keeps the `main.go` that lvt wrote. There, a restart cuts its open pages and the actions that run. An app with PocketBase needs only the new version of lvtpb. The other apps need a new LiveTemplate and a new end of `main`.
 
-In the kits `multi` and `single`:
+Update LiveTemplate:
 
-1. Add this to `cmd/<app>/main.go`, with the import `sync`:
+```bash
+go get github.com/livetemplate/livetemplate@latest
+go mod tidy
+```
 
-   ```go
-   // livePages are the pages that closeLivePages closes.
-   var livePages []interface{ Shutdown(context.Context) error }
-
-   // livePage notes a page, so that a restart lets its actions end. Put it directly
-   // around the handler of each page, inside of any middleware.
-   func livePage(h http.Handler) http.Handler {
-   	if page, ok := h.(interface{ Shutdown(context.Context) error }); ok {
-   		livePages = append(livePages, page)
-   	} else {
-   		slog.Warn("livePage: the handler has no Shutdown, so a restart cuts its actions", "type", fmt.Sprintf("%T", h))
-   	}
-   	return h
-   }
-
-   // closeLivePages closes the WebSockets of all pages and waits until their actions end.
-   func closeLivePages(ctx context.Context) {
-   	var all sync.WaitGroup
-   	for _, page := range livePages {
-   		all.Go(func() {
-   			if err := page.Shutdown(ctx); err != nil {
-   				slog.Error("Actions still ran at the end of the time", "error", err)
-   			}
-   		})
-   	}
-   	all.Wait()
-   }
-   ```
-
-2. Put `livePage` around the handler of each page, also of `home` and `auth`:
-
-   ```go
-   http.Handle("/", livePage(home.Handler(queries)))
-   http.Handle("/users", authController.RequireAuth(livePage(users.Handler(queries))))
-   ```
-
-3. Close the pages before the server, and return in place of `os.Exit(1)`, so that the database closes too:
-
-   ```go
-   closeLivePages(ctx) // new
-   if err := srv.Shutdown(ctx); err != nil {
-   	slog.Error("Server forced to shutdown", "error", err)
-   	return // before: os.Exit(1)
-   }
-   ```
-
-4. A resource with `--edit-mode page` hides its page in a function. In `app/<resource>/<resource>.go`, add this type:
-
-   ```go
-   type detailPages struct {
-   	livetemplate.LiveHandler
-   	serve http.HandlerFunc
-   }
-
-   func (h detailPages) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.serve(w, r) }
-   ```
-
-   Then change the last statement of `Handler`. The function inside stays as it is:
-
-   ```go
-   return detailPages{handler, func(w http.ResponseWriter, r *http.Request) {
-   	// ... as before
-   }}
-   ```
-
-In the kit `simple`, change these lines of `main.go`:
+Then import `github.com/livetemplate/livetemplate` in `main.go`. Replace the lines from `ctx, cancel :=` up to `srv.Shutdown(ctx)` and its `os.Exit(1)` with these lines. In the kit `simple`, use 15 and 10 seconds:
 
 ```go
-page := tmpl.Handle(controller, livetemplate.AsState(initialState)) // new
-http.Handle("/", page)
+	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+	defer cancel()
+	pagesCtx, pagesCancel := context.WithTimeout(ctx, 30*time.Second)
+	defer pagesCancel()
 
-// ... and before srv.Shutdown(ctx):
-_ = page.Shutdown(ctx) // new
+	if err := livetemplate.Shutdown(pagesCtx); err != nil {
+		slog.Error("Actions still ran at the end of the time", "error", err)
+	}
+	if err := srv.Shutdown(ctx); err != nil {
+		slog.Error("Server forced to shutdown", "error", err)
+		return
+	}
 ```
+
+It has `return` in place of `os.Exit(1)`, because `os.Exit` does not close the database.
 
 Then give the host more time than the app needs:
 

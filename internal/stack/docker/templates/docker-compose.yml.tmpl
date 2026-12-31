@@ -5,8 +5,8 @@ services:
     build:
       context: ../..
       dockerfile: deploy/Dockerfile
-    # Longer than main.go needs: 30 seconds for running actions, and 30 more for
-    # background jobs. The default is 10 seconds.
+    # Longer than main.go needs: 35 seconds for running actions and forms, and 30
+    # more for background jobs. The default is 10 seconds.
     stop_grace_period: 70s
     ports:
       - "${PORT:-8080}:8080"

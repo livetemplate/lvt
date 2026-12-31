@@ -98,7 +98,12 @@ func withFiles(limit int64, col *core.Collection) int64 {
 // answer runs the page of h. PocketBase keeps a copy of each body, so that it can be
 // read again. A form with files goes to the page without this copy.
 func (s *server) answer(h http.Handler, e *core.RequestEvent) {
-	defer s.countForm(e.Request)()
+	done, ok := s.countForm(e.Request)
+	defer done()
+	if !ok {
+		http.Error(e.Response, "Service is shutting down", http.StatusServiceUnavailable)
+		return
+	}
 	s.varyByLanguage(e.Response)
 	if body, ok := e.Request.Body.(*router.RereadableReadCloser); ok && sendsFiles(e.Request) {
 		e.Request.Body = body.ReadCloser
