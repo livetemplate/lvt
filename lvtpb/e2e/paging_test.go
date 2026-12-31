@@ -177,8 +177,8 @@ func TestMoreInTheAddress(t *testing.T) {
 		s.api(t, http.MethodPost, "/api/collections/tasks/records", tok, map[string]any{"title": "s99", "owner": id, "done": true})
 		run(t, b, chromedp.Reload(), e2etest.WaitForText("#paged li:first-child", "s99", 10*time.Second), after,
 			chromedp.Click(`button[name="clear-done"]`, chromedp.ByQuery),
-			e2etest.WaitForText("body", "Cleared 1 tasks", 10*time.Second), then,
-			chromedp.Reload(), e2etest.WaitForText("#paged li:first-child", "t01", 10*time.Second), then)
+			e2etest.WaitForText("body", "Cleared 1 tasks", 10*time.Second),
+			e2etest.WaitForText("#paged li:first-child", "t01", 10*time.Second), then, chromedp.Reload(), then)
 	}
 	click := func(id string) chromedp.Action { return chromedp.Click(id, chromedp.ByQuery) }
 	reload := chromedp.Reload()
@@ -211,9 +211,10 @@ func TestMoreInTheAddress(t *testing.T) {
 		}
 		run(t, b, reload, waitReady(), shows(40, 20, "?shown.latest=20&shown.paged=40"))
 
-		// A break: the page connects again, and its list is live.
+		// A break: the page connects again, and its list is live. The
+		// client sees this break at its next heartbeat, after up to 20 s.
 		run(t, b, chromedp.Evaluate(`window.sockets.at(-1).close()`, nil),
-			e2etest.WaitFor(`window.sockets.length === 2 && window.sockets[1].readyState === 1`, 20*time.Second))
+			e2etest.WaitFor(`window.sockets.length === 2 && window.sockets[1].readyState === 1`, 40*time.Second))
 		tok, id := s.signInAPI(t, "users", alice, alicePw)
 		s.api(t, http.MethodPost, "/api/collections/tasks/records", tok, map[string]any{"title": "t00", "owner": id})
 		run(t, b, e2etest.WaitForText("#paged li:first-child", "t00", 10*time.Second),

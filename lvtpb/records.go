@@ -37,6 +37,8 @@ type Records struct {
 	auth *core.Record
 	from *http.Request // the request that opened the visitor's page or WebSocket
 	err  error         // the database did not answer for the user: no call works
+
+	wrote func() // called after each write
 }
 
 // As returns Records that act as the user of ctx. Their writes carry the
@@ -44,7 +46,7 @@ type Records struct {
 // the request that opened it.
 func (p *Page) As(ctx *livetemplate.Context) Records {
 	auth, err := p.s.pageUser(ctx)
-	return Records{s: p.s, auth: auth, from: ctx.ConnectRequest(), err: err}
+	return Records{s: p.s, auth: auth, from: ctx.ConnectRequest(), err: err, wrote: p.showsWrites(ctx)}
 }
 
 // Find returns the rows of collection that the list rule lets the user see
@@ -94,7 +96,11 @@ func (r Records) write(method, collection, id string, data map[string]any) (Row,
 	if r.err != nil {
 		return nil, r.err
 	}
-	return r.s.writeRecord(r.from, r.auth, method, collection, id, data)
+	row, err := r.s.writeRecord(r.from, r.auth, method, collection, id, data)
+	if err == nil && r.wrote != nil {
+		r.wrote()
+	}
+	return row, err
 }
 
 // Create is the built-in action that adds a record to the page's

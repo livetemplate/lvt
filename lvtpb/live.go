@@ -212,6 +212,42 @@ func (p *Page) show(ctx *livetemplate.Context, st *State, src source, auth *core
 	return nil
 }
 
+// showsWrites returns what an action calls after each write. Without a
+// WebSocket, no stream keeps the lists live, so the answer to the action reads
+// them again, one time and after the action.
+func (p *Page) showsWrites(ctx *livetemplate.Context) func() {
+	if !ctx.IsHTTP() || ctx.Action() == "" {
+		return nil
+	}
+	return sync.OnceFunc(func() {
+		livetemplate.Async(ctx, func(context.Context) (struct{}, error) { return struct{}{}, nil },
+			func(st State, _ struct{}, _ error) (State, error) {
+				p.readLists(&st, ctx)
+				return st, nil
+			})
+	})
+}
+
+// readLists puts the rows that the lists of the page have now into st. A list
+// that cannot be read keeps its rows: the write itself worked.
+func (p *Page) readLists(st *State, ctx *livetemplate.Context) {
+	auth, err := p.s.pageUser(ctx)
+	if err != nil {
+		return
+	}
+	st.initMaps()
+	for _, src := range p.sources() {
+		n := p.s.window(src, *st)
+		rows, more, err := p.s.readWindow(bind(src, p.pathParams(ctx.ConnectRequest())), auth, n)
+		if err != nil {
+			p.s.app.Logger().Error("lvtpb: read live rows", "list", src.name, "error", err)
+			continue
+		}
+		st.Live[src.name], st.More[src.name] = rows, more && n < p.s.cfg.MaxRows
+	}
+	st.setPath(ctx.ConnectRequest())
+}
+
 // initMaps makes the maps of st that pages fill.
 func (st *State) initMaps() {
 	if st.Live == nil {
