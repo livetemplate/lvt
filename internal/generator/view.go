@@ -22,6 +22,13 @@ type ViewData struct {
 	DevMode       bool          // Use local client library instead of CDN
 }
 
+// isFirstHome reports whether app/home still has the handler of lvt new. A view can take
+// its place. After lvt gen auth, main.go calls the handler in a different way.
+func isFirstHome(basePath string) bool {
+	src, err := os.ReadFile(filepath.Join(basePath, "app", "home", "home.go"))
+	return err == nil && strings.Contains(string(src), "func Handler() http.Handler {\n\tresources := loadResources()")
+}
+
 func GenerateView(basePath, moduleName, viewName string, kitName, cssFramework string) error {
 	// Load kit using KitLoader
 	kitLoader := kits.DefaultLoader()
@@ -41,8 +48,10 @@ func GenerateView(basePath, moduleName, viewName string, kitName, cssFramework s
 	viewName = cases.Title(language.English).String(viewName)
 	viewNameLower := strings.ToLower(viewName)
 
-	if err := isNewPackage(basePath, viewNameLower); err != nil {
-		return err
+	if viewNameLower != "home" || !isFirstHome(basePath) {
+		if err := isNewPackage(basePath, viewNameLower); err != nil {
+			return err
+		}
 	}
 
 	// Read dev mode setting from .lvtrc

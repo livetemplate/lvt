@@ -138,6 +138,8 @@ func TestGen_RefusesBeforeItWrites(t *testing.T) {
 	for _, args := range [][]string{{"resource", "posts", "title:string"}, {"view", "board"}} {
 		printed(t, args)
 	}
+	refusesGen(t, appDir, []string{"resource", "home", "title:string"}, "exists. Take a different name")
+	printed(t, []string{"view", "home"}) // a view can take the place of the first home page
 	refusesGen(t, appDir, []string{"resource", "auth", "title:string"}, "the package of the sign-in")
 	refusesGen(t, appDir, []string{"view", "auth"}, "the package of the sign-in")
 	for _, name := range []string{"posts", "Board", "home"} {

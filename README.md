@@ -625,7 +625,7 @@ When you generate a resource or view, `lvt` automatically:
    http.Handle("/users", users.Handler(queries))  // ← Auto-added
    ```
 
-3. **Never writes over a page** - A second run with the same name stops, because `app/<name>` exists
+3. **Never writes over a page** - A second run with the same name stops, because `app/<name>` exists. Only `lvt gen view home` takes the place of the first home page
 
 This eliminates the manual step of wiring up routes, making the development workflow smoother. Routes are inserted in the order you generate them, right after the TODO marker.
 
