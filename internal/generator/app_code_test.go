@@ -82,7 +82,7 @@ func TestReadApp_Pages(t *testing.T) {
 	}` + serve, want: []string{" unclear"}},
 		"HandleFunc":                 {body: `http.HandleFunc("/posts", posts.Handler(queries).ServeHTTP)` + serve, want: []string{"/posts everyone"}},
 		"a function":                 {body: `http.HandleFunc("/posts", func(w http.ResponseWriter, r *http.Request) { posts.Handler(queries).ServeHTTP(w, r) })` + serve, want: []string{" unclear"}},
-		"a different mux":            {body: `router := http.NewServeMux(); router.Handle("/posts", posts.Handler(queries))` + serve, want: []string{" unclear"}},
+		"a different mux":            {body: `router := http.NewServeMux(); router.Handle("/posts", posts.Handler(queries))` + serve, want: []string{"/posts unclear"}},
 		"a mux of its own":           {body: `router := http.NewServeMux(); router.Handle("/posts", posts.Handler(queries)); http.ListenAndServe(":8080", slow(router))`, want: []string{"/posts everyone"}},
 		"a mux in a mux":             {body: `inner := http.NewServeMux(); inner.Handle("/posts", posts.Handler(queries)); http.Handle("/", ` + guard + `inner))` + serve, want: []string{"/posts signed in"}},
 		"a mux in a check":           {body: `inner := http.NewServeMux(); inner.Handle("/posts", posts.Handler(queries)); http.Handle("/", check(inner))` + serve, want: []string{"/posts unclear"}},
@@ -133,6 +133,7 @@ func TestReadApp_OtherLine(t *testing.T) {
 // which one that is, or if a name does not fit, main.go does not change.
 func TestAddRoute_Mux(t *testing.T) {
 	const todo = "\n\t// TODO: Add routes here\n"
+	const admin = `admin := http.NewServeMux(); admin.HandleFunc("/stats", index); `
 	for name, tt := range map[string]struct{ body, rest, want string }{
 		"another name":                           {body: `router := http.NewServeMux()` + todo + `http.ListenAndServe(":8080", slow(router))`, want: "\trouter.Handle("},
 		"a mux for metrics":                      {body: `mux := http.NewServeMux(); mux.HandleFunc("/metrics", nil); go http.ListenAndServe(":9090", mux); http.Handle("/", home.Handler())` + todo + `http.ListenAndServe(":8080", nil)`, want: "\thttp.Handle("},
@@ -145,11 +146,35 @@ func TestAddRoute_Mux(t *testing.T) {
 		"the name is a variable":                 {body: `notes := 1; _ = notes` + todo + `http.ListenAndServe(":8080", nil)`},
 		"a route of the developer":               {body: `http.HandleFunc("/notes", mine)` + todo + `http.ListenAndServe(":8080", nil)`},
 
-		// A debug server in main.go, and the server of the app is in a different package.
-		"a server lvt does not see": {body: `mux := http.NewServeMux(); mux.Handle("/", home.Handler())` + todo + `go http.ListenAndServe(":6060", nil); server.Run(slow(mux))`},
-		"the same, no page":         {body: `mux := http.NewServeMux(); mux.HandleFunc("/", index)` + todo + `go http.ListenAndServe(":6060", nil); server.Run(slow(mux))`},
-		"the same, only an API":     {body: `mux := http.NewServeMux(); api.RegisterRoutes(mux, queries)` + todo + `go http.ListenAndServe(":6060", nil); server.Run(slow(mux))`},
-		"a router of a library":     {body: `r := chi.NewRouter(); r.Handle("/", home.Handler())` + todo + `go http.ListenAndServe(":6060", nil); server.Run(r)`},
+		// The server of the app is in a different package, and a debug server is in main.go. The
+		// route goes to the mux with the pages.
+		"a server lvt does not see":                    {body: `mux := http.NewServeMux(); mux.Handle("/", home.Handler())` + todo + `go http.ListenAndServe(":6060", nil); server.Run(slow(mux))`, want: "\tmux.Handle("},
+		"the same, and metrics":                        {body: `mux := http.NewServeMux(); mux.Handle("/", home.Handler()); http.Handle("/metrics", prom.Handler())` + todo + `go http.ListenAndServe(":6060", nil); server.Run(slow(mux))`, want: "\tmux.Handle("},
+		"the same, no page":                            {body: `mux := http.NewServeMux(); mux.HandleFunc("/", index)` + todo + `go http.ListenAndServe(":6060", nil); server.Run(slow(mux))`, want: "\tmux.Handle("},
+		"the same, only an API":                        {body: `mux := http.NewServeMux(); api.RegisterRoutes(mux, queries)` + todo + `go http.ListenAndServe(":6060", nil); server.Run(slow(mux))`, want: "\tmux.Handle("},
+		"the same, a mux in a mux":                     {body: `mux, admin := http.NewServeMux(), http.NewServeMux(); admin.Handle("/board", board.Handler()); mux.Handle("/", home.Handler()); mux.Handle("/admin/", slow(admin))` + todo + `go http.ListenAndServe(":6060", nil); server.Run(slow(mux))`, want: "\tmux.Handle("},
+		"the same, a function":                         {body: `mux := http.NewServeMux(); routes(mux, queries); go http.ListenAndServe(":6060", nil); server.Run(mux)`, rest: "func routes(m *http.ServeMux, queries any) {\nm.Handle(\"/\", home.Handler())" + todo + "}", want: "\tm.Handle("},
+		"no server in main.go":                         {body: `mux := http.NewServeMux(); mux.Handle("/", home.Handler())` + todo + `server.Run(page(mux))`, rest: "func page(m *http.ServeMux) http.Handler { return m }", want: "\tmux.Handle("},
+		"routes elsewhere, a debug server beside it":   {body: `mux := http.NewServeMux(); api.Register(mux)` + todo + `go http.ListenAndServe(":6060", nil); http.ListenAndServe(":8080", mux)`, want: "\tmux.Handle("},
+		"the same, and a route of lvt":                 {body: `mux := http.NewServeMux(); api.Register(mux); mux.Handle("/auth", auth.Handler(queries))` + todo + `go http.ListenAndServe(":6060", nil); server.Run(slow(mux))`, want: "\tmux.Handle("},
+		"a check around the page":                      {body: `mux, page := http.NewServeMux(), limit.New(5).Wrap(home.Handler()); mux.Handle("/", page)` + todo + `go http.ListenAndServe(":6060", nil); server.Run(slow(mux))`, want: "\tmux.Handle("},
+		"admin, and no home page":                      {body: admin + `go api.Run(admin); http.HandleFunc("/shop", index)` + todo + `http.ListenAndServe(":8080", nil)`},
+		"two muxes with pages, no server":              {body: `a, b := http.NewServeMux(), http.NewServeMux(); a.Handle("/", home.Handler()); b.Handle("/", board.Handler())` + todo + `go http.ListenAndServe(":6060", nil); server.Run(a, b)`},
+		"a home page of the developer on both servers": {body: `mux := http.NewServeMux(); mux.HandleFunc("/", index); http.HandleFunc("/", index)` + todo + `go http.ListenAndServe(":6060", nil); server.Run(slow(mux))`},
+
+		// A second mux whose server lvt does not see changes nothing.
+		"admin in a closure":               {body: admin + `go func(h http.Handler) { http.ListenAndServe(":9090", h) }(admin); http.Handle("/", home.Handler())` + todo + `http.ListenAndServe(":8080", nil)`, want: "\thttp.Handle("},
+		"admin in a different package":     {body: admin + `go server.Run(admin); http.Handle("/", home.Handler())` + todo + `http.ListenAndServe(":8080", nil)`, want: "\thttp.Handle("},
+		"admin in a map":                   {body: admin + `hosts["admin"] = admin; http.Handle("/", home.Handler())` + todo + `http.ListenAndServe(":8080", nil)`, want: "\thttp.Handle("},
+		"admin, and a home page of my own": {body: admin + `go server.Run(admin); http.HandleFunc("/", index)` + todo + `http.ListenAndServe(":8080", nil)`, want: "\thttp.Handle("},
+
+		// lvt does not know this router. The mux beside it has no page.
+		"a router of a library":              {body: `r := chi.NewRouter(); r.Handle("/", home.Handler())` + todo + `go http.ListenAndServe(":6060", nil); server.Run(r)`},
+		"a router without Handle":            {body: `r := chi.NewRouter(); r.Mount("/", slow(home.Handler()))` + todo + `go http.ListenAndServe(":6060", nil); http.ListenAndServe(":8080", r)`},
+		"a router, the page in a variable":   {body: `r, page := chi.NewRouter(), home.Handler(); r.With(slow).Get("/", page.ServeHTTP)` + todo + `go http.ListenAndServe(":6060", nil); http.ListenAndServe(":8080", r)`},
+		"a router, and metrics":              {body: `r := chi.NewRouter(); r.Mount("/", home.Handler()); metrics := http.NewServeMux(); metrics.Handle("/metrics", nil)` + todo + `go http.ListenAndServe(":9090", metrics); http.ListenAndServe(":8080", r)`},
+		"a router, http goes to the new url": {body: `r := chi.NewRouter(); r.Mount("/", home.Handler()); http.HandleFunc("/", index)` + todo + `go http.ListenAndServe(":80", nil); http.ListenAndServeTLS(":443", "c", "k", r)`},
+		"a method of main.go":                {body: `s := &shop{}; s.page("/", home.Handler())` + todo + `http.ListenAndServe(":8080", nil)`, rest: `type shop struct{}; func (s *shop) page(path string, h http.Handler) { http.Handle(path, h) }`, want: "\thttp.Handle("},
 
 		// lvt does not know the path of each page, but all of them are on the served mux.
 		"the home page in a closure":      {body: `page := home.Handler(); http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { page.ServeHTTP(w, r) })` + todo + `http.ListenAndServe(":8080", nil)`, want: "\thttp.Handle("},
@@ -235,10 +260,10 @@ func TestInjectAPIRegistration(t *testing.T) {
 }
 
 // TestReadApp_OwnSignInFirst: a check of the developer with the name RequireAuth does not
-// take the place of the sign-in in app/auth.
+// take the place of the sign-in in app/auth, if main.go uses that one or if lvt just made it.
 func TestReadApp_OwnSignInFirst(t *testing.T) {
 	const check = "package apikey\n\nimport \"net/http\"\n\nfunc RequireAuth(next http.Handler) http.Handler { return next }\n"
-	for name, imported := range map[string]bool{"both in main.go": true, "only the check in main.go": false} {
+	for name, imported := range map[string]bool{"both in main.go": true, "only the check in main.go": false, "after lvt gen auth": false} {
 		t.Run(name, func(t *testing.T) {
 			root := writeApp(t, "\thttp.Handle(\"/metrics\", apikey.RequireAuth(nil))\n\thttp.ListenAndServe(\":8080\", nil)", "")
 			writeFile(t, root, "internal/apikey/apikey.go", check)
@@ -248,9 +273,24 @@ func TestReadApp_OwnSignInFirst(t *testing.T) {
 			}
 			mainGo := readFile(t, root, "cmd/testapp/main.go")
 			writeFile(t, root, "cmd/testapp/main.go", strings.Replace(mainGo, "\t\"testapp/app/auth\"\n", own+"\t\"testapp/internal/apikey\"\n", 1))
-			app := ReadApp(root)
-			if app.signIn == nil || app.signIn.dir != filepath.Join(root, "app", "auth") || (app.noSign == nil) != imported {
-				t.Errorf("lvt uses %+v, error %v", app.signIn, app.noSign)
+			app, ours := ReadApp(root), imported
+			if name == "after lvt gen auth" { // its routes can still be missing in main.go
+				app, ours = ReadAppWithAuth(root), true
+				if app.noSign == nil {
+					t.Error("lvt does not say that main.go has no login")
+				}
+				if err := app.write(nil); err != nil || !app.ownAuth {
+					t.Error("lvt forgets that it made the sign-in", err)
+				}
+			} else if app.noSign != nil {
+				t.Error(app.noSign)
+			}
+			want := filepath.Join(root, "internal", "apikey")
+			if ours {
+				want = filepath.Join(root, "app", "auth")
+			}
+			if app.signIn == nil || app.signIn.dir != want {
+				t.Errorf("lvt uses %+v, want %s", app.signIn, want)
 			}
 		})
 	}
@@ -268,11 +308,12 @@ func TestGenerateAuth_Pages(t *testing.T) {
 		`api.RegisterRoutes(http.DefaultServeMux, queries)`, `// http.Handle("/old", posts.Handler(queries))`,
 	}
 	resources := map[string]string{ // in the folder app
-		`http.Handle("/posts", HANDLER)`:         `posts.Handler(queries)`,
-		`http.Handle("/posts/", HANDLER)`:        `slow(limit(posts.Handler(queries)))`,
-		`http.Handle("/healthrecords", HANDLER)`: `healthrecords.Handler(queries)`,
-		`http.Handle("/photos", HANDLER)`:        `photos.Handler(queries, store)`,
-		`http.Handle("/uploads/", HANDLER)`:      `http.StripPrefix("/uploads/", store.FileServer())`,
+		`http.Handle("/posts", HANDLER)`:                 `posts.Handler(queries)`,
+		`http.Handle("/posts/", HANDLER)`:                `slow(limit(posts.Handler(queries)))`,
+		`http.Handle("/healthrecords", HANDLER)`:         `healthrecords.Handler(queries)`,
+		`http.Handle("/photos", HANDLER)`:                `photos.Handler(queries, store)`,
+		`http.Handle("/uploads/", HANDLER)`:              `http.StripPrefix("/uploads/", store.FileServer())`,
+		`http.Handle("GET /uploads/{path...}", HANDLER)`: `http.StripPrefix("/uploads/", files.FileServer())`,
 	}
 	for _, n := range []int{0, 1, len(resources)} { // how many resources the app has
 		t.Run(fmt.Sprint(n), func(t *testing.T) {

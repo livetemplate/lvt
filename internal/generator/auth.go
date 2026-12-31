@@ -1,11 +1,17 @@
 package generator
 
 import (
+	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"text/template"
 	"time"
@@ -361,7 +367,14 @@ func GenerateAuth(projectRoot string, authConfig *AuthConfig) error {
 			routes = append(routes, optional.route)
 		}
 	}
-	app := ReadApp(projectRoot)
+	app := ReadAppWithAuth(projectRoot)
+	if findMainGo(projectRoot) != "" {
+		// Before the routes: it gives main.go the variable queries
+		if err := app.updateHome(authConfig); err != nil {
+			fmt.Printf("⚠️  lvt does not change the home page: %v.\n   For a link to the login, write in its template:\n     <a href=\"/auth\">Login</a>\n", err)
+			app = ReadAppWithAuth(projectRoot)
+		}
+	}
 	app.addRoutes(routes...)
 
 	if findMainGo(projectRoot) != "" {
@@ -380,12 +393,6 @@ func GenerateAuth(projectRoot string, authConfig *AuthConfig) error {
 		if err := RegisterResource(projectRoot, "Auth", "/auth", "auth"); err != nil {
 			fmt.Printf("⚠️  Could not register auth in home page: %v\n", err)
 		}
-
-		// Update home page to show login/logout buttons
-		if err := updateHomeForAuth(projectRoot, authConfig); err != nil {
-			fmt.Printf("⚠️  Could not update home page for auth: %v\n", err)
-			fmt.Println("   You may need to manually add login/logout buttons to your home page")
-		}
 	}
 
 	// Last, once every file above is written: go get records only the modules
@@ -403,170 +410,180 @@ func GenerateAuth(projectRoot string, authConfig *AuthConfig) error {
 	return nil
 }
 
-// updateHomeForAuth modifies the home page handler and template to show login/logout buttons.
-//
-// Expected home.go structure:
-//
-//	package home
-//
-//	import (
-//	    "net/http"
-//	    "github.com/livetemplate/livetemplate"
-//	)
-//
-//	type HomeController struct{}  // <- Gets the auth controller, and a Mount that reads the user
-//
-//	type HomeState struct {
-//	    Title       string `json:"title"`
-//	    LastUpdated string `json:"last_updated"`  // <- Fields are added after this
-//	}
-//
-//	func Handler() http.Handler {  // <- Signature is updated to accept queries
-//	    controller := &HomeController{}  // <- Filled with the auth controller
-//	    ...
-//	}
-//
-// Expected home.tmpl structure:
-//
-//	{{define "content"}}  <- Auth buttons are inserted after this line
-//	    ... existing content ...
-//	{{end}}
-//
-// Expected main.go structure:
-//
-//	mux.Handle("/", home.Handler())  <- Updated to home.Handler(queries)
-//
-// This function is idempotent - it checks for existing auth integration before making changes.
-func updateHomeForAuth(projectRoot string, authConfig *AuthConfig) error {
-	// Validate ModuleName to prevent malformed imports
-	if authConfig.ModuleName == "" {
-		return fmt.Errorf("ModuleName is required for home page auth integration")
+// updateHome shows the login on the home page. The controller in home.go gets the auth
+// controller, home.tmpl gets the buttons, and each home.Handler() in main.go gets queries.
+// It changes all of them, or nothing if one of them does not fit.
+func (a *App) updateHome(authConfig *AuthConfig) (err error) {
+	if a.err != nil {
+		return a.err
+	}
+	homeGo, homeTmpl := filepath.Join(a.root, "app", "home", "home.go"), filepath.Join(a.root, "app", "home", "home.tmpl")
+	handler, takesQueries, err := homeWithLogin(homeGo, authConfig)
+	if err != nil || handler == "" {
+		return err
+	}
+	tmpl, err := templateWithLogin(homeTmpl)
+	if err != nil {
+		return err
+	}
+	edits := map[*goFile][]edit{}
+	if !takesQueries {
+		if edits, err = a.homeCalls(authConfig.ModuleName + "/app/home"); err != nil {
+			return err
+		}
 	}
 
-	// Update home.go to accept queries and check auth state
-	if err := updateHomeHandler(projectRoot, authConfig); err != nil {
-		return fmt.Errorf("failed to update home handler: %w", err)
+	var u undo
+	defer u.onError(&err)
+	for file := range edits {
+		if err := u.before(file.path); err != nil {
+			return err
+		}
 	}
-
-	// Update home.tmpl to show login/logout buttons
-	if err := updateHomeTemplate(projectRoot, authConfig); err != nil {
-		return fmt.Errorf("failed to update home template: %w", err)
+	for path, src := range map[string]string{homeGo: handler, homeTmpl: tmpl} {
+		if err := u.before(path); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+			return err
+		}
 	}
-
-	// Update main.go to pass queries to home.Handler
-	if err := updateMainGoHomeHandler(projectRoot); err != nil {
-		return fmt.Errorf("failed to update main.go home handler: %w", err)
-	}
-
-	return nil
+	return a.write(edits)
 }
 
-// updateMainGoHomeHandler updates the home.Handler() call in main.go to pass queries
-func updateMainGoHomeHandler(projectRoot string) error {
-	mainGoPath := findMainGo(projectRoot)
-	if mainGoPath == "" {
-		return fmt.Errorf("could not find main.go")
+// homeCalls gives each home.Handler() of the app the argument queries. An error means that
+// one of them cannot have it.
+func (a *App) homeCalls(homePath string) (map[*goFile][]edit, error) {
+	edits, mainFiles := map[*goFile][]edit{}, map[string]bool{}
+	for _, file := range a.files {
+		mainFiles[file.path] = true
+		calls := map[ast.Expr]*ast.CallExpr{}
+		var failed error
+		ast.Inspect(file.ast, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok {
+				calls[call.Fun] = call
+			}
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "Handler" || a.imported(sel.X) != homePath {
+				return true
+			}
+			call := calls[sel]
+			if call == nil || len(call.Args) > 0 {
+				failed = fmt.Errorf("%s does not call home.Handler()", filepath.Base(file.path))
+				return true
+			}
+			needs, err := a.needs(file, call.Pos(), "queries")
+			if err != nil {
+				failed = err
+			}
+			for _, e := range append(needs, edit{a.offset(call.Rparen), a.offset(call.Rparen), "queries"}) {
+				if !slices.Contains(edits[file], e) { // from a different call
+					edits[file] = append(edits[file], e)
+				}
+			}
+			return true
+		})
+		if failed != nil {
+			return nil, failed
+		}
 	}
 
-	content, err := os.ReadFile(mainGoPath)
-	if err != nil {
-		return fmt.Errorf("failed to read main.go: %w", err)
-	}
-
-	mainContent := string(content)
-
-	// Check if already updated
-	if strings.Contains(mainContent, "home.Handler(queries)") {
-		return nil // Already updated
-	}
-
-	// Update home.Handler() to home.Handler(queries)
-	mainContent = strings.Replace(mainContent, "home.Handler()", "home.Handler(queries)", 1)
-
-	if err := os.WriteFile(mainGoPath, []byte(mainContent), 0644); err != nil {
-		return fmt.Errorf("failed to write main.go: %w", err)
-	}
-
-	return nil
+	homeDir := filepath.Join(a.root, "app", "home")
+	return edits, filepath.WalkDir(a.root, func(path string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil: // findSignIn names it
+			if d != nil && d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		case d.IsDir() && path != a.root && notOfApp(path):
+			return fs.SkipDir
+		case d.IsDir() || !strings.HasSuffix(path, ".go") || mainFiles[path]:
+			return nil
+		}
+		file, _ := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+		if file == nil {
+			return nil
+		}
+		name, uses := (&goFile{ast: file}).importName(homePath, "home"), false
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.SelectorExpr:
+				x, ok := n.X.(*ast.Ident)
+				uses = uses || ok && name != "" && x.Name == name && n.Sel.Name == "Handler"
+			case *ast.CallExpr:
+				fn, ok := n.Fun.(*ast.Ident)
+				uses = uses || ok && filepath.Dir(path) == homeDir && fn.Name == "Handler"
+			}
+			return true
+		})
+		if uses {
+			return fmt.Errorf("%s uses home.Handler() too", a.rel(path))
+		}
+		return nil
+	})
 }
 
-// updateHomeHandler modifies home.go to check auth state and pass it to the template
-func updateHomeHandler(projectRoot string, authConfig *AuthConfig) error {
-	homeGoPath := filepath.Join(projectRoot, "app", "home", "home.go")
-
-	content, err := os.ReadFile(homeGoPath)
+// homeWithLogin is home.go with the auth controller and a Mount that reads the user. It is
+// "" if home.go has a login already. takesQueries reports whether Handler had the parameter.
+func homeWithLogin(path string, authConfig *AuthConfig) (home string, takesQueries bool, err error) {
+	src, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Errorf("failed to read home.go: %w", err)
+		return "", false, err
 	}
-
-	homeContent := string(content)
-
-	// Check if already updated
-	if strings.Contains(homeContent, "IsLoggedIn") {
-		return nil // Already updated
+	home = string(src)
+	if strings.Contains(home, "IsLoggedIn") {
+		return "", false, nil
 	}
-
-	// Add auth and models imports if not present
-	authImport := fmt.Sprintf("\t\"%s/app/auth\"", authConfig.ModuleName)
-	modelsImport := fmt.Sprintf("\t\"%s/database/models\"", authConfig.ModuleName)
-
-	var missingImports []string
-	if !strings.Contains(homeContent, authImport) {
-		missingImports = append(missingImports, authImport)
-	}
-	if !strings.Contains(homeContent, modelsImport) {
-		missingImports = append(missingImports, modelsImport)
-	}
-
-	if len(missingImports) > 0 {
-		// Find the import block start, then find its closing parenthesis
-		importStart := strings.Index(homeContent, "import (")
-		if importStart == -1 {
-			return fmt.Errorf("could not find import block start")
+	files, _ := filepath.Glob(filepath.Join(filepath.Dir(path), "*.go"))
+	for _, name := range files {
+		file, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return "", false, err
 		}
-		importEndRel := strings.Index(homeContent[importStart:], "\n)")
-		if importEndRel == -1 {
-			return fmt.Errorf("could not find import block end")
-		}
-		insertPos := importStart + importEndRel
-		toInsert := "\n" + strings.Join(missingImports, "\n")
-		homeContent = homeContent[:insertPos] + toInsert + homeContent[insertPos:]
-	}
-
-	// Add IsLoggedIn and UserEmail fields to HomeState
-	stateFields := `	IsLoggedIn   bool       ` + "`json:\"is_logged_in\"`" + `
-	UserEmail    string     ` + "`json:\"user_email\"`"
-
-	// Find the LastUpdated field and add after it (whitespace-tolerant)
-	lastUpdatedRe := regexp.MustCompile(`LastUpdated\s+string\s+` + "`" + `json:"last_updated"` + "`")
-	if loc := lastUpdatedRe.FindStringIndex(homeContent); loc != nil {
-		// Find the end of that line
-		lineEnd := strings.Index(homeContent[loc[1]:], "\n")
-		if lineEnd != -1 {
-			insertPos := loc[1] + lineEnd
-			homeContent = homeContent[:insertPos] + "\n" + stateFields + homeContent[insertPos:]
-		} else {
-			// Field is at end of file, append after it
-			homeContent = homeContent + "\n" + stateFields
+		for _, decl := range file.Decls {
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv != nil && fn.Name.Name == "Mount" && strings.TrimPrefix(typesOf(fn.Recv)[0], "*") == "HomeController" {
+				return "", false, errors.New("HomeController has a method Mount")
+			}
 		}
 	}
+	file, err := parser.ParseFile(token.NewFileSet(), path, src, parser.SkipObjectResolution)
+	if err != nil {
+		return "", false, err
+	}
+	imports, missing := &goFile{ast: file}, ""
+	for _, pkg := range []string{"app/auth", "database/models"} {
+		if name := filepath.Base(pkg); imports.importName(authConfig.ModuleName+"/"+pkg, name) != name {
+			missing += fmt.Sprintf("\n\t%q", authConfig.ModuleName+"/"+pkg)
+		}
+	}
+	takesQueries = regexp.MustCompile(`func\s+Handler\(queries \*models\.Queries\)`).MatchString(home)
+	if !takesQueries && regexp.MustCompile(`\bqueries\b`).MatchString(home) {
+		return "", false, errors.New("home.go has a different meaning for the name queries")
+	}
 
-	// Update Handler function signature to accept queries (whitespace-tolerant)
-	handlerSigRe := regexp.MustCompile(`func\s+Handler\s*\(\s*\)\s*http\.Handler\s*\{`)
-	homeContent = handlerSigRe.ReplaceAllString(homeContent, "func Handler(queries *models.Queries) http.Handler {")
-
-	// Give the home controller the auth controller, and read the user in
-	// Mount: it runs for each page load and each WebSocket connect.
-	for old, updated := range map[string]string{
-		"type HomeController struct{}":    "type HomeController struct {\n\tAuth *auth." + authConfig.StructName + "Controller\n}",
-		"controller := &HomeController{}": "controller := &HomeController{Auth: auth.New" + authConfig.StructName + `Controller(queries, nil, "")}`,
+	const fields = "\n\tIsLoggedIn   bool       `json:\"is_logged_in\"`\n\tUserEmail    string     `json:\"user_email\"`"
+	for _, change := range []struct{ what, old, new string }{ // $ is the old text
+		{"import of livetemplate", `"github\.com/livetemplate/livetemplate"`, "$"},
+		{"import block", `import \((?s:.*?)\n\)`, ""},
+		{"field LastUpdated", "LastUpdated\\s+string\\s+`json:\"last_updated\"`.*", "$" + fields},
+		{"func Handler() http.Handler", `func\s+Handler\s*\((\s*|queries \*models\.Queries)\)\s*http\.Handler\s*\{`, "func Handler(queries *models.Queries) http.Handler {"},
+		// The home controller reads the user in Mount: it runs for each page load and each
+		// WebSocket connect.
+		{"type HomeController struct{}", `type HomeController struct\{\}`, "type HomeController struct {\n\tAuth *auth." + authConfig.StructName + "Controller\n}"},
+		{"controller := &HomeController{}", `controller := &HomeController\{\}`, "controller := &HomeController{Auth: auth.New" + authConfig.StructName + `Controller(queries, nil, "")}`},
 	} {
-		if !strings.Contains(homeContent, old) {
-			return fmt.Errorf("could not find %q in home.go", old)
+		at := regexp.MustCompile(change.old).FindStringIndex(home)
+		if at == nil {
+			return "", false, fmt.Errorf("home.go has no %s", change.what)
 		}
-		homeContent = strings.Replace(homeContent, old, updated, 1)
+		old := home[at[0]:at[1]]
+		if change.new == "" {
+			change.new = strings.TrimSuffix(old, "\n)") + missing + "\n)"
+		}
+		home = home[:at[0]] + strings.Replace(change.new, "$", old, 1) + home[at[1]:]
 	}
-	homeContent += `
+	home += `
 // Mount shows who is logged in
 func (c *HomeController) Mount(state HomeState, ctx *livetemplate.Context) (HomeState, error) {
 	state.IsLoggedIn, state.UserEmail = false, ""
@@ -576,35 +593,28 @@ func (c *HomeController) Mount(state HomeState, ctx *livetemplate.Context) (Home
 	return state, nil
 }
 `
-
-	if err := os.WriteFile(homeGoPath, []byte(homeContent), 0644); err != nil {
-		return fmt.Errorf("failed to write home.go: %w", err)
+	if _, err := parser.ParseFile(token.NewFileSet(), path, home, parser.SkipObjectResolution); err != nil {
+		return "", false, err
 	}
-
-	return nil
+	return home, takesQueries, nil
 }
 
-// updateHomeTemplate modifies home.tmpl to show login/logout buttons
-func updateHomeTemplate(projectRoot string, authConfig *AuthConfig) error {
-	homeTmplPath := filepath.Join(projectRoot, "app", "home", "home.tmpl")
-
-	content, err := os.ReadFile(homeTmplPath)
+// templateWithLogin is home.tmpl with the buttons for the login and the logout.
+func templateWithLogin(path string) (string, error) {
+	content, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Errorf("failed to read home.tmpl: %w", err)
+		return "", err
 	}
-
 	tmplContent := string(content)
-
-	// Check if already updated
 	if strings.Contains(tmplContent, "IsLoggedIn") {
-		return nil // Already updated
+		return tmplContent, nil
 	}
 
 	// Find {{define "content"}} and add auth buttons after it
 	contentDefine := `{{define "content"}}`
 	contentIdx := strings.Index(tmplContent, contentDefine)
 	if contentIdx == -1 {
-		return fmt.Errorf("could not find content template definition")
+		return "", fmt.Errorf("home.tmpl has no %s", contentDefine)
 	}
 
 	authButtons := `
@@ -622,11 +632,5 @@ func updateHomeTemplate(projectRoot string, authConfig *AuthConfig) error {
 `
 
 	insertPos := contentIdx + len(contentDefine)
-	tmplContent = tmplContent[:insertPos] + authButtons + tmplContent[insertPos:]
-
-	if err := os.WriteFile(homeTmplPath, []byte(tmplContent), 0644); err != nil {
-		return fmt.Errorf("failed to write home.tmpl: %w", err)
-	}
-
-	return nil
+	return tmplContent[:insertPos] + authButtons + tmplContent[insertPos:], nil
 }

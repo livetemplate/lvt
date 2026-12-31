@@ -157,7 +157,7 @@ func Auth(args []string) error {
 
 // printPages says who can open each page of an app with a new sign-in.
 func printPages(root string) {
-	app := generator.ReadApp(root)
+	app := generator.ReadAppWithAuth(root)
 	printAccess(app, app.Pages(""))
 	resources, err := generator.ReadResources(root)
 	if err != nil {

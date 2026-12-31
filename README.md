@@ -608,6 +608,8 @@ sqlc generate
 
 lvt adds the routes of the login to `main.go`. It puts `RequireAuth` around the routes of all resources and of their files in `/uploads/`. Then it prints who can open each page. The home page, a page from `lvt gen view` and an API stay open. A handler of your own outside `app/` stays open too, for example a payment webhook in `internal/webhook`. lvt prints the line that protects it. For a resource that you add later, see [Pages in an App with a Sign-in](#pages-in-an-app-with-a-sign-in).
 
+The home page gets buttons for the login and the logout. If you changed `app/home/home.go` or the calls of `home.Handler()` too much for this, lvt leaves them as they are and prints a link to the login.
+
 ## Router Auto-Update
 
 When you generate a resource or view, `lvt` automatically:
@@ -656,12 +658,12 @@ A resource with `--edit-mode page` has two lines, for `/posts` and for `/posts/`
 If lvt cannot protect a new resource, it adds no route and prints the lines for `main.go`. This happens in these cases:
 
 - `main.go` has no line `TODO: Add routes here`, or no variable `queries` before this line.
-- lvt cannot tell which mux the app serves. Two servers in `main.go` can both have pages, or the server of a mux can be in a different package.
+- lvt cannot tell which mux the app serves. Two muxes can both have pages, or the pages can be on a router that lvt does not know, such as chi.
 - You changed the parameters of `RequireAuth` or of `NewUserController`.
 
-The sign-in can be in any package of the app. If you write it by hand, name its function `RequireAuth(next http.Handler) http.Handler` and import the package in `main.go`. The generated test of a resource then needs your login. If `app/auth` has a sign-in, lvt uses only that one. `lvt gen resource` prints the package whose `RequireAuth` it uses.
+The sign-in can be in any package of the app. If you write it by hand, name its function `RequireAuth(next http.Handler) http.Handler` and import the package in `main.go`. The generated test of a resource then needs your login. If `main.go` uses `app/auth`, or if it uses no other sign-in, lvt takes `app/auth`. `lvt gen resource` prints the package whose `RequireAuth` it uses.
 
-If lvt cannot read a folder and finds no sign-in, it names the folder and says that everyone can open the page.
+If lvt cannot read a folder and finds no sign-in, it names the folder and says that everyone can open the page. It also names the folder if it uses a sign-in outside `app/auth`.
 
 For a page behind a check of your own, lvt says that it cannot tell who can open it.
 

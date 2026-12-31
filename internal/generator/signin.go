@@ -37,8 +37,9 @@ var errSignIn = errors.New("lvt cannot use the sign-in of this app. It looks for
 var sessionCookie = regexp.MustCompile(`^(\w+)_token$`)
 
 // findSignIn finds the package with RequireAuth. It can stand anywhere in the app, but
-// app/auth comes first. An error means that lvt cannot use the sign-in in main.go, or that
-// there can be one in a folder that lvt cannot read.
+// app/auth comes first if main.go uses it, or if main.go uses no other. An error means that
+// lvt cannot use the sign-in in main.go, or that there can be one in a folder that lvt
+// cannot read.
 func (a *App) findSignIn() (*SignIn, error) {
 	var all, used []*SignIn
 	var unread []string
@@ -57,8 +58,7 @@ func (a *App) findSignIn() (*SignIn, error) {
 			return nil
 		}
 		if dir != a.root {
-			_, nested := os.Stat(filepath.Join(dir, "go.mod"))
-			if name := d.Name(); nested == nil || name == "vendor" || name == "testdata" || name == "node_modules" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
+			if notOfApp(dir) {
 				return fs.SkipDir
 			}
 		}
@@ -84,13 +84,14 @@ func (a *App) findSignIn() (*SignIn, error) {
 		}
 		return nil
 	})
+	a.unread = strings.Join(unread, " and ")
 	if len(all) == 0 {
 		if unread != nil {
-			return nil, fmt.Errorf("lvt finds no sign-in, but it cannot read %s. If the sign-in is there, put its RequireAuth around the page", strings.Join(unread, " and "))
+			return nil, fmt.Errorf("lvt finds no sign-in, but it cannot read %s. If the sign-in is there, put its RequireAuth around the page", a.unread)
 		}
 		return nil, nil
 	}
-	if i := slices.IndexFunc(all, func(s *SignIn) bool { return s.dir == filepath.Join(a.root, "app", "auth") }); i >= 0 {
+	if i := slices.IndexFunc(all, func(s *SignIn) bool { return s.dir == filepath.Join(a.root, "app", "auth") }); i >= 0 && (all[i].path != "" || len(used) == 0 || a.ownAuth) {
 		used = nil
 		if all[i].path != "" {
 			used = all[i : i+1]
@@ -108,6 +109,13 @@ func (a *App) findSignIn() (*SignIn, error) {
 	return used[0], nil
 }
 
+// notOfApp reports whether a folder in an app has no packages of the app.
+func notOfApp(dir string) bool {
+	_, nested := os.Stat(filepath.Join(dir, "go.mod"))
+	name := filepath.Base(dir)
+	return nested == nil || name == "vendor" || name == "testdata" || name == "node_modules" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
+}
+
 // rel is a folder of the app, relative to its root.
 func (a *App) rel(dir string) string {
 	rel, err := filepath.Rel(a.root, dir)
@@ -122,7 +130,20 @@ func (a *App) SignInPackage() string {
 	if a.signIn == nil || a.noSign != nil {
 		return ""
 	}
-	return "RequireAuth is from " + a.rel(a.signIn.dir)
+	from := "RequireAuth is from " + a.rel(a.signIn.dir)
+	if note := a.UnreadNote(); note != "" {
+		from += ". " + note
+	}
+	return from
+}
+
+// UnreadNote names what lvt cannot read, if the sign-in can be there, or "". An app that
+// uses app/auth has its sign-in, if lvt can read RequireAuth there.
+func (a *App) UnreadNote() string {
+	if a.unread == "" || a.signIn == nil || a.noSign == nil && a.signIn.dir == filepath.Join(a.root, "app", "auth") {
+		return ""
+	}
+	return fmt.Sprintf("lvt cannot read %s. If the sign-in is there, use its RequireAuth", a.unread)
 }
 
 // readSignIn reads the Go files of a folder. It returns nil if they have no sign-in. With an
@@ -310,14 +331,17 @@ func (f *goFile) signInName(s *SignIn) string {
 
 // SignInNote says why lvt cannot use the sign-in, or that it may have missed one, or "".
 func (a *App) SignInNote() string {
-	switch s := a.signIn; {
-	case a.noSign == nil:
+	if a.noSign == nil {
 		return ""
-	case s != nil && !s.function && s.constructor == "":
-		return fmt.Sprintf("%v. In the lines to write, authController is your controller with the method RequireAuth", a.noSign)
-	default:
-		return a.noSign.Error()
 	}
+	note := a.noSign.Error()
+	if s := a.signIn; s != nil && !s.function && s.constructor == "" {
+		note += ". In the lines to write, authController is your controller with the method RequireAuth"
+	}
+	if unread := a.UnreadNote(); unread != "" {
+		note += ". " + unread
+	}
+	return note
 }
 
 // signInTest makes the test of a new page sign in. The page can be open for now, and

@@ -10,9 +10,11 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,25 +23,30 @@ import (
 // App is the code of an app, as lvt reads it to add routes and to say who can open them.
 // All generators ask it. If it cannot tell something, it says so.
 type App struct {
-	root   string
-	module string // "" if there is no go.mod
-	err    error  // why lvt cannot read package main
-	signIn *SignIn
-	noSign error // why main.go cannot use the sign-in
+	root    string
+	module  string // "" if there is no go.mod
+	err     error  // why lvt cannot read package main
+	signIn  *SignIn
+	noSign  error  // why main.go cannot use the sign-in
+	unread  string // the folders and files that lvt cannot read
+	ownAuth bool   // only app/auth counts as the sign-in
 
-	fset   *token.FileSet
-	files  []*goFile // package main; main.go is the first
-	pkg    *types.Package
-	info   *types.Info
-	values map[types.Object][]ast.Expr // what a variable or a parameter can be; nil: lvt cannot tell
-	funcs  map[types.Object]*ast.FuncDecl
-	served map[ast.Node]bool // the muxes that the app serves. A mux is the expression that makes it
-	around bool              // RequireAuth stands around a whole mux
-	pages  []Page
-	paths  map[ast.Node]map[string]muxRoute // the routes of each mux
+	fset    *token.FileSet
+	files   []*goFile // package main; main.go is the first
+	pkg     *types.Package
+	info    *types.Info
+	values  map[types.Object][]ast.Expr // what a variable or a parameter can be; nil: lvt cannot tell
+	funcs   map[types.Object]*ast.FuncDecl
+	served  map[ast.Node]bool // the muxes that the app serves. A mux is the expression that makes it
+	guessed map[ast.Node]bool // the served muxes whose server lvt does not see
+	around  bool              // RequireAuth stands around a whole mux
+	pages   []Page
+	paths   map[ast.Node]map[string]muxRoute // the routes of each mux
+	given   map[ast.Node]bool                // the muxes that a package of the app gets
 
 	pageMuxes map[ast.Node]bool // the served muxes that have pages of the app
-	unserved  bool              // main.go has routes, and lvt finds no server for them
+	router    bool              // no mux has a page, and one is on a router that lvt does not know
+	names     []string          // how the code names the muxes and routers with pages, or else the ones with routes
 }
 
 type goFile struct {
@@ -52,8 +59,14 @@ type goFile struct {
 var defaultMux ast.Node = &ast.BadExpr{}
 
 // ReadApp reads package main and the sign-in of an app.
-func ReadApp(root string) *App {
-	a := &App{root: root, module: modulePath(root)}
+func ReadApp(root string) *App { return readApp(root, false) }
+
+// ReadAppWithAuth is ReadApp after lvt gen auth. The sign-in is app/auth, also if main.go
+// does not import it.
+func ReadAppWithAuth(root string) *App { return readApp(root, true) }
+
+func readApp(root string, ownAuth bool) *App {
+	a := &App{root: root, module: modulePath(root), ownAuth: ownAuth, guessed: map[ast.Node]bool{}}
 	if a.err = a.readMain(); a.err == nil {
 		a.readValues()
 		a.served = a.servedMuxes()
@@ -61,6 +74,16 @@ func ReadApp(root string) *App {
 	a.signIn, a.noSign = a.findSignIn()
 	if a.err == nil {
 		a.pages = a.readPages()
+		if len(a.pageMuxes) == 0 {
+			// The servers that lvt knows have no page, such as a debug server. So the app has
+			// a different one, and each mux can be on it.
+			for mux := range a.allMuxes() {
+				if !a.served[mux] {
+					a.served[mux], a.guessed[mux] = true, true
+				}
+			}
+			a.pages = a.readPages()
+		}
 	}
 	return a
 }
@@ -383,17 +406,69 @@ func (a *App) servedMuxes() map[ast.Node]bool {
 			}
 		}
 	})
-	if !found { // the server is in a different package: each mux can be the one
-		a.inspect(func(n ast.Node) {
-			if x, ok := n.(ast.Expr); ok && a.makesMux(x) {
-				served[x] = true
-			}
-			if sel, ok := n.(*ast.SelectorExpr); ok && a.isHTTP(sel, "Handle", "HandleFunc", "DefaultServeMux") {
-				served[defaultMux] = true
-			}
-		})
+	if !found { // the server is in a different package
+		return a.allMuxes()
 	}
 	return served
+}
+
+// allMuxes are the muxes in package main without the ones that a route of a different mux uses.
+func (a *App) allMuxes() map[ast.Node]bool {
+	all := map[ast.Node]bool{}
+	a.inspect(func(n ast.Node) {
+		switch n := n.(type) {
+		case *ast.CallExpr, *ast.CompositeLit:
+			if a.makesMux(n.(ast.Expr)) {
+				all[n] = true
+			}
+		case *ast.ValueSpec: // var mux http.ServeMux
+			if len(n.Values) == 0 && n.Type != nil && a.makesMux(n.Type) {
+				all[n.Type] = true
+			}
+		case *ast.SelectorExpr:
+			if a.isHTTP(n, "Handle", "HandleFunc", "DefaultServeMux") {
+				all[defaultMux] = true
+			}
+		}
+	})
+	a.inspect(func(n ast.Node) {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || len(call.Args) != 2 {
+			return
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "Handle" && sel.Sel.Name != "HandleFunc" {
+			return
+		}
+		on, inside := a.routeMux(sel), map[*ast.FuncDecl]bool{}
+		seen := map[types.Object]bool{}
+		var visit func(ast.Node) bool
+		visit = func(n ast.Node) bool {
+			if mux := a.madeMux(n); mux != nil {
+				if mux != on {
+					delete(all, mux)
+				}
+				return false
+			}
+			if id, ok := n.(*ast.Ident); ok { // a handler that is a function uses the mux in its body
+				if fn := a.funcs[a.info.Uses[id]]; fn != nil && fn.Body != nil && !inside[fn] {
+					inside[fn] = true
+					a.follow(fn.Body, seen, visit)
+				}
+			}
+			return true
+		}
+		a.follow(call.Args[1], seen, visit)
+	})
+	return all
+}
+
+// routeMux is the mux of mux.Handle, or nil.
+func (a *App) routeMux(sel *ast.SelectorExpr) ast.Node {
+	if a.imported(sel.X) == "net/http" {
+		return defaultMux
+	}
+	return a.muxOf(sel.X)
 }
 
 // Access says who can open a page.
@@ -435,9 +510,9 @@ func (a *App) Pages(name string) []Page {
 	return pages
 }
 
-// Uploads are the pages at /uploads/.
+// Uploads are the pages in /uploads/.
 func (a *App) Uploads() []Page {
-	return slices.DeleteFunc(a.Pages(""), func(page Page) bool { return !isUploads(page.Path) })
+	return slices.DeleteFunc(a.Pages(""), func(page Page) bool { return !strings.Contains(page.Path, "/uploads/") })
 }
 
 // HasUploads reports whether main.go has a route for /uploads/, on any mux.
@@ -452,10 +527,10 @@ func (a *App) HasUploads() bool {
 	return false
 }
 
-// isUploads reports whether a route, with or without a method, is the one for the uploads.
-func isUploads(pattern string) bool {
-	return pattern[strings.LastIndexByte(pattern, ' ')+1:] == "/uploads/"
-}
+// uploadsRoute is a route that answers for the files in /uploads/, on each host.
+var uploadsRoute = regexp.MustCompile(`^(GET[ \t]+)?/uploads/(\{\w+(\.\.\.)?\})?$`)
+
+func isUploads(pattern string) bool { return uploadsRoute.MatchString(pattern) }
 
 type muxRoute struct {
 	file *goFile
@@ -465,25 +540,40 @@ type muxRoute struct {
 // readPages follows each route from the server to the handlers of the app.
 func (a *App) readPages() []Page {
 	var pages []Page
+	a.given = map[ast.Node]bool{}
 	a.paths, a.pageMuxes = map[ast.Node]map[string]muxRoute{}, map[ast.Node]bool{}
 	routes := map[ast.Node][]muxRoute{}
 	registers := map[ast.Node][]muxRoute{} // api.RegisterRoutes(mux, …)
+	named := map[string]int{}
+	name := func(on ast.Expr, count int) {
+		if text := a.nameOf(on); text != "" {
+			named[text] += count
+		}
+	}
 	for _, file := range a.files {
 		ast.Inspect(file.ast, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
-			if !ok || len(call.Args) != 2 {
+			if !ok {
 				return true
 			}
 			sel, ok := call.Fun.(*ast.SelectorExpr)
 			if !ok {
 				return true
 			}
+			if a.localDir(a.imported(sel.X)) != "" {
+				for _, arg := range call.Args {
+					if mux := a.muxOf(arg); mux != nil {
+						a.given[mux] = true
+					}
+				}
+			}
+			if len(call.Args) != 2 {
+				return true
+			}
 			switch {
 			case sel.Sel.Name == "Handle" || sel.Sel.Name == "HandleFunc":
-				mux := a.muxOf(sel.X)
-				if a.imported(sel.X) == "net/http" {
-					mux = defaultMux
-				}
+				mux := a.routeMux(sel)
+				name(sel.X, 1)
 				routes[mux] = append(routes[mux], muxRoute{file, call}) // nil: lvt does not know the mux
 				if a.paths[mux] == nil {
 					a.paths[mux] = map[string]muxRoute{}
@@ -584,19 +674,12 @@ func (a *App) readPages() []Page {
 		}
 		open[mux] = false
 	}
-	start := Everyone
-	if a.around {
-		start = Unclear
-	}
 	for mux := range a.served {
-		walkMux(mux, mux, start)
-	}
-
-	used := a.usedMuxes(routes)
-	for _, list := range []map[ast.Node][]muxRoute{routes, registers} {
-		for mux := range list {
-			a.unserved = a.unserved || mux != nil && !used[mux]
+		start := Everyone
+		if a.around || a.guessed[mux] {
+			start = Unclear
 		}
+		walkMux(mux, mux, start)
 	}
 
 	// A page that no route of the server has, such as one in a loop.
@@ -613,17 +696,35 @@ func (a *App) readPages() []Page {
 		})
 	}
 
+	a.router = false
+	if len(a.pageMuxes) == 0 {
+		a.inspect(func(n ast.Node) {
+			if call, ok := n.(*ast.CallExpr); ok && a.isRouter(call) {
+				a.router = true
+				name(call.Fun.(*ast.SelectorExpr).X, 1000)
+			}
+		})
+	}
+
 	for i := range pages {
 		page := &pages[i]
 		if page.route == nil {
-			// All pages can be on a mux that lvt does not know, such as a router of a library.
-			a.unserved = a.unserved || len(a.pageMuxes) == 0 && len(routes[nil])+len(registers[nil]) > 0
+			a.router = a.router || len(a.pageMuxes) == 0 && len(routes[nil])+len(registers[nil]) > 0
 			continue
+		}
+		if sel := page.route.Fun.(*ast.SelectorExpr); page.pkg != "" && !page.API && a.routeMux(sel) == page.mux {
+			name(sel.X, 1000)
 		}
 		page.Line = page.file.text(a.fset, page.route)
 		if edits := a.otherAccess(*page); edits != nil {
 			page.Other = string(applyEdits([]byte(page.Line), a.fset.Position(page.route.Pos()).Offset, edits))
 		}
+	}
+	a.names = slices.SortedFunc(maps.Keys(named), func(x, y string) int {
+		return cmp.Or(cmp.Compare(named[y], named[x]), strings.Compare(x, y))
+	})
+	if i := slices.IndexFunc(a.names, func(name string) bool { return named[name] < 1000 }); i > 0 {
+		a.names = a.names[:i]
 	}
 	slices.SortFunc(pages, func(x, y Page) int {
 		return cmp.Or(strings.Compare(x.Path, y.Path), cmp.Compare(x.pos, y.pos), cmp.Compare(x.Access, y.Access))
@@ -632,37 +733,46 @@ func (a *App) readPages() []Page {
 	return slices.CompactFunc(pages, func(x, y Page) bool { return x.Path == y.Path && x.pos == y.pos })
 }
 
-// usedMuxes are the served muxes, and each mux that a handler of a used mux names.
-func (a *App) usedMuxes(routes map[ast.Node][]muxRoute) map[ast.Node]bool {
-	used, seen, inside := map[ast.Node]bool{}, map[types.Object]bool{}, map[*ast.FuncDecl]bool{}
-	var use func(mux ast.Node)
-	var visit func(n ast.Node) bool
-	visit = func(n ast.Node) bool {
-		if mux := a.madeMux(n); mux != nil {
-			use(mux)
-			return false
-		}
-		if id, ok := n.(*ast.Ident); ok { // a handler that is a function uses the mux in its body
-			if fn := a.funcs[a.info.Uses[id]]; fn != nil && fn.Body != nil && !inside[fn] {
-				inside[fn] = true
-				a.follow(fn.Body, seen, visit)
+// isRouter reports whether call gives a page to something that lvt does not know, such as the
+// router r in r.Mount("/", page). A mux and the code of package main are known.
+func (a *App) isRouter(call *ast.CallExpr) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || a.imported(sel.X) != "" || a.routeMux(sel) != nil {
+		return false
+	}
+	if method := a.info.Selections[sel]; method != nil && method.Obj().Pkg() == a.pkg {
+		return false
+	}
+	found := false
+	for _, arg := range call.Args {
+		a.follow(arg, map[types.Object]bool{}, func(n ast.Node) bool {
+			if page, ok := n.(*ast.CallExpr); ok {
+				made, ok := page.Fun.(*ast.SelectorExpr)
+				found = found || ok && made.Sel.Name == "Handler" && a.localDir(a.imported(made.X)) != ""
 			}
-		}
-		return true
+			_, function := n.(*ast.FuncLit)
+			return !function && a.madeMux(n) == nil
+		})
 	}
-	use = func(mux ast.Node) {
-		if used[mux] {
-			return
-		}
-		used[mux] = true
-		for _, r := range routes[mux] {
-			a.follow(r.call.Args[1], seen, visit)
+	return found
+}
+
+// nameOf is the text of a variable that has routes, or "".
+func (a *App) nameOf(x ast.Expr) string {
+	for {
+		switch y := x.(type) {
+		case *ast.CallExpr: // r.With(…).Get
+			sel, ok := y.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return ""
+			}
+			x = sel.X
+		case *ast.Ident, *ast.SelectorExpr:
+			return types.ExprString(y)
+		default:
+			return ""
 		}
 	}
-	for mux := range a.served {
-		use(mux)
-	}
-	return used
 }
 
 // text is the value of x if it is a constant text.

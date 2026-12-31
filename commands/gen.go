@@ -318,29 +318,36 @@ func GenResource(args []string) error {
 		app := generator.ReadApp(basePath)
 		fmt.Println("Manual route setup required (file uploads need storage):")
 		fmt.Println("  Add to main.go:")
-		for _, line := range app.UploadRoutes(resourceNameLower, editMode == "page") {
+		lines := app.UploadRoutes(resourceNameLower, editMode == "page")
+		for _, line := range lines {
 			fmt.Println("    " + line)
 		}
-		note := app.SignInNote()
+		note, uploads := app.SignInNote(), app.Uploads()
 		if app.HasUploads() {
 			fmt.Println()
 			fmt.Println("  main.go has a route for /uploads/ already, so there is no line for it.")
-			if uploads := app.Uploads(); len(uploads) > 0 {
-				printAccess(app, uploads) // with the note
-				note = ""
-			} else {
+			if len(uploads) == 0 {
 				fmt.Println("⚠️  lvt cannot tell who can open the files.")
 			}
-			fmt.Println()
 		} else if app.HasSignIn() {
 			fmt.Println("  The page and its files are then behind the sign-in. For a public page, leave RequireAuth out.")
 		} else if app.SaysAccess() {
 			fmt.Println("  The page and its files are then open for everyone.")
 		}
+		if len(uploads) > 0 && (app.HasUploads() || app.SaysAccess()) { // also a route for a part of the files
+			printAccess(app, uploads)
+			fmt.Println()
+			if slices.ContainsFunc(uploads, func(page generator.Page) bool { return page.Access != generator.SignedIn }) {
+				note = "" // printAccess has it
+			}
+		}
 		if note != "" {
 			fmt.Printf("  ⚠️  %s.\n", note)
 		} else if from := app.SignInPackage(); from != "" {
 			fmt.Printf("  %s.\n", from)
+		}
+		if note := app.QueriesNote(lines...); note != "" {
+			fmt.Printf("\n  %s.\n", note)
 		}
 		fmt.Println()
 		fmt.Println("  Add imports:")

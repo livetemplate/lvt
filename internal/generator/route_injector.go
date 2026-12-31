@@ -100,8 +100,8 @@ func (a *App) offset(pos token.Pos) int { return a.fset.Position(pos).Offset }
 // chooseMux finds the name of a mux that the app serves and that the code at p can use.
 // If there are more, it takes the one with the pages.
 func (a *App) chooseMux(p *place) error {
-	if a.unserved {
-		return errNoMux
+	if a.router {
+		return a.noMux()
 	}
 	names, order := map[ast.Node]string{}, []ast.Node{}
 	add := func(mux ast.Node, name string) {
@@ -122,21 +122,50 @@ func (a *App) chooseMux(p *place) error {
 		add(defaultMux, name)
 	}
 	if len(a.served) > 1 {
-		order = slices.DeleteFunc(order, func(mux ast.Node) bool { return !a.pageMuxes[mux] })
+		order = slices.DeleteFunc(order, func(mux ast.Node) bool { return !a.hasPages(mux) })
 	}
 	if len(order) != 1 {
-		return errNoMux
+		return a.noMux()
 	}
 	p.muxID, p.mux = order[0], names[order[0]]
 	return nil
 }
 
-// initDB finds "_, err := database.InitDB(…)", whose first name a resource needs.
+// hasPages reports whether a served mux has the pages of the app. If lvt sees no page, it is
+// the mux with the home page. Or it is the only one with routes, and a package of the app
+// adds more to it.
+func (a *App) hasPages(mux ast.Node) bool {
+	if len(a.pageMuxes) > 0 {
+		return a.pageMuxes[mux]
+	}
+	home := func(mux ast.Node) bool {
+		return slices.ContainsFunc([]string{"/", "/{$}", "GET /", "GET /{$}"}, func(path string) bool { _, ok := a.paths[mux][path]; return ok })
+	}
+	others := false
+	for one := range a.served {
+		if home(one) {
+			return home(mux)
+		}
+		others = others || one != mux && len(a.paths[one]) > 0
+	}
+	return a.given[mux] && !others
+}
+
+// noMux says that lvt cannot tell the mux, and between which ones.
+func (a *App) noMux() error {
+	if len(a.names) < 2 {
+		return errNoMux
+	}
+	return fmt.Errorf("%w: %s", errNoMux, strings.Join(a.names, " or "))
+}
+
+// initDB finds "_, err := database.InitDB(…)", whose first name a resource needs, for the
+// code at a place, or for any place.
 func (a *App) initDB(at token.Pos) *ast.Ident {
 	var found *ast.Ident
 	a.inspect(func(n ast.Node) {
 		assign, ok := n.(*ast.AssignStmt)
-		if !ok || len(assign.Lhs) != 2 || len(assign.Rhs) != 1 || assign.Tok != token.DEFINE || assign.End() > at {
+		if !ok || len(assign.Lhs) != 2 || len(assign.Rhs) != 1 || assign.Tok != token.DEFINE || at.IsValid() && assign.End() > at {
 			return
 		}
 		call, ok := assign.Rhs[0].(*ast.CallExpr)
@@ -145,7 +174,7 @@ func (a *App) initDB(at token.Pos) *ast.Ident {
 		}
 		sel, ok := call.Fun.(*ast.SelectorExpr)
 		if name, _ := assign.Lhs[0].(*ast.Ident); ok && sel.Sel.Name == "InitDB" && name != nil && name.Name == "_" {
-			if scope := a.pkg.Scope().Innermost(assign.Pos()); scope != nil && scope.Contains(at) {
+			if scope := a.pkg.Scope().Innermost(assign.Pos()); !at.IsValid() || scope != nil && scope.Contains(at) {
 				found = name
 			}
 		}
@@ -188,7 +217,7 @@ func (a *App) write(edits map[*goFile][]edit) error {
 			return err
 		}
 	}
-	*a = *ReadApp(a.root)
+	*a = *readApp(a.root, a.ownAuth)
 	return a.err
 }
 
@@ -306,6 +335,9 @@ func (a *App) printLines(err error, routes []RouteInfo) {
 	}
 	fmt.Printf("⚠️  lvt added no route for %s: %v.\n", strings.Join(paths, " and "), err)
 	fmt.Printf("   Import %q and write in main.go:\n%s\n", routes[0].ImportPath, strings.Join(lines, "\n"))
+	if note := a.QueriesNote(append(lines, protected...)...); note != "" {
+		fmt.Printf("   %s.\n", note)
+	}
 	theLogin := a.HasSignIn() && a.localDir(routes[0].ImportPath) == a.signIn.dir
 	if a.HasSignIn() && !routes[0].Protected && !theLogin {
 		fmt.Printf("   Everyone can then open this page. To put it behind the sign-in, write:\n%s\n", strings.Join(protected, "\n"))
@@ -318,25 +350,45 @@ func (a *App) printLines(err error, routes []RouteInfo) {
 	}
 }
 
+// QueriesNote says how main.go gets the variable queries for lines that the developer writes,
+// or "" if they do not need it or if it is there.
+func (a *App) QueriesNote(lines ...string) string {
+	if a.initDB(token.NoPos) == nil || !slices.ContainsFunc(lines, func(line string) bool { return strings.Contains(line, "queries") }) {
+		return ""
+	}
+	return "The lines need the variable queries: in main.go, give this name to the first result of database.InitDB, in place of _"
+}
+
 // lineToPrint is the line for a route that the developer writes.
 func (a *App) lineToPrint(route RouteInfo) string {
-	mux, guard := "http", ""
-	switch p, err := a.place(); {
-	case err == nil:
-		mux = p.mux
-	case errors.Is(err, errNoMux) || a.unserved:
-		mux = "mux"
-	default: // as the routes that main.go has
-		for _, page := range a.pages {
-			if page.mux != nil && a.pageMuxes[page.mux] {
-				mux = page.file.text(a.fset, page.route.Fun.(*ast.SelectorExpr).X)
-			}
-		}
-	}
+	guard := ""
 	if route.Protected {
 		guard = a.guardToPrint()
 	}
-	return route.Line(mux, guard)
+	return route.Line(a.MuxName(), guard)
+}
+
+// APIMux is the first argument of api.RegisterRoutes in a line that the developer writes.
+func (a *App) APIMux() string {
+	mux, web := a.MuxName(), "http"
+	if len(a.files) > 0 {
+		web = cmp.Or(a.files[0].importName("net/http", web), web)
+	}
+	if mux == web {
+		return mux + ".DefaultServeMux"
+	}
+	return mux
+}
+
+// MuxName is the name that has the function Handle, for a line that the developer writes.
+func (a *App) MuxName() string {
+	if p, err := a.place(); err == nil {
+		return p.mux
+	}
+	if len(a.names) > 0 {
+		return a.names[0]
+	}
+	return "http"
 }
 
 // otherAccess changes the route of a page from open to protected, or back. It returns nil

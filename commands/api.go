@@ -111,11 +111,13 @@ func GenAPI(args []string) error {
 	if app := generator.ReadApp(basePath); app.SaysAccess() {
 		fmt.Println("⚠️  Everyone can read, change and delete through these endpoints, also without a login.")
 		fmt.Println("   RequireAuth is for pages: it sends a program to the login page. Put a check of your own")
-		fmt.Println("   around the API in main.go, in place of api.RegisterRoutes(http.DefaultServeMux, queries):")
+		fmt.Printf("   around the API in main.go, in place of api.RegisterRoutes(%s, queries):\n", app.APIMux())
 		fmt.Println("     apiMux := http.NewServeMux()")
 		fmt.Println("     api.RegisterRoutes(apiMux, queries)")
-		fmt.Println("     http.Handle(\"/api/\", yourCheck(apiMux))")
-		if note := app.SignInNote(); !app.HasSignIn() {
+		fmt.Printf("     %s.Handle(\"/api/\", yourCheck(apiMux))\n", app.MuxName())
+		if !app.HasSignIn() {
+			fmt.Printf("   %s.\n", app.SignInNote())
+		} else if note := app.UnreadNote(); note != "" {
 			fmt.Printf("   %s.\n", note)
 		}
 		fmt.Println()
