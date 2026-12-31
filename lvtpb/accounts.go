@@ -324,6 +324,9 @@ func (c *authController) ConfirmEmailChange(st State, ctx *livetemplate.Context)
 	case ans.Status == http.StatusNoContent:
 		_ = ctx.SetCookie(c.s.linkCookie(emailChangeLink, "", -1))
 		_ = ctx.SetCookie(c.s.authCookie("", -1))
+		if err := ctx.EndSession(); err != nil {
+			return st, err
+		}
 		c.s.flash(ctx, "success", "Your email is changed. Sign in with the new one.")
 		return st, ctx.Redirect("/signin", http.StatusSeeOther)
 	case badField(ans, "token"):

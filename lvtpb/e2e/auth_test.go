@@ -53,6 +53,55 @@ func TestAuth_SignUpSignInOut(t *testing.T) {
 	}
 }
 
+// TestAuth_SignOutReachesTheOtherTab: alice signs out in one tab, and bob signs
+// in there. The second tab loads again each time, so it never keeps a task of
+// the person before.
+func TestAuth_SignOutReachesTheOtherTab(t *testing.T) {
+	s := startServer(t)
+	aliceTok, aliceID := s.signInAPI(t, "users", alice, alicePw)
+	bobTok, bobID := s.signInAPI(t, "users", bob, bobPw)
+	s.addTask(t, aliceTok, aliceID, "alice-task")
+	s.addTask(t, bobTok, bobID, "bob-task")
+
+	b := newBrowser(t, startChrome(t))
+	openTasks(t, b, s, alice, alicePw)
+	second, cancel := chromedp.NewContext(b.ctx)
+	defer cancel()
+	b.listen(second, "tab2")
+	if err := chromedp.Run(second,
+		network.Enable(),
+		chromedp.Navigate(chromeURL(s, "/tasks")),
+		e2etest.WaitForText(`#tasks`, "alice-task", 10*time.Second),
+		waitReady(),
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := chromedp.Run(b.ctx,
+		chromedp.Click(`form[action="/signout"] button`, chromedp.ByQuery),
+		chromedp.WaitVisible(`button[name="sign-in"]`, chromedp.ByQuery),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := chromedp.Run(second,
+		chromedp.WaitVisible(`a[href="/signin"]`, chromedp.ByQuery),
+		waitNoText(`body`, "alice", 10*time.Second),
+		waitReady(),
+	); err != nil {
+		t.Fatalf("tab 2 after the sign-out: %v\n%s", err, bodyHTML(t, second))
+	}
+
+	if err := signIn(b.ctx, s, bob, bobPw); err != nil {
+		t.Fatal(err)
+	}
+	if err := chromedp.Run(second, e2etest.WaitForText(`#tasks`, "bob-task", 10*time.Second)); err != nil {
+		t.Fatalf("tab 2 after bob signed in: %v\n%s", err, bodyHTML(t, second))
+	}
+	if html := bodyHTML(t, second); strings.Contains(html, "alice") {
+		t.Errorf("tab 2 shows alice to bob:\n%s", html)
+	}
+}
+
 // TestAuth_AuthRuleRefusesSignIn: the collection's auth rule applies to the
 // sign-in page as it does to the REST API.
 func TestAuth_AuthRuleRefusesSignIn(t *testing.T) {

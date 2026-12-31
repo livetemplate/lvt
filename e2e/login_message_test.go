@@ -15,7 +15,7 @@ import (
 // TestLoginMessageShowsOnce logs in with a wrong password. The message is on
 // the page, stays there when the WebSocket connects, and is gone after a
 // reload. Then it logs in as a new user, and the home page shows the user until
-// the logout.
+// the logout, also in a second tab.
 func TestLoginMessageShowsOnce(t *testing.T) {
 	appDir := createTestApp(t, t.TempDir(), "loginapp", nil)
 	require.NoError(t, runLvtCommand(t, appDir, "gen", "auth", "--no-email-confirm"))
@@ -86,6 +86,14 @@ func TestLoginMessageShowsOnce(t *testing.T) {
 		t.Errorf("the home page should show the user after the WebSocket connects%s", tab.dump())
 	}
 
+	other, closeOther := chromedp.NewContext(tab.ctx)
+	defer closeOther()
+	require.NoError(t, chromedp.Run(other,
+		chromedp.Navigate(getTestURL(port)+"/"),
+		waitFor(fmt.Sprintf(`document.body.innerText.includes(%q)`, email), 5*time.Second),
+		waitForWebSocketReady(5*time.Second),
+	), "open the home page in a second tab")
+
 	tab.run(t, "log out",
 		chromedp.Click(`a[href="/auth/logout"]`, chromedp.ByQuery),
 		waitFor(`document.querySelector('a[href="/auth/logout"]') === null`, 5*time.Second),
@@ -95,5 +103,12 @@ func TestLoginMessageShowsOnce(t *testing.T) {
 	tab.run(t, "read the home page", chromedp.Text("body", &home, chromedp.ByQuery))
 	if strings.Contains(home, email) || strings.Contains(home, "Logout") || !strings.Contains(home, "Login") {
 		t.Errorf("the home page should not show the user after the logout%s", tab.dump())
+	}
+	require.NoError(t, chromedp.Run(other,
+		waitFor(`document.querySelector('a[href="/auth/logout"]') === null`, 5*time.Second),
+		chromedp.Text("body", &home, chromedp.ByQuery),
+	), "the second tab keeps the user after the logout%s", tab.dump())
+	if strings.Contains(home, email) || !strings.Contains(home, "Login") {
+		t.Errorf("the second tab should not show the user after the logout: %s", home)
 	}
 }

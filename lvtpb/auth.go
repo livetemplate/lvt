@@ -211,14 +211,17 @@ func requestCookie(r *http.Request, name string) string {
 	return c.Value
 }
 
-// signOut deletes the cookie and goes to the sign-in page. It is a plain
-// POST, so it works from a form on any page. Core's origin check guards the
-// page actions but not this route, so it refuses a post from another site.
+// signOut deletes the cookie, ends the session of the browser and goes to the
+// sign-in page. So the other tabs of the browser load again without the user.
+// It is a plain POST, so it works from a form on any page. Core's origin check
+// guards the page actions but not this route, so it refuses a post from
+// another site.
 func (s *server) signOut(e *core.RequestEvent) error {
 	if s.crossSite(e.Request) {
 		return e.ForbiddenError("Sign out from this site.", nil)
 	}
 	http.SetCookie(e.Response, s.authCookie("", -1))
+	livetemplate.EndSession(e.Response, e.Request)
 	return redirect(e, "/signin")
 }
 
@@ -554,6 +557,9 @@ func signedIn(ctx reply, s *server, col *core.Collection, method string, ans rou
 			return err
 		}
 		if err := ctx.SetCookie(s.signInStepCookie(nil, -1)); err != nil {
+			return err
+		}
+		if err := ctx.EndSession(); err != nil {
 			return err
 		}
 		return ctx.Redirect("/", http.StatusSeeOther)

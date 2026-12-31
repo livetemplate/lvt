@@ -684,8 +684,8 @@ func (c *{{.StructName}}Controller) startSession(w http.ResponseWriter, r *http.
 	// Secure flag is auto-detected from request
 	cookie.SetSession(w, r, "{{.TableName}}_token", tok, 30)
 
-	// Clear LiveTemplate session cookie to force fresh state on home page
-	cookie.ClearLiveTemplateSession(w)
+	// The open tabs of this browser load again, for this user
+	livetemplate.EndSession(w, r)
 
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
@@ -700,8 +700,9 @@ func (c *{{.StructName}}Controller) HandleLogout(w http.ResponseWriter, r *http.
 	// Clear auth cookie
 	cookie.ClearSecure(w, "{{.TableName}}_token")
 
-	// Clear LiveTemplate session cookie to force fresh state on home page
-	cookie.ClearLiveTemplateSession(w)
+	// End the session after the login is gone. The open tabs of this browser
+	// load again without the user.
+	livetemplate.EndSession(w, r)
 
 	// Redirect to home
 	http.Redirect(w, r, "/", http.StatusSeeOther)

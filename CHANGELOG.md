@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A sign-out reaches the other open tabs of the browser.** The logout of `lvt gen auth` and the sign-out of lvtpb now call `livetemplate.EndSession(w, r)`. The other tabs load again without the user, and the next person at this browser cannot use an old page. A sign-in does the same for the tabs that a guest had open, so text there that he did not send goes away.
+
+  In an existing app, change `HandleLogout` and `startSession` in `app/auth/auth.go`. Replace `cookie.ClearLiveTemplateSession(w)` with `livetemplate.EndSession(w, r)`, and keep it after the line that changes the login cookie. `cookie.ClearLiveTemplateSession` is deprecated.
 - **Typing in the autocomplete sends no action for each key.** The component sent `keydown_<ID>` for every key. The next LiveTemplate shows "This action does not exist." if the app has no such method. Now the component sends it only for Enter, and only if Enter can choose something. That is so with `WithAllowCustom`, or while a suggestion is highlighted. An app that calls `SelectHighlighted` in this method does not change. If you ejected the template, make this change in your copy.
 - **A click on a suggestion of the autocomplete chooses it.** The press of the mouse took the focus from the field, so the list closed before the click arrived. Now the list stays open during the click, and closes after it. A click on the field or typing opens it again. If you ejected the template, make this change in your copy.
 - **The tags input has no `keydown_tag_<ID>` any more.** Its template named two keys, but the client accepts only one. So the browser never sent this action. You can remove the method from your app.

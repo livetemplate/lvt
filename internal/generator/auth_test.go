@@ -1147,6 +1147,23 @@ func TestAuthTemplate_EachCodeHasAMessage(t *testing.T) {
 	}
 }
 
+// TestAuthTemplate_LogoutEndsTheSession: a login and a logout end the session of
+// the browser after they change the login. A tab that loads again before that
+// still has the old login.
+func TestAuthTemplate_LogoutEndsTheSession(t *testing.T) {
+	src, err := kits.DefaultLoader().LoadKitTemplate("multi", "auth/handler.go.tmpl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]string{"startSession": "cookie.SetSession(", "HandleLogout": "cookie.ClearSecure("} {
+		_, body, _ := strings.Cut(string(src), "Controller) "+name+"(")
+		body, _, _ = strings.Cut(body, "\n}\n")
+		if login, end := strings.Index(body, change), strings.Index(body, "livetemplate.EndSession(w, r)"); login < 0 || end < login {
+			t.Errorf("%s changes the login at %d and ends the session at %d", name, login, end)
+		}
+	}
+}
+
 // TestAuthTemplate_EachTokenHasAKind: the query for a token finds all kinds, so
 // all code that reads a token must check its kind.
 func TestAuthTemplate_EachTokenHasAKind(t *testing.T) {

@@ -77,16 +77,14 @@ func ClearSecure(w http.ResponseWriter, name string) {
 	})
 }
 
-// ClearLiveTemplateSession clears the LiveTemplate session cookie.
-// This forces a fresh session state on the next page load, which is
-// necessary after logout to ensure the home page shows the correct
-// logged-out state.
+// ClearLiveTemplateSession clears a cookie of LiveTemplate. It does not end
+// the session of the browser, and the other open tabs keep their page.
 //
-// Example:
+// Deprecated: Use livetemplate.EndSession(w, r) after you clear the cookie of
+// your login:
 //
-//	// In logout handler
 //	cookie.Clear(w, "users_token")
-//	cookie.ClearLiveTemplateSession(w)
+//	livetemplate.EndSession(w, r)
 //	http.Redirect(w, r, "/", http.StatusSeeOther)
 func ClearLiveTemplateSession(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{

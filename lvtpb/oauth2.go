@@ -181,6 +181,7 @@ type reply interface {
 	SetCookie(*http.Cookie) error
 	SetFlash(key, message string, opts ...livetemplate.FlashOption)
 	Redirect(url string, code int) error
+	EndSession() error
 }
 
 // routeReply answers a plain route as a page action answers. Redirect only
@@ -198,6 +199,11 @@ func newRouteReply(e *core.RequestEvent) *routeReply {
 
 func (r *routeReply) SetCookie(c *http.Cookie) error {
 	http.SetCookie(r.e.Response, c)
+	return nil
+}
+
+func (r *routeReply) EndSession() error {
+	livetemplate.EndSession(r.e.Response, r.e.Request)
 	return nil
 }
 
