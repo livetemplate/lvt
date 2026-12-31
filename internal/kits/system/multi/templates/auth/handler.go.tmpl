@@ -684,8 +684,11 @@ func (c *{{.StructName}}Controller) startSession(w http.ResponseWriter, r *http.
 	// Secure flag is auto-detected from request
 	cookie.SetSession(w, r, "{{.TableName}}_token", tok, 30)
 
-	// The open tabs of this browser load again, for this user
-	livetemplate.EndSession(w, r)
+	// The open tabs of this browser load again, for this user. If the same user
+	// is logged in already, they keep their text.
+	if before, err := c.tokenOwner(cookie.Get(r, "{{.TableName}}_token"), "session"); err != nil || before != userID {
+		livetemplate.EndSession(w, r)
+	}
 
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }

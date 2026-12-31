@@ -26,9 +26,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **A sign-out reaches the other open tabs of the browser.** The logout of `lvt gen auth` and the sign-out of lvtpb now call `livetemplate.EndSession(w, r)`. The other tabs load again without the user, and the next person at this browser cannot use an old page. A sign-in does the same for the tabs that a guest had open, so text there that he did not send goes away.
+- **A sign-out reaches the other open tabs of the browser.** The logout of `lvt gen auth` and the sign-out of lvtpb now call `livetemplate.EndSession(w, r)`. The other tabs load again without the user, and the next person at this browser cannot use an old page. A sign-in does the same for the tabs that a guest had open, so text there that he did not send goes away. If the same user signs in again, the open tabs keep their text.
 
-  In an existing app, change `HandleLogout` and `startSession` in `app/auth/auth.go`. Replace `cookie.ClearLiveTemplateSession(w)` with `livetemplate.EndSession(w, r)`, and keep it after the line that changes the login cookie. `cookie.ClearLiveTemplateSession` is deprecated.
+  In an existing app, change `HandleLogout` and `startSession` in `app/auth/auth.go`. Replace `cookie.ClearLiveTemplateSession(w)` with `livetemplate.EndSession(w, r)`, and keep it after the line that changes the login cookie. `cookie.ClearLiveTemplateSession` is deprecated. A page without an `Authenticator` does not know its user, so in `startSession`, call it only if the user is a different one:
+
+  ```go
+  if before, err := c.tokenOwner(cookie.Get(r, "users_token"), "session"); err != nil || before != userID {
+  	livetemplate.EndSession(w, r)
+  }
+  ```
 - **lvtpb: a page's write in a transaction gives an error at once.** `Create`, `Update`, `Delete` and `SignInGuest` cannot be a part of `app.RunInTransaction`. In it, write with the app that the function gets. Call the write of the page before the transaction or after it. The server log says so.
 - **lvtpb: a page shows a hidden email only to a person who may manage its user.** An open page now follows the records that the manage rule reads. If a manage rule reads the headers, the query or the body of a request, a page shows only the own hidden email of the visitor, because a page has no such request.
 - **lvtpb: a database that does not answer signs nobody out.** The open pages stay signed in, and an action says "The server cannot answer now. Try again in a moment." A live list shows its rows again as soon as it can read its user. A page load gives an error for this time, and works later. `Records.Me` is nil during this time, and each call of the `Records` gives the error.
