@@ -67,6 +67,9 @@ func (s *server) authPath(name string) string {
 // Accept-Language is the language of the visitor's pages, as one tag. It
 // returns the status and the body.
 func (s *server) serveRoute(from *http.Request, auth *core.Record, method, path string, body io.Reader, contentType string) (int, []byte, error) {
+	if err := s.checkTransaction(); err != nil {
+		return 0, nil, err
+	}
 	h := s.recordRoutes()
 	if h == nil {
 		return 0, nil, errors.New("lvtpb: the app is not serving yet")

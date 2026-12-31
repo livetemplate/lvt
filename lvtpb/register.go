@@ -458,6 +458,9 @@ func (s *server) serve(key, page string, ctrl any) (func(*core.RequestEvent) err
 	return func(e *core.RequestEvent) error {
 		if pg, ok := ctrl.(pager); ok {
 			missing, err := s.missingRequired(pg.lvtpbPage(), e.Request)
+			if errors.Is(err, livetemplate.ErrAuthUnavailable) {
+				return e.Error(http.StatusServiceUnavailable, "This page cannot be loaded now. Try again in a moment.", nil)
+			}
 			if err != nil {
 				return err
 			}

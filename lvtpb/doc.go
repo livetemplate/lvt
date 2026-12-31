@@ -182,6 +182,18 @@
 // refused when its create, update or delete rule reads @request.headers or
 // @request.query; @request.body works.
 //
+// Without a WebSocket, a list is not live. The page reads its lists again
+// after each write of its own through the built-in actions or Records, and at
+// a page load.
+//
+// Inside app.RunInTransaction, write with the app that the function gets. A
+// page's write there, as Records.Create or SignInGuest, is an error: it cannot
+// be a part of the transaction. Call it before or after.
+//
+// The manage rule of an auth collection shows the emails that users hide. If
+// it reads @request.headers, @request.query or @request.body, a page shows only
+// the visitor's own hidden email.
+//
 // A page rechecks a related record when that record changes. When a change
 // to some other record decides whether a user may view it, such as a new
 // team member, the row shows the change after the row or the related

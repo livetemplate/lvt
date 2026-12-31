@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/apis"
@@ -128,7 +129,10 @@ func (p *Page) Mount(st State, ctx *livetemplate.Context) (State, error) {
 	if err := p.s.holdSignIn(ctx); err != nil {
 		return st, err
 	}
-	auth := p.s.pageUser(ctx)
+	auth, err := p.s.pageUser(ctx)
+	if err != nil {
+		return st, err
+	}
 	st.Auth = p.s.authRow(auth)
 	st.Guest = auth != nil && p.s.cfg.GuestCollection != "" && auth.Collection().Name == p.s.cfg.GuestCollection
 	p.s.setLanguage(&st, ctx.ConnectRequest())
@@ -208,6 +212,42 @@ func (p *Page) show(ctx *livetemplate.Context, st *State, src source, auth *core
 	return nil
 }
 
+// showsWrites returns what an action calls after each write. Without a
+// WebSocket, no stream keeps the lists live, so the answer to the action reads
+// them again, one time and after the action.
+func (p *Page) showsWrites(ctx *livetemplate.Context) func() {
+	if !ctx.IsHTTP() || ctx.Action() == "" {
+		return nil
+	}
+	return sync.OnceFunc(func() {
+		livetemplate.Async(ctx, func(context.Context) (struct{}, error) { return struct{}{}, nil },
+			func(st State, _ struct{}, _ error) (State, error) {
+				p.readLists(&st, ctx)
+				return st, nil
+			})
+	})
+}
+
+// readLists puts the rows that the lists of the page have now into st. A list
+// that cannot be read keeps its rows: the write itself worked.
+func (p *Page) readLists(st *State, ctx *livetemplate.Context) {
+	auth, err := p.s.pageUser(ctx)
+	if err != nil {
+		return
+	}
+	st.initMaps()
+	for _, src := range p.sources() {
+		n := p.s.window(src, *st)
+		rows, more, err := p.s.readWindow(bind(src, p.pathParams(ctx.ConnectRequest())), auth, n)
+		if err != nil {
+			p.s.app.Logger().Error("lvtpb: read live rows", "list", src.name, "error", err)
+			continue
+		}
+		st.Live[src.name], st.More[src.name] = rows, more && n < p.s.cfg.MaxRows
+	}
+	st.setPath(ctx.ConnectRequest())
+}
+
 // initMaps makes the maps of st that pages fill.
 func (st *State) initMaps() {
 	if st.Live == nil {
@@ -240,7 +280,11 @@ func (p *Page) ShowMore(st State, ctx *livetemplate.Context) (State, error) {
 	}
 	src := bind(srcs[i], p.pathParams(ctx.ConnectRequest()))
 	n := min(p.s.window(src, st)+src.pageSize, p.s.cfg.MaxRows)
-	err := p.show(ctx, &st, src, p.s.pageUser(ctx), n)
+	auth, err := p.s.pageUser(ctx)
+	if err != nil {
+		return st, err
+	}
+	err = p.show(ctx, &st, src, auth, n)
 	st.setPath(ctx.ConnectRequest())
 	return st, err
 }
@@ -248,7 +292,7 @@ func (p *Page) ShowMore(st State, ctx *livetemplate.Context) (State, error) {
 // checkLiveRule refuses a rule that reads the request's headers, query or
 // body. A live page has no request (livetemplate#587), so such a rule would
 // see empty values and could show records the REST API hides. kind names
-// the rule in the error: "list" or "view".
+// the rule in the error: "list", "view" or "manage".
 func checkLiveRule(col *core.Collection, kind string, rule *string) error {
 	if rule == nil {
 		return nil
@@ -348,6 +392,7 @@ func (s *server) enrich(recs []*core.Record, auth *core.Record, expand []string)
 	if err := apis.EnrichRecords(e, recs, expand...); err != nil {
 		return nil, err
 	}
+	hideEmails(recs, auth)
 	rows := make([]Row, 0, len(recs))
 	for _, rec := range recs {
 		row, err := toRow(rec)
@@ -357,6 +402,26 @@ func (s *server) enrich(recs []*core.Record, auth *core.Record, expand []string)
 		rows = append(rows, row)
 	}
 	return rows, nil
+}
+
+// hideEmails takes back the emails that a manage rule shows to auth, if the
+// rule reads the request. A page has no request, so the rule saw empty values.
+// The records are all from one collection.
+func hideEmails(recs []*core.Record, auth *core.Record) {
+	if len(recs) == 0 || auth != nil && auth.IsSuperuser() {
+		return
+	}
+	col := recs[0].Collection()
+	hide := col.IsAuth() && checkLiveRule(col, "manage", col.ManageRule) != nil
+	for _, rec := range recs {
+		own := auth != nil && userKey(auth) == userKey(rec)
+		if hide && !own {
+			rec.IgnoreEmailVisibility(false)
+		}
+		for name := range rec.Expand() {
+			hideEmails(rec.ExpandedAll(name), auth)
+		}
+	}
 }
 
 // authRow is the signed-in user as .Auth: their own record, email included.
@@ -412,10 +477,14 @@ func (s *server) subscribe(c *liveClient) func(context.Context) (<-chan wakeup, 
 		for _, col := range related {
 			c.relatedCols[col.Id] = true
 		}
+		// A manage rule shows the emails that a user hides. A change to a
+		// record that decides it reads the list again.
+		if c.sourceCols, err = s.manageSources(append(related, c.src.col), c.auth); err != nil {
+			return nil, err
+		}
 		// PocketBase sends no event for a view, so a change to a record in
 		// a collection that the view reads reads the view again.
 		if c.src.col.IsView() {
-			c.sourceCols = map[string]bool{}
 			sources, err := s.viewSources(c.src.col)
 			if err != nil {
 				return nil, err
@@ -449,16 +518,50 @@ func (s *server) subscribe(c *liveClient) func(context.Context) (<-chan wakeup, 
 	}
 }
 
-// viewSources returns the collections that view's query reads. SQLite's
-// EXPLAIN of a read of the view opens each table it reads, by root page;
-// sqlite_master names the table of each root page, also for an index.
+// manageSources returns the ids of the collections that the manage rules of
+// cols read for auth. A change to a record reads its own row again anyway, so
+// the collection of the rule counts only if the rule reads other records of it.
+func (s *server) manageSources(cols []*core.Collection, auth *core.Record) (map[string]bool, error) {
+	found := map[string]bool{}
+	for _, col := range cols {
+		if !col.IsAuth() || col.ManageRule == nil || *col.ManageRule == "" {
+			continue
+		}
+		q := s.app.RecordQuery(col)
+		if _, err := s.narrow(q, source{col: col}, requestInfo(auth), col.ManageRule); err != nil {
+			continue // PocketBase shows no email for a rule that it cannot read
+		}
+		query := q.Build()
+		readsOthers := strings.Contains(query.SQL(), "JOIN "+s.app.DB().QuoteSimpleTableName(col.Name))
+		sources, err := s.sourcesOf(query)
+		if err != nil {
+			return nil, err
+		}
+		for _, src := range sources {
+			if src.Id != col.Id || readsOthers {
+				found[src.Id] = true
+			}
+		}
+	}
+	return found, nil
+}
+
+// viewSources returns the collections that view's query reads.
 func (s *server) viewSources(view *core.Collection) ([]*core.Collection, error) {
+	return s.sourcesOf(s.app.ConcurrentDB().NewQuery("SELECT * FROM {{" + view.Name + "}}"))
+}
+
+// sourcesOf returns the collections that q reads. SQLite's EXPLAIN opens each
+// table that a query reads, by root page; sqlite_master names the table of each
+// root page, also for an index.
+func (s *server) sourcesOf(q *dbx.Query) ([]*core.Collection, error) {
 	var ops []struct {
 		Opcode string `db:"opcode"`
 		P2     int    `db:"p2"`
 	}
-	if err := s.app.DB().NewQuery("EXPLAIN SELECT * FROM {{" + view.Name + "}}").All(&ops); err != nil {
-		return nil, fmt.Errorf("lvtpb: find the tables of view %q: %w", view.Name, err)
+	db := s.app.ConcurrentDB()
+	if err := db.NewQuery("EXPLAIN " + q.SQL()).Bind(q.Params()).All(&ops); err != nil {
+		return nil, fmt.Errorf("lvtpb: find the tables of a query: %w", err)
 	}
 	var pages []any
 	for _, op := range ops {
@@ -468,9 +571,9 @@ func (s *server) viewSources(view *core.Collection) ([]*core.Collection, error) 
 	}
 	var tables []string
 	if len(pages) > 0 {
-		if err := s.app.DB().Select("tbl_name").Distinct(true).From("sqlite_master").
+		if err := db.Select("tbl_name").Distinct(true).From("sqlite_master").
 			Where(dbx.In("rootpage", pages...)).Column(&tables); err != nil {
-			return nil, fmt.Errorf("lvtpb: find the tables of view %q: %w", view.Name, err)
+			return nil, fmt.Errorf("lvtpb: find the tables of a query: %w", err)
 		}
 	}
 	var out []*core.Collection
@@ -527,7 +630,12 @@ func (s *server) readAgain(c *liveClient) []Row {
 	c.mu.Lock()
 	c.reading = true
 	c.mu.Unlock()
-	fresh, more, err := s.readWindow(c.src, c.user(), c.windowSize(s.cfg.MaxRows))
+	var fresh []Row
+	var more bool
+	err := s.askUser(c)
+	if err == nil {
+		fresh, more, err = s.readWindow(c.src, c.user(), c.windowSize(s.cfg.MaxRows))
+	}
 	if err != nil {
 		s.app.Logger().Error("lvtpb: read live rows", "list", c.src.name, "error", err)
 		fresh, more = []Row{}, false
@@ -581,8 +689,9 @@ type liveClient struct {
 	relatedCols                  map[string]bool // collections the expand paths reach; set by subscribe
 	routed                       bool            // the hooks, not the broker, tell of new and changed records; set by subscribe
 	must                         []equalTerm     // for a routed list: what the filter requires of a row; set by subscribe
-	sourceCols                   map[string]bool // for a view: the collections its query reads; set by subscribe
+	sourceCols                   map[string]bool // the collections that a view or a manage rule reads; set by subscribe
 
+	retry    *time.Timer // asks for the user again; only the goroutine that reads the list uses it
 	kick     chan wakeup // holds at most one wake-up; the ids wait in pending
 	mu       sync.Mutex
 	pending  map[string]bool     // id -> deleted, so a deleted row needs no read
@@ -596,6 +705,7 @@ type liveClient struct {
 	more     bool                // rows beyond the window match
 	tokenKey string              // the token key of the user the list reads as, "" for no user
 	secret   string              // the token secret of the user's collection when the user signed in; set by subscribe
+	unsure   bool                // the database did not answer for the user, so the page shows no rows
 	userSeq  uint64              // counts the changes that the hooks made to the user
 }
 
@@ -690,7 +800,7 @@ func (c *liveClient) wake() {
 func (c *liveClient) take() (ids, gone []string, full bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	full = c.all || (c.src.sort != "" && len(c.pending) > 0)
+	full = c.all || c.unsure || (c.src.sort != "" && len(c.pending) > 0)
 	for id, deleted := range c.pending {
 		if deleted {
 			gone = append(gone, id)
