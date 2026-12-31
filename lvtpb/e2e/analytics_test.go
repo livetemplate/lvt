@@ -89,7 +89,7 @@ func TestStarter_Analytics(t *testing.T) {
 		open("/home?via=poster"),                                                  // home 1
 		chromedp.Click("#about", chromedp.ByQuery), heading("about"), waitReady(), // about 1
 		chromedp.Click("#tab", chromedp.ByQuery), e2etest.WaitForText("#shown", "two", 10*time.Second), // no view
-		chromedp.NavigateBack(), e2etest.WaitFor(`document.querySelector("#shown").textContent === ""`, 10*time.Second), waitReady(), // about 2
+		chromedp.NavigateBack(), e2etest.WaitFor(`document.querySelector("#shown").textContent === ""`, 10*time.Second), waitReady(), // no view
 		chromedp.Click("#home", chromedp.ByQuery), heading("home"), waitReady(), // home 2
 		chromedp.Reload(), heading("home"), waitReady(), // home 3
 	); err != nil {
@@ -106,13 +106,13 @@ func TestStarter_Analytics(t *testing.T) {
 	var list, table string
 	if err := chromedp.Run(owner.ctx,
 		open("/statistics"),
-		e2etest.WaitForText(`[data-testid="stats-views"]`, "6", 10*time.Second),
+		e2etest.WaitForText(`[data-testid="stats-views"]`, "5", 10*time.Second),
 		chromedp.Text(`[data-testid="stats-pages"]`, &list, chromedp.ByQuery),
 		chromedp.TextContent(`[data-testid="stats-table"] dl`, &table, chromedp.ByQuery),
 	); err != nil {
 		t.Fatalf("%v\n%s", err, bodyHTML(t, owner.ctx))
 	}
-	// The sixth view is the start page, where the owner landed after signing in.
+	// The fifth view is the start page, where the owner landed after signing in.
 	if !strings.Contains(list, "/home") || !strings.Contains(list, "/about") || !strings.Contains(list, "under 5") {
 		t.Errorf("the pages: %q", list)
 	}

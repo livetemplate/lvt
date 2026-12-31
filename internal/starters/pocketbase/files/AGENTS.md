@@ -538,9 +538,8 @@ func (c *ordersController) Create(s lvtpb.State, ctx *livetemplate.Context) (lvt
 
 An address with `?via=poster`, for example in a QR code, shows how often it was opened. Give a page or a result a readable name with a message such as `"analytics:order": "Orders"` in `Config.Locales`. The name of a page there is its address: `"analytics:/tasks"`.
 
-- **What counts:** a person's browser asks for a page and gets it. A person who opens a page twice counts twice, and so does a reload or a step back. A collection's own page counts only once it has a file in `pages/`.
+- **What counts:** a person's browser asks for a page and gets it. A person who opens a page twice counts twice, and so does a reload. A press of the mouse button on a link counts, because the browser then asks for the page. A step back counts only if the browser loads the page again. A collection's own page counts only once it has a file in `pages/`.
 - **What does not:** a click on a tab or a search link that the open page answers over its live connection. Search engines, link previews and other programs that say what they are do not count either, and nor do pages that the browser loads ahead of time. `Config.Skip` leaves out more, such as your own views.
-- **Stylesheets:** put them in `layout.tmpl`. A click to a page with a stylesheet link of its own loads that page twice, and counts twice.
 - **Many shops or teams in one app:** set `Config.Site`, and each one gets numbers and a page of its own.
 - **How long:** 25 months. Change it with `Config.Months`.
 

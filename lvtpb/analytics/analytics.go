@@ -14,11 +14,14 @@
 //	lvtpb.Register(app, cfg)
 //
 // A page view is a page that a browser asked for and got. One person who
-// opens a page twice counts twice, and so does a reload or a step back. A
-// click on a tab or a search link that the open page answers over its live
-// connection is no new view. Programs that
-// say what they are, such as search engines and link previews, do not count,
-// and nor does a page that the browser loads ahead of time.
+// opens a page twice counts twice, and so does a reload. A step back counts
+// only if the browser loads the page again. A click on a tab or a search link
+// that the open page answers over its live connection is no new view. Programs
+// that say what they are, such as search engines and link previews, do not
+// count, and nor does a page that the browser loads ahead of time.
+//
+// Over https, Chrome and Edge ask for the page of a link when the user presses
+// the button. This counts, also if the user then does not open the page.
 //
 // An action counts a result with one line, where it made something new:
 //
