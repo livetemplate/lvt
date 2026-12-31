@@ -221,6 +221,7 @@ type server struct {
 	mu       sync.Mutex
 	handlers map[string]livetemplate.LiveHandler
 	closing  bool         // from the start of shutdownPages
+	noForms  atomic.Bool  // all pages are closed
 	forms    atomic.Int32 // the actions over HTTP that run
 	// notFoundPage is not-found.tmpl in the layout.
 	notFoundPage *livetemplate.Template

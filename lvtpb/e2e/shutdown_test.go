@@ -118,7 +118,8 @@ func init() {
 
 // TestGeneratedAppShutdown sends SIGTERM to a starter app while actions run over
 // WebSockets and over HTTP. One more comes over HTTP after the signal. Each writes
-// to the database, which is still open then. Each WebSocket gets the close code
+// to the database, which is still open then. Short ones come without a pause, and
+// do not hold up the end. Each WebSocket gets the close code
 // 1001, also the one of a page without a file.
 func TestGeneratedAppShutdown(t *testing.T) {
 	app := newStarter(t)
@@ -188,7 +189,9 @@ func TestGeneratedAppShutdown(t *testing.T) {
 		if err != nil {
 			err = fmt.Errorf("%s: %w", by, err)
 		}
-		posted <- err
+		if !strings.HasPrefix(by, "many") {
+			posted <- err
+		}
 	}
 	go post("form", "2s")
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
@@ -205,6 +208,18 @@ func TestGeneratedAppShutdown(t *testing.T) {
 	}
 	time.Sleep(time.Second)
 	go post("late", "2500ms")
+	ended := make(chan struct{})
+	signalled := time.Now()
+	go func() { // short forms without a pause
+		for i := 0; ; i++ {
+			select {
+			case <-ended:
+				return
+			case <-time.After(50 * time.Millisecond):
+				go post(fmt.Sprintf("many%d", i), "300ms")
+			}
+		}
+	}()
 	for range pages {
 		select {
 		case end := <-ends:
@@ -218,12 +233,24 @@ func TestGeneratedAppShutdown(t *testing.T) {
 	if err := cmd.Wait(); err != nil {
 		t.Errorf("the app ended with %v", err)
 	}
+	close(ended)
+	if needs := time.Since(signalled); needs > 12*time.Second {
+		t.Errorf("the app needed %v to end, because new forms held it up", needs)
+	}
 	for range 2 {
 		if err := <-posted; err != nil {
 			t.Errorf("a form got no answer: %v", err)
 		}
 	}
-	for _, by := range []string{"socket", "form", "late", "own"} {
+	many, _ := filepath.Glob(filepath.Join(app, "many*.started"))
+	if len(many) == 0 {
+		t.Error("no short form could start after the signal")
+	}
+	actions := []string{"socket", "form", "late", "own"}
+	for _, file := range many {
+		actions = append(actions, strings.TrimSuffix(filepath.Base(file), ".started"))
+	}
+	for _, by := range actions {
 		if result, _ := os.ReadFile(filepath.Join(app, by+".result")); string(result) != "saved" {
 			t.Errorf("the action %s wrote %q, want %q", by, result, "saved")
 		}

@@ -36,7 +36,8 @@ func (s *server) bindTerminate() {
 }
 
 // shutdownPages closes the WebSockets of all pages and waits until their actions
-// end. An action can open a page of a collection, so it does not hold s.mu.
+// end. Then it refuses new actions over HTTP, and waits for those that run. An
+// action can open a page of a collection, so it does not hold s.mu.
 func (s *server) shutdownPages(ctx context.Context) {
 	pagesCtx, cancel := context.WithTimeout(ctx, closeTime)
 	defer cancel()
@@ -54,17 +55,19 @@ func (s *server) shutdownPages(ctx context.Context) {
 	}
 	all.Wait()
 
+	s.noForms.Store(true)
 	for s.forms.Load() > 0 && ctx.Err() == nil {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
 
 // countForm lets shutdownPages wait for the action of r, until the caller calls
-// done. A new page load or a WebSocket has no action that could be cut.
-func (s *server) countForm(r *http.Request) (done func()) {
+// done. After all pages are closed, ok is false. A new page load or a WebSocket
+// has no action that could be cut.
+func (s *server) countForm(r *http.Request) (done func(), ok bool) {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		return func() {}
+		return func() {}, true
 	}
-	s.forms.Add(1)
-	return func() { s.forms.Add(-1) }
+	s.forms.Add(1) // before the look at noForms, so that shutdownPages misses no form
+	return func() { s.forms.Add(-1) }, !s.noForms.Load()
 }

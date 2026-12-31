@@ -127,7 +127,8 @@
 // When the process gets SIGTERM, lvtpb closes the pages and gives their
 // running actions up to 30 seconds to end. Forms over HTTP get 5 seconds more.
 // The database closes after that. So the host must wait longer, for example
-// with kill_timeout = 40 on Fly.io.
+// with kill_timeout = 70 on Fly.io. The last copy of lvtpb/backup can need 20
+// seconds of it.
 //
 // lvtpb closes only its own pages. If your app also calls Handle of a
 // LiveTemplate template, close this handler before PocketBase stops its server:
