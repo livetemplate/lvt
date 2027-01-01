@@ -338,6 +338,7 @@ func TestBackup_RestoredApp(t *testing.T) {
 func TestBackup_ReplacedDatabase(t *testing.T) {
 	s, dir := fakes3.New(t), t.TempDir()
 	app := open(t, dir, s.Config, Config{})
+	wait(t, "the start", func() bool { return StatusOf(app).Place != "" })
 	note(t, app, "good")
 	end(t, app)
 	db := filepath.Join(dir, "data.db")
@@ -480,6 +481,7 @@ func loopless(t *testing.T, app core.App) (*files, *away) {
 func TestBackup_Old(t *testing.T) {
 	s, dir := fakes3.New(t), t.TempDir()
 	app := open(t, dir, s.Config, Config{})
+	wait(t, "the start", func() bool { return StatusOf(app).Place != "" })
 	note(t, app, "good")
 	end(t, app)
 	db := filepath.Join(dir, "data.db")
@@ -916,6 +918,7 @@ func TestBackup_Env(t *testing.T) {
 func TestCommand(t *testing.T) {
 	s := fakes3.New(t)
 	app := open(t, t.TempDir(), s.Config, Config{Prefix: "app-one"})
+	wait(t, "the start", func() bool { return StatusOf(app).Place != "" })
 	note(t, app, "a")
 	end(t, app)
 	run := func(args ...string) (string, error) {
