@@ -324,3 +324,27 @@ func printNewComponentHelp() {
 	fmt.Println("  - Submit PR to github.com/livetemplate/lvt/components")
 	fmt.Println("  - Publish as separate Go module")
 }
+
+func printExportHelp() {
+	fmt.Println("lvt export - Export a LiveTemplate app as a static site")
+	fmt.Println()
+	fmt.Println("Usage: lvt export static [options]")
+	fmt.Println()
+	fmt.Println("Options:")
+	fmt.Println("  --dir <app-dir>       App directory containing go.mod (default: .)")
+	fmt.Println("  --out <dir>           Output directory, relative to the app (default: dist)")
+	fmt.Println("  --base-path <path>    URL prefix for hosting, such as /my-repo (default: /)")
+	fmt.Println("  --route <path>        Initial route to export; repeat for multiple routes (default: /)")
+	fmt.Println("  --force               Replace an existing output directory")
+	fmt.Println()
+	fmt.Println("The command builds and briefly runs the app locally. It exports same-origin")
+	fmt.Println("GET pages and assets, then stops the app. LiveTemplate live wrappers, local")
+	fmt.Println("forms, redirects, and query-dependent HTML are rejected.")
+	fmt.Println("JavaScript is copied without parsing; its imports and root-relative URLs")
+	fmt.Println("are not discovered or rewritten.")
+	fmt.Println()
+	fmt.Println("Example:")
+	fmt.Println("  lvt export static --dir . --out dist --base-path /my-repo")
+	fmt.Println()
+	fmt.Println("Run 'lvt --help' for full documentation.")
+}

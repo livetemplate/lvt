@@ -169,6 +169,8 @@ func (e *AgentTestEnv) RunLvtCommand(args ...string) error {
 		return commands.Resource(args[1:])
 	case "parse":
 		return commands.Parse(args[1:])
+	case "export":
+		return commands.Export(args[1:])
 	case "env":
 		return commands.Env(args[1:])
 	case "kits", "kit":

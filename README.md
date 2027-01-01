@@ -543,6 +543,20 @@ lvt gen view dashboard
 - ✅ No database dependencies
 - ✅ **Auto-injected routes** - Automatically adds route and import to `main.go`
 
+### `lvt export static`
+
+Exports GET-only pages and their local assets as a static site. The command builds and briefly runs the app, then stops it.
+
+```bash
+lvt export static --dir . --out dist --base-path /my-repo
+```
+
+Use the repository name as `--base-path` for a GitHub Pages project site. Use `/` for a custom domain or root site. Repeat `--route` to export additional pages. `--force` replaces an existing output directory.
+
+The exporter rejects LiveTemplate live wrappers, the browser client, local forms, redirects, and query-dependent HTML. It discovers same-origin URLs in HTML and CSS. External assets are not copied. JavaScript files are copied without parsing, so their imports and root-relative asset URLs are not discovered or rewritten.
+
+See the [static export guide](docs/guides/lvt-cli-guide.md#static-export) for hosting steps and limitations.
+
 ### `lvt gen auth`
 
 Generates a complete authentication system similar to Phoenix's `mix phx.gen.auth`.

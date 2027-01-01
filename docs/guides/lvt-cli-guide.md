@@ -13,6 +13,7 @@ The `lvt` CLI is a Phoenix-inspired code generator for building LiveTemplate app
   - [Generating Auth](#generating-auth)
   - [Managing Migrations](#managing-migrations)
   - [Kit Management](#kit-management)
+  - [Static Export](#static-export)
 - [Kits System](#kits-system)
 - [Type System](#type-system)
 - [Testing](#testing)
@@ -455,6 +456,49 @@ lvt kits validate .lvt/kits/tailwind
 | multi    | Tailwind    | Multi-page app (default)       |
 | single   | Tailwind    | Single-page app                |
 | simple   | Pico CSS    | Minimal semantic HTML          |
+
+---
+
+### Static Export
+
+#### `lvt export static`
+
+Writes a static snapshot of an app's GET pages and local assets. It is intended for sites that need no server after the first page load.
+
+```bash
+lvt export static --dir . --out dist --base-path /my-repo
+```
+
+The command builds the app and starts it on an ephemeral local port. It crawls same-origin links, saves the responses, and stops the app. Development mode is disabled during export.
+
+**Options:**
+
+| Flag | Meaning |
+|------|---------|
+| `--dir <app-dir>` | App directory containing `go.mod`. Defaults to `.`. |
+| `--out <dir>` | Output directory relative to the app. Defaults to `dist`. |
+| `--base-path <path>` | Deployment URL prefix. Defaults to `/`. |
+| `--route <path>` | Initial route. Repeat for multiple routes. Defaults to `/`. |
+| `--force` | Replace an existing output directory. |
+
+**GitHub Pages:**
+
+1. Set `--base-path` to `/<repository>` for a project site such as `https://<user>.github.io/<repository>/`.
+2. Publish the contents of `dist`, not its parent directory, with GitHub Pages Actions or a Pages branch.
+3. Use `--base-path /` for a custom domain or a root-level Pages site.
+
+The export includes `.nojekyll`, so directories beginning with underscores also work.
+
+**Limits:**
+
+- Pages must not contain LiveTemplate live wrappers or load its browser client. Use `WithStaticPage` for static templates.
+- Local forms, redirects, query-dependent HTML, and `<base href>` are rejected. External form services and external links are left unchanged.
+- The crawler follows same-origin `href`, `src`, `poster`, `srcset`, and CSS `url()` and `@import` references. CSS URLs with parentheses or backslash escapes are rejected.
+- Every discovered local URL must return a 2xx response. One broken link stops the export. Individual responses are limited to 512 MiB.
+- External assets are not copied. Root-relative URLs hardcoded in JavaScript are not rewritten; use relative URLs or DOM properties such as `link.href`.
+- JavaScript files are copied without parsing. Module imports and other asset references must also be linked from exported HTML or CSS.
+- HTML routes without extensions become `.html` files. Routes ending in `/` become directory `index.html` files. Extensionless links need host support for clean URLs; explicit `.html` links avoid that requirement.
+- Only export apps you trust. The temporary server inherits your environment and may bind all interfaces until the export finishes.
 
 ---
 
