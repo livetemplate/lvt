@@ -154,6 +154,8 @@ func runLvtCommandWithOutput(t *testing.T, workDir string, args ...string) (stri
 		cmdErr = commands.Seed(cmdArgs)
 	case "parse":
 		cmdErr = commands.Parse(cmdArgs)
+	case "export":
+		cmdErr = commands.Export(cmdArgs)
 	default:
 		cmdErr = fmt.Errorf("unknown command: %s", command)
 	}

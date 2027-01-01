@@ -34,6 +34,9 @@ lvt install-agent
 - `lvt kits list` - List kits
 - `lvt kits info` - Kit details (name)
 
+### Export (1)
+- `lvt export static` - Export GET-only pages and assets for static hosting
+
 ## Field Types
 
 ```

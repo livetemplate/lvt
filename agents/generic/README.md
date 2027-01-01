@@ -55,6 +55,9 @@ The `lvt` CLI provides commands across several categories:
 - `lvt kits list` - List available kits
 - `lvt kits info` - Get kit details
 
+### Export (1 command)
+- `lvt export static` - Export GET-only pages and local assets for static hosting
+
 ## CLI Reference
 
 ### Project Setup

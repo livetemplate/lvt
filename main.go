@@ -59,6 +59,8 @@ func main() {
 		err = commands.Stack(args)
 	case "serve", "server":
 		err = commands.Serve(args)
+	case "export":
+		err = commands.Export(args)
 	case "env":
 		err = commands.Env(args)
 	case "install-agent", "agent":
@@ -167,6 +169,7 @@ func printUsage() {
 	fmt.Println("  lvt seed <resource> [--count N] [--cleanup]   Generate test data")
 	fmt.Println("  lvt kits <command>                            Manage CSS framework kits")
 	fmt.Println("  lvt serve [options]                           Start development server with hot reload")
+	fmt.Println("  lvt export static [options]                   Export a static site for GitHub Pages or other static hosts")
 	fmt.Println("  lvt parse <template-file>                     Validate and analyze template file")
 	fmt.Println("  lvt env <command>                             Manage environment variables")
 	fmt.Println("  lvt install-agent [--llm <type>]              Install AI agent for your LLM")
@@ -238,6 +241,10 @@ func printUsage() {
 	fmt.Println("  lvt serve --mode app                      Force app development mode")
 	fmt.Println("  lvt serve --no-browser                    Don't open browser automatically")
 	fmt.Println("  lvt serve --no-reload                     Disable live reload")
+	fmt.Println()
+	fmt.Println("Export Commands:")
+	fmt.Println("  lvt export static --out dist              Export GET pages and assets")
+	fmt.Println("  lvt export static --base-path /my-repo    Prefix URLs for a GitHub Pages project")
 	fmt.Println()
 	fmt.Println("Environment Commands:")
 	fmt.Println("  lvt env generate                          Generate .env.example with detected config")
